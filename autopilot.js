@@ -213,6 +213,86 @@ export async function main(ns) {
     let forceStockLiquidation = false;
     let loggedBnCompletion = false; // Flag set to ensure that if we choose to stay in the BN, we only log the "BN completed" message once per reset.
 
+    // BENCHMARK-V1: JSON Lines in a supported, persistent Bitburner text file.
+    let benchmarkLastSample = 0;
+    let benchmarkPrevious = null;
+    let benchmarkWarned = false;
+
+    function benchmarkAppend(ns, event, fields = {}) {
+        try {
+            const now = Date.now();
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event, ts: now,
+                node: resetInfo.currentNode,
+                nodeLevel: (dictOwnedSourceFiles[resetInfo.currentNode] || 0) + 1,
+                nodeStart: resetInfo.lastNodeReset,
+                augStart: resetInfo.lastAugReset,
+                elapsedMs: now - resetInfo.lastNodeReset,
+                ...fields
+            }) + "\n", "a");
+        } catch (err) {
+            if (!benchmarkWarned) {
+                benchmarkWarned = true;
+                ns.print("WARN: Benchmark write failed: " + String(err));
+            }
+        }
+    }
+
+    function benchmarkSample(ns, player) {
+        const now = Date.now();
+        if (now - benchmarkLastSample < 60000) return;
+        benchmarkLastSample = now;
+        try {
+            const programs = ["BruteSSH.exe", "FTPCrack.exe", "relaySMTP.exe",
+                "HTTPWorm.exe", "SQLInject.exe", "DarkscapeNavigator.exe", "Formulas.exe"]
+                .filter(p => ns.fileExists(p, "home"));
+            const scripts = ns.ps("home").map(p => p.filename.split("/").pop());
+            const managers = ["daemon.js", "work-for-factions.js", "stockmaster.js",
+                "darknet-manager.js", "darknet.js", "infiltration-runner.js", "casino.js"]
+                .filter(p => scripts.includes(p));
+            const target = parseJsonSafe(ns.read("/Temp/work-for-factions-rep-target.txt"));
+            const focus = parseJsonSafe(ns.read("/Temp/focus-stop.txt"));
+            const sources = ns.getMoneySources();
+            const state = {
+                augStart: resetInfo.lastAugReset,
+                casinoComplete: ranCasino || isCasinoMarkedComplete(ns),
+                navigator: programs.includes("DarkscapeNavigator.exe"),
+                portCrackers: programs.filter(p => !["DarkscapeNavigator.exe", "Formulas.exe"].includes(p)).length === 5,
+                darknetRunning: managers.includes("darknet.js"),
+                daedalusJoined: player.factions.includes("Daedalus"),
+                redPillInstalled: installedAugmentations.includes("The Red Pill")
+            };
+            // Observed transitions, not exact acquisition times. A new process starts a new observation window.
+            const changes = benchmarkPrevious ? Object.keys(state).filter(k => state[k] !== benchmarkPrevious[k]) : [];
+            benchmarkAppend(ns, "sample", {
+                initialObservation: benchmarkPrevious === null,
+                changes,
+                state,
+                money: player.money,
+                cachedStocksValue,
+                skills: player.skills,
+                exp: player.exp,
+                homeRam: ns.getServerMaxRam("home"),
+                homeUsedRam: ns.getServerUsedRam("home"),
+                installedAugCount: playerInstalledAugCount,
+                augmentationsKnown: playerInstalledAugCount !== null,
+                programs, managers,
+                factions: player.factions,
+                moneySources: sources,
+                repTarget: target?.lastAugReset === resetInfo.lastAugReset &&
+                    now - target.updated <= 240000 ? target : null,
+                focus,
+                status: lastStatusLog
+            });
+            benchmarkPrevious = state;
+        } catch (err) {
+            if (!benchmarkWarned) {
+                benchmarkWarned = true;
+                ns.print("WARN: Benchmark sample failed: " + String(err));
+            }
+        }
+    }
+
     // Replacements for player properties deprecated since 2.3.0
     function getTimeInAug() { return Date.now() - resetInfo.lastAugReset; }
     function getTimeInBitnode() { return Date.now() - resetInfo.lastNodeReset; }
@@ -375,11 +455,14 @@ export async function main(ns) {
     async function mainLoop(ns) {
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
-        if (handlePreCasinoBootstrap(ns, player))
+        if (handlePreCasinoBootstrap(ns, player)) {
+            benchmarkSample(ns, player);
             return !autopilotHandoffLaunched && shouldWeKeepRunning(ns);
+        }
         await updateCachedData(ns);
         const stocksValue = await getStocksValueIfRamAvailable(ns);
         cachedStocksValue = stocksValue;
+        benchmarkSample(ns, player);
         await checkOnDaedalusStatus(ns, player, stocksValue);
         await checkIfBnIsComplete(ns, player);
         if (await maybeBuyWorldDaemonPortCrackers(ns, player, stocksValue))
@@ -746,6 +829,13 @@ export async function main(ns) {
                 `${formatDuration(getTimeInBitnode())} ` +
                 `(${(player.skills.hacking >= wdHack ? `hack (${wdHack.toFixed(0)})` : 'bladeburner')} win condition)`;
             persist_log(ns, text);
+            benchmarkAppend(ns, "node_complete", {
+                completionMs: getTimeInBitnode(),
+                hacking: player.skills.hacking,
+                requiredHacking: Number.isFinite(wdHack) ? wdHack : null,
+                winCondition: player.skills.hacking >= wdHack ? "hacking" : "bladeburner",
+                installedAugCount: playerInstalledAugCount
+            });
             log(ns, `SUCCESS: ${text}`, true, 'success');
             loggedBnCompletion = true; // Flag set to ensure that if we choose to stay in the BN, we only log the "BN completed" message once per reset.
         }
