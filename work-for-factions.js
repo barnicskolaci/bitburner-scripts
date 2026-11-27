@@ -2569,6 +2569,22 @@ function formatFactionInfiltrationSelection(bestLocation, factionName, remaining
 
 /** @param {NS} ns */
 async function runInfiltrationRunner(ns, city, company, factionName = null, takeCash = false, allowTravel = true) {
+    // BENCHMARK-V1: record attempts without adding a monitor or API calls.
+    const attemptStarted = Date.now();
+    const recordAttempt = (result, launched = false) => {
+        try {
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "infiltration_attempt", ts: Date.now(),
+                node: currentBitnode, augStart: currentLastAugReset,
+                city, company, faction: factionName, takeCash,
+                launched, success: result.success === true,
+                reason: result.reason || null,
+                durationMs: Date.now() - attemptStarted,
+                runnerDurationMs: result.durationMs ?? null
+            }) + "\n", "a");
+        } catch { /* Telemetry must never block infiltration. */ }
+        return result;
+    };
     const resultFile = `/Temp/infiltration-runner-${ns.pid}.txt`;
     ns.rm(resultFile);
     const args = ['--city', city, '--company', company, '--result-file', resultFile];
@@ -2581,12 +2597,12 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
             const result = { success: false, reason: 'grafting-active' };
             const detail = formatLocationPrepFailure(locationPrep);
             infiltrationConsoleStatus(`paused ${company}@${city}: ${result.reason}${detail} v=${workForFactionsVersion}`, 'log');
-            return result;
+            return recordAttempt(result);
         }
         const result = { success: false, reason: 'direct-go-to-location-failed' };
         const detail = formatLocationPrepFailure(locationPrep);
         infiltrationConsoleStatus(`failed ${company}@${city}: ${result.reason}${detail} v=${workForFactionsVersion}`, 'error');
-        return result;
+        return recordAttempt(result);
     }
     args.push('--location-ready');
     const startedAt = Date.now();
@@ -2594,7 +2610,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         [getFilePath('infiltration-runner.js'), JSON.stringify(args)]);
     if (!pid) {
         infiltrationConsoleStatus(`launch-failed ${company}@${city}`, 'error');
-        return { success: false, reason: 'launch-failed' };
+        return recordAttempt({ success: false, reason: 'launch-failed' });
     }
     while (await getNsDataThroughFile(ns, 'ns.isRunning(ns.args[0])', null, [pid]))
         await ns.sleep(100);
@@ -2603,7 +2619,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     parsedResult.durationMs = Date.now() - startedAt;
     infiltrationConsoleStatus(`${parsedResult.success ? 'done' : 'failed'} ${company}@${city}: ${parsedResult.reason}`,
         parsedResult.success ? 'log' : 'error');
-    return parsedResult;
+    return recordAttempt(parsedResult, true);
 }
 
 /** @param {NS} ns */
