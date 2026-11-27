@@ -1,7 +1,9 @@
+// INFRASTRUCTURE-ECONOMY-V1
 /** @param {NS} ns */
 export async function main(ns) {
     const options = ns.flags([
         ["interval", 30000],
+        ["home-reserve", 0],
         ["no-tail-windows", false],
         ["verbose-terminal", false],
         ["help", false],
@@ -36,7 +38,7 @@ async function ensureDarknetAutomation(ns, options) {
     }
 
     if (!ns.fileExists("DarkscapeNavigator.exe", "home")) {
-        if (!ns.scan("home").includes("darkweb"))
+        if (!ns.hasTorRouter())
             runOnce(ns, "Tasks/tor-manager.js", ["-c"]);
         else
             runOnce(ns, "Tasks/program-manager.js", ["-c"]);
@@ -47,11 +49,19 @@ async function ensureDarknetAutomation(ns, options) {
     const args = [];
     if (options["no-tail-windows"]) args.push("--no-tail-windows");
     if (options["verbose-terminal"]) args.push("--verbose-terminal");
-    runOnce(ns, "darknet.js", args);
+    runOnce(ns, "darknet.js", args, options["home-reserve"]);
 }
 
-function runOnce(ns, script, args = []) {
+function runOnce(ns, script, args = [], reserve = 0) {
     if (isRunning(ns, script)) return 0;
+    const ram = ns.getScriptRam(script, "home");
+    const free = ns.getServerMaxRam("home") -
+        ns.getServerUsedRam("home");
+
+    if (!(ram > 0) ||
+        free < ram + Math.max(0, Number(reserve) || 0))
+        return 0;
+
     const pid = ns.run(script, 1, ...args);
     if (pid > 0) ns.print(`INFO: Launched ${script} (pid ${pid}) with args: [${args.join(", ")}].`);
     else ns.print(`WARN: Failed to launch ${script} with args: [${args.join(", ")}].`);

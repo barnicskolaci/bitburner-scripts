@@ -1,0 +1,1 @@
+export async function main(ns) { ns.singularity.installAugmentations(ns.args[0]) }

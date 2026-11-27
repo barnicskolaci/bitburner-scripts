@@ -1,7 +1,9 @@
+// INFRASTRUCTURE-ECONOMY-V1
 import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } from '../helpers.js'
 
 const max_ram = 2 ** 30;
 const argsSchema = [
+    ['priority-target', 0],
     ['budget', 0.2], // Spend up to this much of current cash on ram upgrades per tick (Default is high, because these are permanent for the rest of the BN)
     ['reserve', null], // Reserve this much cash before determining spending budgets (defaults to contents of reserve.txt if not specified)
 ];
@@ -26,6 +28,20 @@ export async function main(ns) {
         let currentRam = await getNsDataThroughFile(ns, `ns.getServerMaxRam(ns.args[0])`, null, ["home"]);
         if (cost >= Number.MAX_VALUE || currentRam == max_ram)
             return log(ns, `INFO: We're at max home RAM (${formatRam(currentRam)})`);
+        if (currentRam < options['priority-target'] &&
+            Number.isFinite(cost) && cost > 0) {
+
+            await ns.write(
+                "/Temp/home-ram-priority.txt",
+                JSON.stringify({
+                    homeRam: currentRam,
+                    cost,
+                    reserve,
+                    updated: Date.now()
+                }), "w"
+            );
+        }
+
         const nextRam = currentRam * 2;
         const upgradeDesc = `home RAM from ${formatRam(currentRam)} to ${formatRam(nextRam)} (cost: ${formatMoney(cost)})`;
         if (spendable < cost)

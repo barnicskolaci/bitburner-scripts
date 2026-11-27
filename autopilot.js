@@ -823,24 +823,24 @@ export async function main(ns) {
      * @param {Player} player
      * @param {number} stocksValue */
     async function maybeBuyWorldDaemonPortCrackers(ns, player, stocksValue) {
-        if (resetInfo.currentNode != 8 || !installedAugmentations.includes(augTRP))
+        if (!singularityAvailable || !installedAugmentations.includes(augTRP))
             return false;
         const missingPrograms = await getNsDataThroughFile(ns,
             `ns.args.filter(program => !ns.fileExists(program, "home"))`,
             '/Temp/bn8-missing-port-crackers.txt', portCrackerNames);
         if (missingPrograms.length == 0)
             return false;
-        const needsTor = !await getNsDataThroughFile(ns, `ns.scan("home").includes("darkweb")`, '/Temp/has-tor-router.txt');
+        const needsTor = !await getNsDataThroughFile(ns, `ns.hasTorRouter()`, '/Temp/has-tor-router.txt');
         const missingCost = missingPrograms.reduce((total, program) => total + (portCrackerCosts[program] || 0), needsTor ? 200e3 : 0);
         if (player.money < missingCost && stocksValue > 0 && player.money + stocksValue >= missingCost) {
-            log(ns, `INFO: BN8 final path needs ${missingPrograms.join(", ")} for w0r1d_d43m0n. ` +
+            log(ns, `INFO: World Daemon final path needs ${missingPrograms.join(", ")} for w0r1d_d43m0n. ` +
                 `Liquidating stocks so programs can be purchased. Need ${formatMoney(missingCost)}, ` +
                 `cash ${formatMoney(player.money)}, stock ${formatMoney(stocksValue)}.`, true, 'info');
             forceStockLiquidation = true;
             return false;
         }
         if (player.money < missingCost) {
-            log_once(ns, `INFO: BN8 final path is waiting for ${formatMoney(missingCost)} cash to buy port crackers for w0r1d_d43m0n. ` +
+            log_once(ns, `INFO: World Daemon final path is waiting for ${formatMoney(missingCost)} cash to buy port crackers for w0r1d_d43m0n. ` +
                 `Missing: ${missingPrograms.join(", ")}. Current cash ${formatMoney(player.money)}, stock ${formatMoney(stocksValue)}.`);
             return false;
         }
@@ -850,7 +850,7 @@ export async function main(ns) {
             `ns.args.filter(program => ns.singularity.purchaseProgram(program))`,
             '/Temp/bn8-purchase-port-crackers.txt', missingPrograms);
         if (purchasedPrograms.length > 0) {
-            log(ns, `SUCCESS: Purchased BN8 final path port crackers: ${purchasedPrograms.join(", ")}.`, true, 'success');
+            log(ns, `SUCCESS: Purchased World Daemon final path port crackers: ${purchasedPrograms.join(", ")}.`, true, 'success');
             killScripts.push("daemon.js");
             lastScriptsCheck = 0;
             return true;

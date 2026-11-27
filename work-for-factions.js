@@ -216,6 +216,18 @@ function writeFactionWorkIdleStatus(ns, resetInfo, reason, detail = "") {
     }), "w");
 }
 
+// PROGRESSION-HUD-V1
+
+function recordFocusStop(ns, type, key, until) {
+    const file = "/Temp/focus-stop.txt";
+    const data = JSON.stringify({
+        pid: ns.pid, type, key, until
+    });
+
+    if (ns.read(file) !== data)
+        ns.write(file, data, "w");
+}
+
 function writeFactionRepTargetStatus(ns, status) {
     const entry = {
         ...status,
@@ -352,6 +364,7 @@ export async function main(ns) {
     scriptPid = ns.pid;
     disableLogs(ns, ['sleep']);
     ns.rm(factionRepHashTargetFile);
+    ns.rm("/Temp/focus-stop.txt");
     ns.atExit(() => ns.rm(factionRepHashTargetFile));
     log(ns, `INFO: work-for-factions.js version ${workForFactionsVersion}`, true, 'info');
     if (!options['no-tail-windows']) {
@@ -964,9 +977,9 @@ async function earnFactionInvite(ns, factionName) {
         const focusStudy = shouldFocus === undefined ? true : shouldFocus;
         if (player.money > options['pay-for-studies-threshold']) { // If we have sufficient money, pay for the best studies
             if (player.city != "Volhaven") await goToCity(ns, "Volhaven");
-            studying = await study(ns, focusStudy, "Algorithms");
+            studying = await study(ns, focusStudy, "Algorithms", null, "Hack ≥ " + requirement);
         } else if (uniByCity[player.city]) // Otherwise only go to free university if our city has a university
-            studying = await study(ns, focusStudy, "Computer Science");
+            studying = await study(ns, focusStudy, "Computer Science", null, "Hack ≥ " + requirement);
         else
             return ns.print(`You have insufficient money (${formatMoney(player.money)} < --pay-for-studies-threshold ` +
                 `${formatMoney(options['pay-for-studies-threshold'])}) to travel or pay for studies, and your current ` +
@@ -1142,6 +1155,13 @@ export async function crimeForKillsKarmaStats(ns, reqKills, reqKarma, reqStats, 
             crimeTime = await getNsDataThroughFile(ns, 'ns.singularity.commitCrime(ns.args[0], ns.args[1])', null, [crime, focusArg])
             if (shouldFocus && !options['no-tail-windows']) tail(ns); // Force a tail window open when auto-criming with focus so that the user can more easily kill this script
         }
+        if (crimeTime > 0)
+            recordFocusStop(ns, "CRIME", crime,
+                forever ? "No fixed target" :
+                getRemainingRequirements(player)
+                    .map(x => x.split(" (Have")[0])
+                    .join(", ") || "Goals met");
+
         // Periodic status update with progress
         if (lastCrime != crime || (Date.now() - lastStatusUpdateTime) > statusUpdateInterval) {
             lastCrime = crime;
@@ -1162,9 +1182,9 @@ export async function crimeForKillsKarmaStats(ns, reqKills, reqKarma, reqStats, 
 }
 
 /** @param {NS} ns */
-async function studyForCharisma(ns, focus) {
+async function studyForCharisma(ns, focus, until) {
     if (!await goToCity(ns, 'Volhaven')) return false;
-    return await study(ns, focus, 'Leadership', 'ZB Institute of Technology');
+    return await study(ns, focus, 'Leadership', 'ZB Institute of Technology', until);
 }
 
 const uniByCity = Object.fromEntries([["Aevum", "Summit University"], ["Sector-12", "Rothman University"], ["Volhaven", "ZB Institute of Technology"]]);
@@ -1181,7 +1201,7 @@ const combatLevelMultBySkill = {
 };
 
 /** @param {NS} ns */
-async function study(ns, focus, course, university = null) {
+async function study(ns, focus, course, university = null, until = "Not recorded") {
     if (options['no-studying']) {
         log(ns, `WARNING: Could not study '${course}' because --no-studying is set.`, false, 'warning');
         return;
@@ -1201,6 +1221,7 @@ async function study(ns, focus, course, university = null) {
         }
     }
     if (await getNsDataThroughFile(ns, `ns.singularity.universityCourse(ns.args[0], ns.args[1], ns.args[2])`, null, [university, course, focus])) {
+        recordFocusStop(ns, 'CLASS', course, until);
         log(ns, `Started studying '${course}' at '${university}'`, false, 'success');
         return true;
     }
@@ -1209,7 +1230,7 @@ async function study(ns, focus, course, university = null) {
 }
 
 /** @param {NS} ns */
-async function workOutAtGym(ns, focus, stat, gymName = "Powerhouse Gym") {
+async function workOutAtGym(ns, focus, stat, gymName = "Powerhouse Gym", until = "Not recorded") {
     const gymCity = Object.entries(bestGymByCity).find(([, gym]) => gym == gymName)?.[0];
     if (!gymCity) {
         log(ns, `ERROR: No city mapping found for gym "${gymName}"`, false, 'error');
@@ -1227,6 +1248,7 @@ async function workOutAtGym(ns, focus, stat, gymName = "Powerhouse Gym") {
     }
     if (!await goToCity(ns, gymCity)) return false;
     if (await getNsDataThroughFile(ns, `ns.singularity.gymWorkout(ns.args[0], ns.args[1], ns.args[2])`, null, [gymName, stat, focus])) {
+        recordFocusStop(ns, "CLASS", stat, until);
         log(ns, `Started training "${stat}" at "${gymName}"`, false, 'success');
         return true;
     }
@@ -1385,7 +1407,7 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
             if (await isValidInterruption(ns, currentWork)) return;
             if (player.city != gymCity)
                 devConsoleLog(`Departure from "${player.city}" to "${gymCity}" for combat training at "${gymName}" before "${factionName}".`);
-            if (!await workOutAtGym(ns, shouldFocus, expectedGymStat, gymName)) return false;
+            if (!await workOutAtGym(ns, shouldFocus, expectedGymStat, gymName, "Combat ≥ " + requirement)) return false;
             const playerAfterGymTravel = await getPlayerInfo(ns);
             if (player.city != playerAfterGymTravel.city)
                 devConsoleLog(`Arrived from "${player.city}" to "${playerAfterGymTravel.city}" for combat training at "${gymName}" before "${factionName}".`);
@@ -1397,14 +1419,56 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
                 `Currently Str: ${player.skills.strength}, Def: ${player.skills.defense}, Dex: ${player.skills.dexterity}, Agi: ${player.skills.agility}. ` +
                 `Gym can train only one combat stat at a time. Sequential ETA ${formatDuration(trainingPlan.sequentialEtaMs)}; ` +
                 `hypothetical all-at-once ETA ${formatDuration(trainingPlan.hypotheticalParallelEtaMs)} is not available via gymWorkout. ` +
-                `Current stat ETA ${formatDuration(statPlan?.etaMs || 0)}. By stat: ${formatCombatTrainingPlan(trainingPlan)}.`, false, 'info');
+                `Current stat ETA ${formatDuration(statPlan?.etaMs || 0)}. By stat: ${formatCombatTrainingPlan(trainingPlan)}.`, false);
         }
         await ns.sleep(loopSleepInterval);
     }
 }
 
 /** @param {NS} ns */
+
+// INFILTRATION-CHARISMA-V1
+async function trainInfiltrationCharisma(ns, preferredCity) {
+    if (options['no-studying']) return false;
+
+    const player = await getPlayerInfo(ns);
+
+    if (player.skills.charisma >= getMinCombatStat(player))
+        return false;
+
+    const work = await getCurrentWorkInfo(ns);
+
+    if (work.type === "GRAFTING") return false;
+
+    if (String(work.classType || "").toLowerCase() === "leadership") {
+        recordFocusStop(ns, "CLASS", "Leadership",
+            "Cha ≥ " + getMinCombatStat(player));
+        return true;
+    }
+
+    const city = uniByCity[player.city] ? player.city :
+        (uniByCity[preferredCity] ? preferredCity : "Volhaven");
+
+    if (city !== player.city &&
+        !isCrossCityBackgroundTrainingEnabled())
+        return false;
+
+    const travel =
+        (city !== player.city ? cityTravelCost : 0) +
+        (preferredCity && preferredCity !== city ? cityTravelCost : 0);
+
+    if (player.money < options['pay-for-studies-threshold'] + travel ||
+        (isBn8() && player.money < bn8CashReserve + travel))
+        return false;
+
+    if (city !== player.city && !await goToCity(ns, city))
+        return false;
+
+    return await study(ns, false, "Leadership", uniByCity[city], "Cha ≥ " + getMinCombatStat(player));
+}
+
 async function startBackgroundCombatTraining(ns, requirement, factionName = "unknown faction", preferredCity = null) {
+    if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
     const gymStatBySkill = { strength: "str", defense: "def", dexterity: "dex", agility: "agi" };
     const player = await getPlayerInfo(ns);
@@ -1437,7 +1501,10 @@ async function startBackgroundCombatTraining(ns, requirement, factionName = "unk
             `have ${formatMoney(player.money)}. Infiltration will continue.`, false, 'info');
         return false;
     }
-    if (currentClassType === expectedGymStat && currentWork.location === gymName) return true;
+    if (currentClassType === expectedGymStat && currentWork.location === gymName) {
+        recordFocusStop(ns, "CLASS", expectedGymStat, "Combat ≥ " + requirement);
+        return true;
+    }
     if (currentWork.type == "GRAFTING") {
         log(ns, `Cannot prepare background ${statToTrain} training at ${gymName} before "${factionName}" because grafting is active. ` +
             `Infiltration will continue without background training.`, false, 'info');
@@ -1448,7 +1515,7 @@ async function startBackgroundCombatTraining(ns, requirement, factionName = "unk
         log(ns, `Stopped current ${currentWork.type} work to prepare background ${statToTrain} training at ${gymName} ` +
             `before "${factionName}". Infiltration still has priority.`, false, 'info');
     }
-    const started = await workOutAtGym(ns, false, expectedGymStat, gymName);
+    const started = await workOutAtGym(ns, false, expectedGymStat, gymName, "Combat ≥ " + requirement);
     if (started)
         log(ns, `Prepared background ${statToTrain} training at ${gymName}${gymCity ? ` in ${gymCity}` : ""} for "${factionName}" before starting infiltration. ` +
             `Current combat min ${getMinCombatStat(player)}, target ${requirement}.`, false, 'info');
@@ -1470,6 +1537,7 @@ async function stopBackgroundCombatTraining(ns, reason = "infiltration") {
 
 /** @param {NS} ns */
 async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration", preferredCity = null) {
+    if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
     const gymStatBySkill = { strength: "str", defense: "def", dexterity: "dex", agility: "agi" };
     const player = await getPlayerInfo(ns);
@@ -1490,7 +1558,10 @@ async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration"
             `have ${formatMoney(player.money)}. Infiltration will continue.`, false, 'info');
         return false;
     }
-    if (currentClassType === expectedGymStat && currentWork.location === gymName) return true;
+    if (currentClassType === expectedGymStat && currentWork.location === gymName) {
+        recordFocusStop(ns, "CLASS", expectedGymStat, "No fixed target");
+        return true;
+    }
     if (currentWork.type == "GRAFTING") {
         log(ns, `Cannot prepare background ${statToTrain} training before ${reason} because grafting is active. ` +
             `Infiltration will continue without background training.`, false, 'info');
@@ -1500,7 +1571,7 @@ async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration"
         await stop(ns);
         log(ns, `Stopped current ${currentWork.type} work to prepare background ${statToTrain} training before ${reason}.`, false, 'info');
     }
-    const started = await workOutAtGym(ns, false, expectedGymStat, gymName);
+    const started = await workOutAtGym(ns, false, expectedGymStat, gymName, "No fixed target");
     if (started)
         log(ns, `Prepared background ${statToTrain} training at ${gymName}${gymCity ? ` in ${gymCity}` : ""} before ${reason}. ` +
             `Combat min ${getMinCombatStat(player)}.`, false, 'info');
@@ -2450,6 +2521,9 @@ async function workForFallbackCrimeMoney(ns, moneyTarget) {
         await getNsDataThroughFile(ns, 'ns.singularity.commitCrime(ns.args[0], ns.args[1])', null, ["Mug", focusArg]);
         if (shouldFocus && !options['no-tail-windows']) tail(ns);
     }
+    recordFocusStop(ns, "CRIME", "Mug",
+        "Cash ≥ " + formatMoney(fallbackTarget));
+
     await ns.sleep(Math.max(loopSleepInterval, mugStats.time || 0));
     return true;
 }
@@ -2814,14 +2888,14 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
                     if (!options['no-tail-windows']) tail(ns); // Force a tail window open to help the user kill this script if they accidentally closed the tail window and don't want to keep studying
                 }
                 if (!isStudying) { // Study at ZB university if CHA is the limiter.
-                    if (await studyForCharisma(ns, shouldFocus))
+                    if (await studyForCharisma(ns, shouldFocus, "Cha ≥ " + requiredCha))
                         [isWorking, isStudying] = [false, true];
                 }
                 if (requiredCha - player.skills.charisma > 10) { // Try to spend hacknet-node hashes on university upgrades while we've got a ways to study to make it go faster
                     let spentHashes = await trySpendHashes(ns, "Improve Studying");
                     if (spentHashes > 0) {
                         log(ns, 'Bought a "Improve Studying" upgrade.', false, 'success');
-                        await studyForCharisma(ns, shouldFocus); // We must restart studying for the upgrade to take effect.
+                        await studyForCharisma(ns, shouldFocus, "Cha ≥ " + requiredCha); // We must restart studying for the upgrade to take effect.
                     }
                 }
             }
@@ -2862,6 +2936,10 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
                 break;
             }
         }
+        if (isWorking && !isStudying)
+            recordFocusStop(ns, "COMPANY", companyName,
+                "Rep ≥ " + formatNumberShort(repRequiredForFaction));
+
         if (lastStatus != status || (Date.now() - lastStatusUpdateTime) > statusUpdateInterval) {
             lastStatus = status;
             lastStatusUpdateTime = Date.now();

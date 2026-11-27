@@ -30,6 +30,9 @@ export async function main(ns) {
     // Globals need to reset at startup. Otherwise, they can survive e.g. flumes and new BNs and return stale results
     playerInBladeburner = false;
     nodeMap = {};
+    progressionSample = null;
+    progressionAt = 0;
+    progressionFaction = "";
     doc = eval('document');
     hook0 = doc.getElementById('overview-extra-hook-0');
     hook1 = doc.getElementById('overview-extra-hook-1');
@@ -308,6 +311,8 @@ async function getHudData(ns, bitNode, dictSourceFiles, options) {
         hudData.push(val1, val2, val3)
     }
 
+    hudData.push(...await darknetHud(ns));
+
     // Show current share power
     {
         const val = ["Share Pwr"]
@@ -321,8 +326,165 @@ async function getHudData(ns, bitNode, dictSourceFiles, options) {
         hudData.push(val)
     }
 
+
+    hudData.push(...await progressionRows(ns, bitNode, dictSourceFiles));
     return hudData
 }
+
+// PROGRESSION-HUD-V1
+
+let progressionSample = null;
+let progressionAt = 0;
+let progressionFaction = "";
+
+function progressionJson(ns, file) {
+    try {
+        return JSON.parse(ns.read(file));
+    } catch {
+        return {};
+    }
+}
+
+function progressionKey(key) {
+    return String(key || "").toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+}
+
+async function progressionRows(ns, bitNode, sf) {
+    const rows = [
+        ["Infil", false],
+        ["Rep", false],
+        ["ETA", false],
+        ["Until", false]
+    ];
+
+    if (bitNode !== 4 && !(4 in sf)) return rows;
+
+    const ps = ns.ps("home");
+
+    const target = progressionJson(
+        ns, "/Temp/work-for-factions-rep-target.txt"
+    );
+
+    const note = progressionJson(
+        ns, "/Temp/focus-stop.txt"
+    );
+
+    const runner = ps.find(
+        p => p.filename.endsWith("infiltration-runner.js")
+    );
+
+    const arg = flag => {
+        const i = runner ? runner.args.indexOf(flag) : -1;
+        return i >= 0 ?
+            String(runner.args[i + 1] || "") : "";
+    };
+
+    const validTarget = target.status === "active" &&
+        ps.some(p => p.pid === target.pid &&
+            p.filename.endsWith("work-for-factions.js"));
+
+    const faction = runner ? arg("--faction") : "";
+
+    const objective = runner ?
+        (runner.args.includes("--cash") ? "Cash" : faction) : "";
+
+    if (objective) {
+        rows[0] = [
+            "Infil", true, objective,
+            arg("--company") + " / " + arg("--city")
+        ];
+    }
+
+    // Reuse the existing HUD loop.
+    // Refresh additional Singularity data every 5 seconds.
+
+    if (Date.now() - progressionAt >= 5000 ||
+        faction !== progressionFaction) {
+
+        progressionAt = Date.now();
+        progressionFaction = faction;
+
+        try {
+            progressionSample = await getNsDataThroughFile(
+                ns,
+                '({work: ns.singularity.getCurrentWork(), rep: ns.args[0] ? ns.singularity.getFactionRep(ns.args[0]) : null})',
+                "/Temp/progression-hud-sample.txt",
+                [faction], false, 1, 50, true
+            );
+        } catch {
+            progressionSample = null;
+        }
+    }
+
+    if (faction && validTarget &&
+        target.factionName === faction) {
+
+        const live = progressionSample?.rep;
+
+        const rep = Number.isFinite(live) ?
+            live : target.currentRep;
+
+        const left = Math.max(0, target.targetRep - rep);
+        const age = Date.now() - target.updated;
+
+        const eta = target.remainingRep > 0 &&
+            Number.isFinite(target.etaMs) ?
+            Math.max(0, target.etaMs *
+                left / target.remainingRep) : 0;
+
+        const minutes = Math.ceil(eta / 60000);
+
+        const etaText = age > 240000 ? "Stale" :
+            minutes >= 60 ?
+                Math.floor(minutes / 60) + "h " +
+                minutes % 60 + "m" :
+                minutes + "m";
+
+        rows[1] = [
+            "Rep", true,
+            formatNumberShort(rep, 4, 1) + "/" +
+            formatNumberShort(target.targetRep, 4, 1),
+            Number.isFinite(live) ?
+                "Live reputation" : "Last worker estimate"
+        ];
+
+        rows[2] = [
+            "ETA", true, etaText,
+            "Worker estimate, updated " +
+            Math.floor(age / 1000) + "s ago"
+        ];
+    }
+
+    const work = progressionSample?.work;
+
+    if (work?.type) {
+        const key = work.classType ||
+            work.crimeType ||
+            work.companyName ||
+            work.factionName;
+
+        const matches = note.type === work.type &&
+            progressionKey(note.key) === progressionKey(key) &&
+            ps.some(p => p.pid === note.pid &&
+                p.filename.endsWith("work-for-factions.js"));
+
+        const until = matches ? note.until :
+            work.type === "GRAFTING" ? "Graft complete" :
+            work.type === "FACTION" && validTarget &&
+                target.factionName === work.factionName ?
+                "Rep ≥ " + formatNumberShort(target.targetRep) :
+                "Not recorded";
+
+        rows[3] = [
+            "Until", true, until,
+            "Current work stop condition. Background work may be re-evaluated earlier."
+        ];
+    }
+
+    return rows;
+}
+
 
 /** @param {number} value
  *  @returns {string} The number formatted as a string with up to 6 significant digits, but no more than the specified number of decimal places. */
@@ -366,3 +528,192 @@ const css = (rootStyle) => `<style id="statsCSS">
         background-color: ${rootStyle?.backgroundColor || "#900C"};
     }
 </style>`;
+
+
+// DARKNET-HUD-V1
+
+let dnHosts = new Set(["darkweb"]);
+let dnLogs = new Map();
+let dnSamples = [];
+let dnXp = 0;
+let dnLast = 0;
+let dnMax = 0;
+let dnUsed = 0;
+let dnActive = 0;
+let dnError = false;
+
+async function darknetHud(ns) {
+    if (!ns.fileExists("DarkscapeNavigator.exe", "home"))
+        return [
+            ["DN RAM", true, "Locked", "Requires DarkscapeNavigator.exe"],
+            ["DN Inc", false],
+            ["DN XP", false]
+        ];
+
+    const now = Date.now();
+
+    if (now - dnLast >= 5000) {
+        dnLast = now;
+
+        try {
+            const topology = JSON.parse(
+                ns.read("/Temp/darknet-topology.txt") || "{}"
+            );
+
+            for (const [host, parent] of
+                Object.entries(topology.parents || {})) {
+                dnHosts.add(host);
+                dnHosts.add(parent);
+            }
+
+            for (const [host, children] of
+                Object.entries(topology.children || {})) {
+                dnHosts.add(host);
+                for (const child of children)
+                    dnHosts.add(child);
+            }
+        } catch {}
+
+        try {
+            const data = await getNsDataThroughFile(
+                ns, `(() => {
+                    const result = {
+                        money: ns.getMoneySources().sinceInstall.darknet || 0,
+                        max: 0, used: 0, active: 0, logs: []
+                    };
+
+                    for (const host of JSON.parse(ns.args[0])) {
+                        if (!ns.dnet.isDarknetServer(host)) continue;
+
+                        try {
+                            const processes = ns.ps(host);
+                            const workers = processes.filter(p =>
+                                /(^|\\/)darknet[^/]*\\.js$/.test(p.filename)
+                            );
+
+                            if (!workers.length) continue;
+
+                            result.active++;
+                            result.max += ns.getServerMaxRam(host);
+                            result.used += ns.getServerUsedRam(host);
+
+                            for (const p of workers)
+                                result.logs.push([
+                                    p.pid, ns.getScriptLogs(p.pid)
+                                ]);
+                        } catch {}
+                    }
+
+                    return result;
+                })()`,
+                "/Temp/darknet-hud-sample.txt",
+                [JSON.stringify([...dnHosts])],
+                false, 1, 50, true
+            );
+
+            dnError = false;
+            dnMax = data.max;
+            dnUsed = data.used;
+            dnActive = data.active;
+
+            const nextLogs = new Map();
+
+            for (const [pid, logs] of data.logs) {
+                nextLogs.set(pid, logs);
+
+                const old = dnLogs.get(pid);
+                if (!old) continue;
+
+                // Find overlap with previous log snapshot.
+                let overlap = Math.min(old.length, logs.length);
+
+                while (overlap > 0 &&
+                    !old.slice(-overlap).every(
+                        (line, i) => line === logs[i]
+                    ))
+                    overlap--;
+
+                for (const line of logs.slice(overlap)) {
+                    // Avoid duplicate worker-generated messages.
+                    if (line.includes("SUCCESS:")) continue;
+
+                    const match = line.match(
+                        /Gained ([0-9.,]+)([kmbtqQ]?) cha xp/i
+                    );
+
+                    if (!match) continue;
+
+                    const powers = {
+                        k: 1e3, m: 1e6, b: 1e9,
+                        t: 1e12, q: 1e15, Q: 1e18
+                    };
+
+                    const xp = Number(
+                        match[1].replaceAll(",", "")
+                    ) * (powers[match[2]] || 1);
+
+                    if (Number.isFinite(xp))
+                        dnXp += xp;
+                }
+            }
+
+            dnLogs = nextLogs;
+
+            if (dnSamples.length &&
+                data.money < dnSamples.at(-1).money)
+                dnSamples = [];
+
+            dnSamples.push({
+                time: Date.now(),
+                money: data.money,
+                xp: dnXp
+            });
+
+            while (dnSamples.length > 1 &&
+                Date.now() - dnSamples[0].time > 60000)
+                dnSamples.shift();
+
+        } catch {
+            dnError = true;
+        }
+    }
+
+    const first = dnSamples[0];
+    const last = dnSamples.at(-1);
+
+    const seconds = first && last ?
+        (last.time - first.time) / 1000 : 0;
+
+    const ready = seconds >= 10;
+
+    const income = ready ?
+        (last.money - first.money) / seconds : 0;
+
+    const xpRate = ready ?
+        (last.xp - first.xp) / seconds : 0;
+
+    const ramText = dnMax > 0 ?
+        formatRam(dnMax) + " " +
+        (100 * dnUsed / dnMax).toFixed(1) + "%" :
+        "Idle";
+
+    return [
+        ["DN RAM", true,
+            dnError ? "Unavailable" : ramText,
+            dnActive + " observed active Darknet servers. " +
+            formatRam(dnUsed) + " used of " +
+            formatRam(dnMax)],
+
+        ["DN Inc", true,
+            dnError ? "Stale" : ready ?
+            formatMoney(income, 3, 2) + "/sec" : "Measuring",
+            "Darknet income over the last minute"],
+
+        ["DN XP", true,
+            dnError ? "Stale" : ready ?
+            "~" + formatNumberShort(xpRate, 3, 2) + "/sec" :
+            "Measuring",
+            "Estimated Darknet charisma XP/sec from reward logs. " +
+            "Excludes gym and university training."]
+    ];
+}

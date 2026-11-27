@@ -1,3 +1,4 @@
+// INFILTRATION-PERFORMANCE-V2
 // This script is awesome and will autocomplete the infiltrate tasks in BitBurner.
 // This was copied from https://github.com/5p0ng3b0b/bitburner-scripts/blob/main/autoinfiltrate.js and modified.
 // Type "wget https://https://raw.githubusercontent.com/66Ton99/bitburner-scripts/refs/heads/main/infiltrate.js infiltrate.js" from you home terminal to download.
@@ -25,6 +26,9 @@ const state = {
 
 // Speed of game actions, in milliseconds. Default 22
 const speed = 22;
+const idleScanMs = 100;
+let lastIdleScan = -Infinity;
+let lastHospitalScan = -Infinity;
 
 // Small hack to save RAM.
 // This will work smoothly, because the script does not use
@@ -77,6 +81,7 @@ function stopAutomation(print = null) {
 	}
 	delete wnd.tmrAutoInf;
 	wnd.tmrAutoInfIds = [];
+	unwrapEventListeners();
 	endInfiltration();
 }
 
@@ -435,7 +440,7 @@ const infiltrationGames = [
 			//get the amount of wires
 			let wireCount = 0;
 			for (let i = wireCount; i < samples.length; i++) {
-				if (numberHack.includes(samples[i].innerText)) wireCount += 1;
+				if (numberHack.includes(samples[i].textContent)) wireCount += 1;
 				else break;
 			}
 			let index = wireCount;
@@ -514,6 +519,8 @@ export async function main(ns) {
 	if (args.status) {
 		if (wnd.tmrAutoInf || getAutomationTimerIds().length > 0) {
 			print("Automated infiltration is active");
+            print("Tracked keydown listeners: " +
+                (doc.__bbInfKeyShim?.count() ?? 0));
 		} else {
 			print("Automated infiltration is inactive");
 		}
@@ -545,11 +552,14 @@ export async function main(ns) {
  * The infiltration loop, which is called at a rapid interval
  */
 function infLoop() {
-	if (!state.started) {
-		waitForStart();
-	} else {
-		playGame();
-	}
+    if (!state.started) {
+        const now = Date.now();
+        if (now - lastIdleScan < idleScanMs) return;
+        lastIdleScan = now;
+        waitForStart();
+    } else {
+        playGame();
+    }
 }
 
 /**
@@ -617,9 +627,10 @@ function getLines(elements) {
  * Reset the state after infiltration is done.
  */
 function endInfiltration() {
-	unwrapEventListeners();
-	state.company = "";
-	state.started = false;
+    state.company = "";
+    state.started = false;
+    state.game = {};
+    lastHospitalScan = -Infinity;
 }
 
 /**
@@ -704,7 +715,11 @@ function normalizeGameTitle(title) {
  */
 function playGame() {
 	const screens = doc.querySelectorAll(".MuiContainer-root");
-	const bodyText = doc.body?.innerText || "";
+	const now = Date.now();
+    const scanHospital = now - lastHospitalScan >= 200;
+    if (scanHospital) lastHospitalScan = now;
+    const bodyText = scanHospital
+        ? (doc.body?.textContent || "") : "";
 
 	if (bodyText.includes("Infiltration was cancelled because you were hospitalized")) {
 		if (!state.quiet)
@@ -762,117 +777,210 @@ function playGame() {
  * Is this cheating? Or is it real hacking? Don't care, as long
  * as it's working :)
  */
+
 function wrapEventListeners() {
-	if (!doc._addEventListener) {
-		doc._addEventListener = doc.addEventListener;
+    if (doc.__bbInfKeyShim) return;
 
-		doc.addEventListener = function (type, callback, options) {
-			if ("undefined" === typeof options) {
-				options = false;
-			}
-			let handler = false;
+    if (doc._addEventListener || doc._removeEventListener)
+        unwrapEventListeners();
 
-			// For this script, we only want to modify "keydown" events.
-			if ("keydown" === type) {
-				handler = function (...args) {
-					if (!args[0].isTrusted) {
-						const hackedEv = {};
+    const add = doc.addEventListener;
+    const remove = doc.removeEventListener;
+    const active = new Map();
 
-						for (const key in args[0]) {
-							if ("isTrusted" === key) {
-								hackedEv.isTrusted = true;
-							} else if ("function" === typeof args[0][key]) {
-								hackedEv[key] = args[0][key].bind(args[0]);
-							} else {
-								hackedEv[key] = args[0][key];
-							}
-						}
+    const captureOf = o =>
+        typeof o === "boolean" ? o : !!o?.capture;
 
-						Object.setPrototypeOf(hackedEv, KeyboardEvent.prototype);
-						args[0] = hackedEv;
-					}
+    function forget(callback, capture, rec) {
+        const row = active.get(callback);
 
-					return callback.apply(callback, args);
-				};
+        if (!row || row.get(capture) !== rec) return;
 
-				for (const prop in callback) {
-					if ("function" === typeof callback[prop]) {
-						handler[prop] = callback[prop].bind(callback);
-					} else {
-						handler[prop] = callback[prop];
-					}
-				}
-			}
+        row.delete(capture);
 
-			if (!this.eventListeners) {
-				this.eventListeners = {};
-			}
-			if (!this.eventListeners[type]) {
-				this.eventListeners[type] = [];
-			}
-			this.eventListeners[type].push({
-				listener: callback,
-				useCapture: options,
-				wrapped: handler,
-			});
+        if (!row.size)
+            active.delete(callback);
 
-			return this._addEventListener(
-				type,
-				handler ? handler : callback,
-				options
-			);
-		};
-	}
+        if (rec.abort)
+            rec.signal.removeEventListener("abort", rec.abort);
+    }
 
-	if (!doc._removeEventListener) {
-		doc._removeEventListener = doc.removeEventListener;
+    function trusted(event) {
+        if (event.isTrusted) return event;
 
-		doc.removeEventListener = function (type, callback, options) {
-			if ("undefined" === typeof options) {
-				options = false;
-			}
+        const copy = {};
 
-			if (!this.eventListeners) {
-				this.eventListeners = {};
-			}
-			if (!this.eventListeners[type]) {
-				this.eventListeners[type] = [];
-			}
+        for (const key in event) {
+            try {
+                const v = event[key];
 
-			for (let i = 0; i < this.eventListeners[type].length; i++) {
-				if (
-					this.eventListeners[type][i].listener === callback &&
-					this.eventListeners[type][i].useCapture === options
-				) {
-					if (this.eventListeners[type][i].wrapped) {
-						callback = this.eventListeners[type][i].wrapped;
-					}
+                Object.defineProperty(copy, key, {
+                    value: typeof v === "function"
+                        ? v.bind(event) : v,
+                    writable: true,
+                    configurable: true
+                });
+            } catch (_) {}
+        }
 
-					this.eventListeners[type].splice(i, 1);
-					break;
-				}
-			}
+        for (const key of ["isTrusted", "key", "code", "keyCode"]) {
+            Object.defineProperty(copy, key, {
+                value: key === "isTrusted" ? true : event[key],
+                writable: true,
+                configurable: true
+            });
+        }
 
-			if (this.eventListeners[type].length == 0) {
-				delete this.eventListeners[type];
-			}
+        Object.setPrototypeOf(copy, KeyboardEvent.prototype);
+        return copy;
+    }
 
-			return this._removeEventListener(type, callback, options);
-		};
-	}
+    doc.addEventListener = function(type, callback, options) {
+        if (type !== "keydown" || !callback ||
+            (typeof callback !== "function" &&
+             typeof callback.handleEvent !== "function"))
+            return add.call(this, type, callback, options);
+
+        const capture = captureOf(options);
+        const signal = options?.signal;
+
+        if (signal?.aborted) return;
+
+        let row = active.get(callback);
+
+        if (!row)
+            active.set(callback, row = new Map());
+
+        if (row.has(capture)) return;
+
+        const rec = {
+            options,
+            signal,
+            abort: null,
+            wrapper: null
+        };
+
+        rec.wrapper = function(event) {
+            if (options?.once)
+                forget(callback, capture, rec);
+
+            const e = trusted(event);
+
+            if (typeof callback === "function")
+                return callback.call(this, e);
+
+            return callback.handleEvent(e);
+        };
+
+        row.set(capture, rec);
+
+        try {
+            add.call(this, type, rec.wrapper, options);
+
+            if (signal) {
+                rec.abort = () =>
+                    forget(callback, capture, rec);
+
+                signal.addEventListener(
+                    "abort", rec.abort, { once: true }
+                );
+            }
+        } catch (e) {
+            forget(callback, capture, rec);
+            throw e;
+        }
+    };
+
+    doc.removeEventListener = function(type, callback, options) {
+        const capture = captureOf(options);
+
+        const rec = type === "keydown" &&
+            active.get(callback)?.get(capture);
+
+        if (!rec)
+            return remove.call(this, type, callback, options);
+
+        remove.call(this, type, rec.wrapper, capture);
+        forget(callback, capture, rec);
+    };
+
+    doc.__bbInfKeyShim = {
+        count() {
+            let n = 0;
+
+            for (const row of active.values())
+                n += row.size;
+
+            return n;
+        },
+
+        restore() {
+            for (const [callback, row] of active) {
+                for (const [capture, rec] of row) {
+                    remove.call(
+                        doc, "keydown", rec.wrapper, capture
+                    );
+
+                    if (rec.abort)
+                        rec.signal.removeEventListener(
+                            "abort", rec.abort
+                        );
+
+                    if (!rec.signal?.aborted)
+                        add.call(
+                            doc, "keydown", callback, rec.options
+                        );
+                }
+            }
+
+            active.clear();
+
+            doc.addEventListener = add;
+            doc.removeEventListener = remove;
+
+            delete doc.__bbInfKeyShim;
+        }
+    };
 }
 
-/**
- * Revert the "wrapEventListeners" changes.
- */
 function unwrapEventListeners() {
-	if (doc._addEventListener) {
-		doc.addEventListener = doc._addEventListener;
-		delete doc._addEventListener;
-	}
-	if (doc._removeEventListener) {
-		doc.removeEventListener = doc._removeEventListener;
-		delete doc._removeEventListener;
-	}
-	delete doc.eventListeners;
+    if (doc.__bbInfKeyShim) {
+        doc.__bbInfKeyShim.restore();
+        return;
+    }
+
+    // Compatibility with the original solver.
+
+    const add = doc._addEventListener;
+    const remove = doc._removeEventListener;
+
+    if (add && remove && doc.eventListeners) {
+        for (const [type, entries] of
+            Object.entries(doc.eventListeners)) {
+
+            for (const entry of entries) {
+                if (!entry.wrapped) continue;
+
+                remove.call(
+                    doc, type, entry.wrapped, entry.useCapture
+                );
+
+                add.call(
+                    doc, type, entry.listener, entry.useCapture
+                );
+            }
+        }
+    }
+
+    if (add) {
+        doc.addEventListener = add;
+        delete doc._addEventListener;
+    }
+
+    if (remove) {
+        doc.removeEventListener = remove;
+        delete doc._removeEventListener;
+    }
+
+    delete doc.eventListeners;
 }

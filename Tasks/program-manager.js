@@ -1,10 +1,29 @@
+// INFRASTRUCTURE-ECONOMY-V1
 /** @param {NS} ns
  * the purpose of the program-manager is to buy all the programs
  * from the darkweb we can afford so we don't have to do it manually
  * or write them ourselves. Like tor-manager, this script dies a natural death
  * once all programs are bought. **/
 export async function main(ns) {
-    const programNames = ["BruteSSH.exe", "FTPCrack.exe", "relaySMTP.exe", "HTTPWorm.exe", "SQLInject.exe", "DarkscapeNavigator.exe"];
+    const programNames = ns.singularity.getDarkwebPrograms();
+
+    if (!programNames.length) return;
+
+    await ns.write(
+        "/Temp/darkweb-program-catalog.txt",
+        programNames.join("\n"), "w"
+    );
+
+    const order = [
+        "BruteSSH.exe", "FTPCrack.exe", "relaySMTP.exe",
+        "HTTPWorm.exe", "SQLInject.exe",
+        "DarkscapeNavigator.exe"
+    ];
+
+    const rank = p => p === "Formulas.exe" ? 1000 :
+        order.includes(p) ? order.indexOf(p) : 100;
+
+    programNames.sort((a,b) => rank(a)-rank(b));
     const interval = 2000;
 
     const keepRunning = ns.args.length > 0 && ns.args[0] == "-c";
@@ -16,6 +35,33 @@ export async function main(ns) {
         foundMissingProgram = false;
         for (const prog of programNames) {
             if (ns.fileExists(prog, "home")) continue;
+            const cost =
+                ns.singularity.getDarkwebProgramCost(prog);
+
+            let reserve = Math.max(
+                0, Number(ns.read("reserve.txt")) || 0
+            );
+
+            if (prog === "Formulas.exe") {
+                try {
+                    const p = JSON.parse(
+                        ns.read("/Temp/home-ram-priority.txt")
+                    );
+
+                    if (p.homeRam === ns.getServerMaxRam("home") &&
+                        Date.now() - p.updated < 120000 &&
+                        p.cost > 0)
+                        reserve = Math.max(reserve, p.reserve || 0)
+                            + p.cost;
+                } catch {}
+            }
+
+            if (!Number.isFinite(cost) || cost < 0 ||
+                ns.getServerMoneyAvailable("home") - reserve < cost) {
+                foundMissingProgram = true;
+                continue;
+            }
+
             if (ns.singularity.purchaseProgram(prog))
                 ns.toast(`Purchased ${prog}`, 'success');
             else

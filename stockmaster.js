@@ -1,3 +1,4 @@
+// INFRASTRUCTURE-ECONOMY-V1
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, runCommand, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatMoney, formatNumberShort, formatDuration, getStockSymbols
@@ -129,7 +130,7 @@ export async function main(ns) {
         do {
             await ns.sleep(sleepInterval);
             try {
-                const reserve = options['reserve'] != null ? options['reserve'] : Number(ns.read("reserve.txt") || 0);
+                const reserve = homeRamStockReserve(ns, options);
                 player = await getPlayerInfo(ns);
                 success = await tryGetStockMarketAccess(ns, player.money - reserve);
             } catch (err) {
@@ -165,13 +166,33 @@ export async function main(ns) {
     while (true) {
         try {
             const playerStats = await getPlayerInfo(ns);
-            const reserve = options['reserve'] != null ? options['reserve'] : Number(ns.read("reserve.txt") || 0);
+            const reserve = homeRamStockReserve(ns, options);
             // Check whether we have 4s access yes (once we do, we can stop checking)
             if (pre4s) pre4s = !(await checkAccess(ns, "has4SDataTixApi"));
             const holdings = await refresh(ns, !pre4s, allStocks, myStocks); // Returns total stock value
             const corpus = holdings + playerStats.money; // Corpus means total stocks + cash
             const maxHoldings = (1 - fracH) * corpus; // The largest value of stock we could hold without violiating fracH (Fraction to keep as cash)
-            if (pre4s && !mock && await tryGet4SApi(ns, playerStats, corpus * (options['buy-4s-budget'] - fracH) - reserve))
+            const priority = readHomeRamPriority(ns);
+
+            if (!mock && priority && playerStats.money < reserve &&
+                corpus >= reserve && myStocks.length) {
+
+                for (const stk of [...myStocks].sort(
+                    (a,b) => a.absReturn() - b.absReturn()
+                )) {
+                    if (ns.getServerMoneyAvailable("home") >= reserve)
+                        break;
+
+                    await doSellAll(ns, stk);
+                }
+
+                await ns.sleep(sleepInterval);
+                continue;
+            }
+
+            if (!priority && pre4s && !mock &&
+                await tryGet4SApi(ns, playerStats,
+                    corpus * (options['buy-4s-budget'] - fracH) - reserve))
                 continue; // Start the loop over if we just bought 4S API access
             // Be more conservative with our decisions if we don't have 4S data
             const thresholdToBuy = pre4s ? options['pre-4s-buy-threshold-return'] : options['buy-threshold'];
@@ -561,6 +582,33 @@ function doStatusUpdate(ns, stocks, myStocks, hudElement = null) {
 }
 
 /** @param {NS} ns **/
+function readHomeRamPriority(ns) {
+    try {
+        const p = JSON.parse(
+            ns.read("/Temp/home-ram-priority.txt")
+        );
+
+        return p.homeRam === ns.getServerMaxRam("home") &&
+            Date.now() - p.updated < 120000 &&
+            Number.isFinite(p.cost) && p.cost > 0 ? p : null;
+
+    } catch {
+        return null;
+    }
+}
+
+function homeRamStockReserve(ns, options) {
+    const base = options['reserve'] != null ?
+        options['reserve'] :
+        Number(ns.read("reserve.txt") || 0);
+
+    const p = readHomeRamPriority(ns);
+
+    return p ?
+        Math.max(base, p.reserve || 0) + p.cost :
+        base;
+}
+
 async function liquidate(ns) {
     allStockSymbols ??= await getStockSymbols(ns);
     if (allStockSymbols == null) return; // Nothing to liquidate, no API Access

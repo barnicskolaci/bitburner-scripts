@@ -1,3 +1,4 @@
+// INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
     hashCode, disableLogs, log, getFilePath, getConfiguration,
@@ -150,7 +151,7 @@ export async function main(ns) {
     const backupServerName = 'harakiri-sushi'; // Somewhat arbitrarily chosen. It's one of several servers with 16GB which requires no open ports to crack.
     const corporationMinHomeRam = 4096;
     const corporationSelfFundingCost = 150e9;
-    const darknetMinHomeRam = 8192;
+    const priorityHomeRam = 8192;
     const helperBurstRam = {
         stats: 3.6,
         go: 20.2,
@@ -289,9 +290,38 @@ export async function main(ns) {
         homeReservedRam = Math.min(homeMaxRam, Math.max(requestedReserve, getManagedHelperBurstReserve(ns)));
     }
 
+    function darknetPendingHomeRam(ns) {
+        const running = new Set(
+            ns.ps("home").map(p => p.filename.split("/").pop())
+        );
+
+        let ram = 0;
+
+        for (const file of ["Tasks/darknet-manager.js", "darknet.js"]) {
+            const cost = ns.getScriptRam(getFilePath(file), "home");
+
+            if (!(cost > 0)) return Infinity;
+
+            if (!running.has(file.split("/").pop()))
+                ram += cost;
+        }
+
+        return ram;
+    }
+
     function getManagedHackArgs(ns) {
         let args = getHackArgs(ns.args);
-        args = setOrReplaceArg(args, "--reserved-ram", homeReservedRam);
+        const pending = options['autopilot-mode'] &&
+            !options['disable-darknet'] ?
+            darknetPendingHomeRam(ns) : 0;
+
+        const total = ns.getServerMaxRam("home");
+
+        const reserve = total >= homeReservedRam + pending +
+            ns.getScriptRam(getFilePath("hack.js"), "home") ?
+            homeReservedRam + pending : homeReservedRam;
+
+        args = setOrReplaceArg(args, "--reserved-ram", reserve);
         args = setOrReplaceArg(args, "--double-reserve-threshold", Number.MAX_SAFE_INTEGER);
         if (!openTailWindows && !args.includes("--no-tail-windows"))
             args.push("--no-tail-windows");
@@ -468,7 +498,7 @@ export async function main(ns) {
             if (options['cashroot-priority'] && String(helper.name || '').split('/').pop() == 'work-for-factions.js')
                 return false;
             return ['work-for-factions.js', 'go.js', 'gangs.js', 'sleeve.js', 'bladeburner.js',
-                'graft-manager.js', 'darknet-manager.js', 'faction-manager.js', 'backdoor-all-servers.js']
+                'graft-manager.js', 'faction-manager.js', 'backdoor-all-servers.js']
                 .includes(String(helper.name || '').split('/').pop());
         }
 
@@ -768,11 +798,24 @@ export async function main(ns) {
                     ignoreReservedRam: shouldBypassCorporationHomeRamGate(),
                 },
                 {
+                    // MANAGER-LAUNCH-FIX-V1
                     name: "Tasks/darknet-manager.js",
-                    args: () => !openTailWindows ? ['--no-tail-windows'] : [],
-                    shouldRun: () => options['casino-complete'] && !options['disable-darknet'] && reqRam(darknetMinHomeRam),
-                    cooldownMs: 60 * 1000,
-                    ignoreReservedRam: false,
+                    args: () => [
+                        "--interval", 5000,
+                        ...(!openTailWindows ?
+                            ["--no-tail-windows"] : [])
+                    ],
+                    shouldRun: () =>
+                        options["casino-complete"] &&
+                        !options["disable-darknet"] &&
+                        homeServer.ramAvailable(true) >=
+                            ns.getScriptRam(
+                                getFilePath("Tasks/darknet-manager.js"),
+                                "home"
+                            ),
+                    cooldownMs: 5000,
+                    relaunchIfExited: true,
+                    ignoreReservedRam: true,
                 },
                 {
                     name: "graft-manager.js",
@@ -786,6 +829,34 @@ export async function main(ns) {
             );
             asynchronousHelpers = asynchronousHelpers.filter(helper => !isMoneyFocusBlockedHelper(helper));
         }
+        const dnetIndex = asynchronousHelpers.findIndex(
+            h => h.name === "Tasks/darknet-manager.js");
+
+        const hackIndex = asynchronousHelpers.findIndex(
+            h => h.name === "hack.js");
+
+        if (dnetIndex > hackIndex && hackIndex >= 0)
+            asynchronousHelpers.splice(
+                hackIndex, 0,
+                asynchronousHelpers.splice(dnetIndex, 1)[0]
+            );
+
+        const earlyDarknetIndex =
+            asynchronousHelpers.findIndex(tool =>
+                tool.name.endsWith("darknet-manager.js"));
+
+        if (earlyDarknetIndex >= 0)
+            asynchronousHelpers.unshift(
+                ...asynchronousHelpers.splice(
+                    earlyDarknetIndex, 1
+                )
+            );
+
+        asynchronousHelpers.sort((a, b) =>
+            Number(b.name.endsWith("darknet-manager.js")) -
+            Number(a.name.endsWith("darknet-manager.js"))
+        );
+
         // Add any additional scripts to be run provided by --run-script arguments
         options['run-script'].forEach(s => asynchronousHelpers.push({ name: s }));
         // Set these helper functions to not be marked as "temporary" when they are run (save their execution state)
@@ -800,8 +871,35 @@ export async function main(ns) {
         // Note: Periodic script are generally run every 30 seconds, but intervals are spaced out to ensure they aren't all bursting into temporary RAM at the same time.
         periodicScripts = [
             // Buy tor as soon as we can if we haven't already, and all the port crackers
-            { interval: 25000, name: "/Tasks/tor-manager.js", shouldRun: () => 4 in dictSourceFiles && !allHostNames.includes("darkweb") },
-            { interval: 26000, name: "/Tasks/program-manager.js", shouldRun: () => 4 in dictSourceFiles && !ns.fileExists("SQLInject.exe", "home") },
+            {
+                interval: 5000,
+                name: "/Tasks/tor-manager.js",
+                ignoreReservedRam: true,
+                shouldRun: () =>
+                    hasSingularityAccess() &&
+                    !ns.hasTorRouter()
+            },
+            {
+                interval: 26000,
+                name: "/Tasks/program-manager.js",
+                ignoreReservedRam: true,
+                shouldRun: () =>
+                    hasSingularityAccess() &&
+                    ns.hasTorRouter() &&
+                    [
+                        "BruteSSH.exe",
+                        "FTPCrack.exe",
+                        "relaySMTP.exe",
+                        "HTTPWorm.exe",
+                        "SQLInject.exe",
+                        "DarkscapeNavigator.exe",
+                        "ServerProfiler.exe",
+                        "DeepscanV1.exe",
+                        "DeepscanV2.exe",
+                        "AutoLink.exe",
+                        "Formulas.exe"
+                    ].some(p => !ns.fileExists(p, "home"))
+            },
             { interval: 27000, name: "/Tasks/contractor.js", minRamReq: 14.2 }, // Periodically look for coding contracts that need solving
             // Buy every hacknet upgrade with up to 4h payoff if it is less than 10% of our current money or 8h if it is less than 1% of our current money.
             { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", "4h", "--max-spend", getPlayerMoney(ns) * 0.1, "--reserve", hacknetReserve(ns)] },
@@ -811,7 +909,17 @@ export async function main(ns) {
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
                     const bn3Bootstrap = bitNodeN == 3;
-                    return ['--budget', bn3Bootstrap ? 1 : 0.5, '--reserve', bn3Bootstrap ? 0 : reservedMoney(ns)];
+                    const priority = ![3, 8, 10].includes(bitNodeN) &&
+                        ns.getServerMaxRam("home") < priorityHomeRam;
+
+                    return [
+                        '--budget', bn3Bootstrap || priority ? 1 : 0.5,
+                        '--reserve', bn3Bootstrap ? 0 : priority ?
+                            Number(ns.read("reserve.txt") || 0) :
+                            reservedMoney(ns),
+                        '--priority-target',
+                            priority ? priorityHomeRam : 0
+                    ];
                 },
                 shouldRun: () => 4 in dictSourceFiles && shouldImproveHacking()
             },
@@ -981,7 +1089,17 @@ export async function main(ns) {
                 log(ns, `INFO: Tool ${tool.name} was not launched because daemon is preserving ${formatRam(homeReservedRam)} home RAM.`);
             return false;
         }
-        const runResult = lowHomeRam ?
+        const runResult = [
+            "tor-manager.js",
+            "program-manager.js",
+            "darknet-manager.js"
+        ].includes(scriptBaseName(tool.name)) ?
+            await exec(ns, tool.name, "home",
+                tool.runOptions, ...args) :
+            scriptBaseName(tool.name) === "darknet-manager.js" ?
+                await exec(ns, tool.name, "home",
+                    tool.runOptions, ...args) :
+            lowHomeRam ?
             (await arbitraryExecution(ns, tool, 1, args, getServerByName(backupServerName).hasRoot() ? backupServerName : daemonHost)) :
             (await exec(ns, tool.name, daemonHost, tool.runOptions, ...args));
         if (runResult) {

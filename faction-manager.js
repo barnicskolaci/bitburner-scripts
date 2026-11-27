@@ -1,3 +1,4 @@
+// 66TON99-PROGRESSION-V2
 import {
     log, getConfiguration, instanceCount, formatNumberShort, formatMoney,
     getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
@@ -99,6 +100,9 @@ function getReqDonationForRep(repNeeded, factionOrFactionName) {
 }
 
 function shouldAllowDonationForAug(aug) {
+    if (![3, 8, 10].includes(bitNode) && aug?.desired &&
+        aug.name !== strNF && aug.name !== augTRP &&
+        !ownedAugmentations.includes(aug.name)) return true;
     return aug?.name == augTRP && !ownedAugmentations.includes(augTRP) &&
         !shouldDeferBn3TrpForDaedalusBatch();
 }
@@ -1144,9 +1148,24 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     let shouldReset = installTargetReady ||
         summary.pendingAugCount >= augsNeeded || summary.pendingAugInclNfCount >= augsNeededInclNf;
     let installCountdown = Number(options['install-countdown']) || 0;
-    const earlyInstallReason = getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
+
+    const progressionOrdinary = ![3, 8, 10].includes(bitNode) &&
+        !inFirstBn9Aug && !installedAugmentations.includes(augTRP);
+
+    const progressionPending = new Set(
+        [...status.purchased_augs, ...status.affordable_augs]
+            .filter(a => a !== strNF && !status.installed_augs.includes(a))
+    );
+
+    const progressionForceDue = progressionOrdinary &&
+        Date.now() - resetInfo.lastAugReset >= 60 * 60000 &&
+        progressionPending.size >= 4;
+    const earlyInstallReason = progressionForceDue
+        ? "[PROGRESSION] Timed reset safeguard: " +
+            progressionPending.size + " unique augmentations ready."
+        : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
         getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary);
-    if (!shouldReset && earlyInstallReason) {
+    if (earlyInstallReason && (!shouldReset || progressionForceDue)) {
         shouldReset = true;
         installCountdown = 0;
         resetStatus = `${earlyInstallReason}\n${resetStatus}`;
@@ -1236,7 +1255,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         };
     }
 
-    const delayReason = await shouldDelayAutomatedInstall(ns, resetInfo, status, augsNeeded, augsNeededInclNf,
+    const delayReason = await shouldDelayAutomatedInstall(ns, resetInfo, status,
+        progressionForceDue ? Math.min(augsNeeded, 4) : augsNeeded, augsNeededInclNf,
         !!earlyInstallReason);
     if (delayReason) {
         state.reservedPurchase = 0;
@@ -1266,7 +1286,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if (resetStatus.includes(baseResetStatus))
         resetStatus = resetStatus.replace(baseResetStatus, finalBaseResetStatus);
     baseResetStatus = finalBaseResetStatus;
-    const nfRepTopUpBlocker = earlyInstallReason ? null : getInstallBatchNeuroFluxRepTopUpBlocker();
+    const nfRepTopUpBlocker = (earlyInstallReason || progressionOrdinary) ? null : getInstallBatchNeuroFluxRepTopUpBlocker();
     if (nfRepTopUpBlocker) {
         state.reservedPurchase = finalTotalCost;
         state.installCountdown = 0;
@@ -1283,7 +1303,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if (state.reservedPurchase < finalTotalCost) {
         if (state.reservedPurchase == 0)
             state.installCountdown = Date.now() + (bn8FrequentInstall ? 0 : installCountdown);
-        else if (addedConcrete == 0 && addedNf == 0 && !status.affordable_augs.includes(augTRP) && !status.awaiting_install_augs.includes(augTRP)) {
+        else if (!progressionOrdinary && addedConcrete == 0 && addedNf == 0 && !status.affordable_augs.includes(augTRP) && !status.awaiting_install_augs.includes(augTRP)) {
             state.installCountdownResets++;
             const newCountdown = Date.now() + Math.max(10 * 1000,
                 installCountdown * (1 - (state.installCountdownResets / augsNeededInclNf)));
@@ -1293,7 +1313,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.reservedPurchase = finalTotalCost;
         writeInstallState(ns, state);
     }
-    if (state.installCountdown > Date.now()) {
+    if (!progressionForceDue && state.installCountdown > Date.now()) {
         resetStatus += `\n  Waiting for ${formatDuration(installCountdown)} (--install-countdown) ` +
             `to elapse before we install, in case we're close to being able to purchase more augmentations...`;
         ns.toast(`Heads up: faction-manager plans to reset in ${formatDuration(state.installCountdown - Date.now())}`, 'info');
@@ -1308,6 +1328,16 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         if (!purchaseSucceeded)
             return { status: `Augmentation purchase batch failed or was only partially purchased. Not installing; faction-manager will retry after the next refresh.` };
     }
+    if (progressionForceDue) {
+        const actual = new Set(ownedAugmentations.filter(a =>
+            a !== strNF && !installedAugmentations.includes(a)));
+
+        if (actual.size < 4) return {
+            status: "[PROGRESSION] Only " + actual.size +
+                " unique augmentations purchased; retrying later."
+        };
+    }
+
     return { status: launchAscendForManagedInstall(ns, status, summary), installing: true };
 }
 
