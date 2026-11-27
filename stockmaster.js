@@ -658,8 +658,23 @@ async function tryGet4SApi(ns, playerStats, budget) {
 /** @param {NS} ns
  * @param {"hasWseAccount"|"hasTixApiAccess"|"has4SData"|"has4SDataTixApi"} stockFn
  * Helper to check for one of the stock access functions */
+// BENCHMARK-V1: reuse existing stock access checks; no additional API queries.
+const benchmarkStockAccess = new Set();
 async function checkAccess(ns, stockFn) {
-    return await getNsDataThroughFile(ns, `ns.stock.${stockFn}()`)
+    const access = await getNsDataThroughFile(ns, `ns.stock.${stockFn}()`);
+    if (access && !benchmarkStockAccess.has(stockFn)) {
+        benchmarkStockAccess.add(stockFn);
+        try {
+            const now = Date.now();
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "stock_access_observed", ts: now,
+                node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
+                augStart: resetInfo.lastAugReset, elapsedMs: now - resetInfo.lastNodeReset,
+                access: stockFn
+            }) + "\n", "a");
+        } catch { /* Never interfere with stock trading. */ }
+    }
+    return access;
 }
 
 /** @param {NS} ns
