@@ -1039,13 +1039,27 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
     return { faction: augNfFaction.name, currentRep: augNfFaction.reputation, nextRep: nextNfRep, repGap, nextCost: nextNfCost, remainingBudget, budget };
 }
 
-function launchAscendForManagedInstall(ns, status, summary) {
+function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', options['on-reset-script']];
     if (summary.pendingAugInclNfCount == 0)
         ascendArgs.push("--allow-soft-reset");
     log(ns, `INFO: faction-manager.js invoking ascend.js to install: ${summary.augSummary}`, true, 'info');
     try {
+        // BENCHMARK-V1: this is the selected batch, not confirmation of a reset.
+        try {
+            const now = Date.now();
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "install_requested", ts: now,
+                node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
+                augStart: resetInfo.lastAugReset, elapsedMs: now - resetInfo.lastNodeReset,
+                augAgeMs: now - resetInfo.lastAugReset,
+                pendingUnique: summary.pendingAugCount,
+                pendingNeuroFlux: summary.pendingNfCount,
+                pendingTotal: summary.pendingAugInclNfCount,
+                summary: summary.augSummary
+            }) + "\n", "a");
+        } catch { /* Telemetry must never prevent a reset. */ }
         ns.spawn(getFilePath('ascend.js'), { threads: 1, spawnDelay: 1000 }, ...ascendArgs);
         return `Invoking ascend.js to install: ${summary.augSummary}`;
     } catch (error) {
@@ -1338,7 +1352,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         };
     }
 
-    return { status: launchAscendForManagedInstall(ns, status, summary), installing: true };
+    return { status: launchAscendForManagedInstall(ns, status, summary, resetInfo), installing: true };
 }
 
 /** Ram-dodge getting updated player info.
