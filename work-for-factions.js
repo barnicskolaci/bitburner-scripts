@@ -1823,6 +1823,7 @@ async function shouldYieldToBladeburner(ns) {
 }
 
 let lastFactionWorkStatus = "";
+let lastAdaptiveCashAttempt = 0;
 let lastPassiveFactionStatus = "";
 let lastPassiveFactionStatusUpdate = 0;
 /** * Checks how much reputation we need with this faction to buy useful augmentations, then works to that amount.
@@ -1976,6 +1977,28 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         const desiredAugCost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
         const moneyShortfall = Math.max(0, desiredAugCost - currentWealth);
         const bestLocation = await pickBestInfiltrationLocation(ns, remainingRep, currentMoney, stickyInfiltrationTarget);
+        // ECONOMY-SAFE-V1: bounded cash opportunities while grinding reputation.
+        // At most one attempt every three minutes, only for a real funding shortfall.
+        if (![3, 8, 10].includes(currentBitnode) && !forceRep &&
+            (bitNodeMults.InfiltrationMoney || 0) > 0 &&
+            Date.now() - lastAdaptiveCashAttempt >= 180000 &&
+            (await getCurrentWorkInfo(ns))?.type !== "GRAFTING") {
+            const reserve = Math.max(0, Number(ns.read("reserve.txt") || 0));
+            const cashFloor = Math.min(1e9, Math.max(200e6, desiredAugCost * 0.1));
+            const fundingGap = Math.max(0, desiredAugCost + reserve - currentWealth,
+                cashFloor - currentMoney);
+            if (fundingGap > 0) {
+                lastAdaptiveCashAttempt = Date.now();
+                const cashLocation = await pickBestMoneyInfiltrationLocation(ns, currentMoney);
+                const payout = cashLocation?.reward?.sellCash || 0;
+                if (payout > 0 && (payout >= Math.min(fundingGap, 100e6) || currentMoney < 200e6)) {
+                    ns.print(`INFO: Adaptive infiltration: funding gap ${formatMoney(fundingGap)}, expected cash payout ${formatMoney(payout)}.`);
+                    await runMoneyInfiltration(ns, cashLocation, currentMoney, currentMoney + fundingGap);
+                    await ns.sleep(loopSleepInterval);
+                    continue;
+                }
+            }
+        }
         if (!bestLocation) {
             if (shouldRefreshPriorities)
                 return ns.print('INFO: Interrupting infiltration to check on high-level priorities.');
