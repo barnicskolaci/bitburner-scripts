@@ -24,6 +24,19 @@ export function dismissIdleNotification(doc = eval("document")) {
             if (later) { later.click(); return true; }
             return false;
         }
+        // MessageHelpers.tsx saves these .msg files on home independently of the popup.
+        // Match both the exact game-generated heading and saved-file footer, not arbitrary messages.
+        const savedStoryMessage = /^Message received from unknown sender:/i.test(text) &&
+            /This message was saved as\s+[\w.-]+\.msg\s+onto your home computer\.$/i.test(text);
+        if (savedStoryMessage) {
+            const close = buttons.find(b => b.querySelector('svg[data-testid="CloseIcon"]') ||
+                /closeButton/i.test(b.className || "") || b.getAttribute("aria-label") === "Close");
+            if (close && buttons.every(b => b === close || /^(?:OK|Close|Okay)$/i.test(textOf(b)))) {
+                close.click();
+                return true;
+            }
+            return false;
+        }
         // Only acknowledge a notification whose wording clearly identifies its purpose.
         // Do not dismiss prompts, errors, rewards, or choices.
         if (!/^(?:Soft Reset!$|(?:Congratulations[!.]?\s*)?(?:You (?:have |successfully )?(?:unlocked|joined|been invited to)\b[^?]*\bfaction\b|(?:A |New )?Faction\s+unlocked\b))/i.test(text) ||
