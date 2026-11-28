@@ -2080,7 +2080,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                 noteHospitalizedInfiltration(bestLocation);
             if (['travel-failed', 'direct-travel-failed'].includes(infiltrationResult.reason))
                 noteTravelFailedInfiltration(bestLocation);
-            if (['timeout', 'reward-click-failed', 'button-not-found'].includes(infiltrationResult.reason))
+            if (['timeout', 'previous-infiltration-active', 'reward-click-failed', 'button-not-found'].includes(infiltrationResult.reason))
                 noteFailedInfiltration(bestLocation, infiltrationResult.reason);
             if (shouldRetrySameInfiltrationTarget(infiltrationResult.reason))
                 stickyInfiltrationTarget = getInfiltrationLocationKey(bestLocation);
@@ -2689,6 +2689,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
                 reason: result.reason || null,
                 durationMs: Date.now() - attemptStarted,
                 runnerDurationMs: result.durationMs ?? null,
+                watchdog: result.watchdog ?? null,
                 expectedCash: expected?.reward?.sellCash ?? null,
                 expectedRep: expected?.reward?.tradeRep ?? null,
                 difficulty: expected?.difficulty ?? null,
@@ -2728,7 +2729,9 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     while (await getNsDataThroughFile(ns, 'ns.isRunning(ns.args[0])', null, [pid]))
         await ns.sleep(100);
     const result = ns.read(resultFile);
-    const parsedResult = result ? JSON.parse(result) : { success: false, reason: 'missing-result' };
+    let parsedResult;
+    try { parsedResult = result ? JSON.parse(result) : { success: false, reason: 'missing-result' }; }
+    catch { parsedResult = { success: false, reason: 'invalid-result' }; }
     parsedResult.durationMs = Date.now() - startedAt;
     infiltrationConsoleStatus(`${parsedResult.success ? 'done' : 'failed'} ${company}@${city}: ${parsedResult.reason}`,
         parsedResult.success ? 'log' : 'error');

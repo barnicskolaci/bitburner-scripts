@@ -15,7 +15,54 @@ const argsSchema = [
 
 const infiltrationStartLockFile = "/Temp/work-for-factions-infiltration-lock.txt";
 const infiltrationActiveLockFile = "/Temp/work-for-factions-infiltration-active.txt";
-const infiltrationPendingTimeout = 120000;
+// Watchdog v1: progress is clearance advancement, not a running process or changing timer.
+const infiltrationWatchdogLimits = { start: 20000, running: 45000, other: 15000, hard: 900000 };
+const maxHospitalizationRetries = 3;
+
+function newInfiltrationWatchdog(now) {
+    return { startedAt: now, progressAt: now, state: null, stateAt: now, highestLevel: 0, maxLevel: null };
+}
+
+function observeInfiltrationProgress(w, now, state, level, maxLevel) {
+    if (state !== w.state) {
+        w.state = state;
+        w.stateAt = now;
+    }
+    if (Number.isInteger(maxLevel) && maxLevel > 0) w.maxLevel = maxLevel;
+    // Only increasing clearance is progress. Countdown, game title and solver ticks do not count.
+    if (Number.isInteger(level) && level > w.highestLevel) {
+        w.highestLevel = level;
+        w.progressAt = now;
+    }
+    if (state === "success" || state === "hospitalized") return null;
+    if (now - w.startedAt >= infiltrationWatchdogLimits.hard) return "hard-deadline";
+    if (state === "start" && now - w.startedAt >= infiltrationWatchdogLimits.start) return "start-stalled";
+    if (state === "other" && now - w.stateAt >= infiltrationWatchdogLimits.other) return "ui-missing";
+    if (now - w.progressAt >= infiltrationWatchdogLimits.running) return "clearance-stalled";
+    return null;
+}
+
+function getClearanceProgress() {
+    // Source-verified for v3.0.1: InfiltrationRoot renders "Level X / Y" in an h5.
+    for (const el of getDocument().querySelectorAll("h5")) {
+        const m = /^Level\s+(\d+)\s*\/\s*(\d+)$/.exec(el.textContent?.trim() || "");
+        if (m) return { level: Number(m[1]), maxLevel: Number(m[2]) };
+    }
+    return { level: null, maxLevel: null };
+}
+
+async function cancelStalledInfiltration(ns, state) {
+    const doc = getDocument();
+    const buttons = Array.from(doc.querySelectorAll("button"));
+    // Only the specific game's cancel controls. Never cancel a victory/reward screen.
+    const cancel = buttons.find(b => !b.disabled && b.getClientRects().length > 0 &&
+        (getText(b) === "Cancel Infiltration" ||
+            (state === "start" && getText(b) === "Cancel" &&
+                b.closest(".MuiContainer-root")?.querySelector("h4")?.textContent?.startsWith("Infiltrating "))));
+    if (cancel) cancel.click();
+    return await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout);
+}
+
 const infiltrationTeardownTimeout = 5000;
 const hospitalizationRetryDelay = 500;
 
@@ -33,7 +80,7 @@ export async function main(ns) {
         let hospitalizationRetries = 0;
         while (!finalResult) {
             const result = await runInfiltrationAttempt(ns, options);
-            if (result.reason == 'hospitalized' && shouldRetryHospitalized(options)) {
+            if (result.reason == 'hospitalized' && shouldRetryHospitalized(options) && hospitalizationRetries < maxHospitalizationRetries) {
                 hospitalizationRetries++;
                 ns.write(options['result-file'], JSON.stringify({
                     success: false,
@@ -49,7 +96,8 @@ export async function main(ns) {
     } catch (error) {
         finalResult = { success: false, reason: `exception: ${String(error)}` };
     } finally {
-        await ensureInfiltrationAutomationStopped(ns);
+        try { await ensureInfiltrationAutomationStopped(ns); }
+        finally { clearInfiltrationActiveLock(ns); }
     }
     if (finalResult?.success) {
         await dismissFactionInvitationModal(ns);
@@ -66,8 +114,10 @@ function log(ns, message) {
 }
 
 async function runInfiltrationAttempt(ns, options) {
-    if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
+    if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout)) {
         log(ns, `WARNING: Previous infiltration UI did not fully clear before starting ${options.company}.`);
+        return { success: false, reason: "previous-infiltration-active" };
+    }
     if (!await goToCity(ns, options.city, options['allow-travel'])) {
         return { success: false, reason: 'travel-failed' };
     }
@@ -89,16 +139,9 @@ async function runInfiltrationAttempt(ns, options) {
         clearInfiltrationActiveLock(ns);
         return { success: false, reason: 'start-failed' };
     }
+    const watchdog = newInfiltrationWatchdog(Date.now());
     while (true) {
         const state = await getInfiltrationUiState(ns);
-        if (state == "running") {
-            await ns.sleep(100);
-            continue;
-        }
-        if (state == "start") {
-            await ns.sleep(100);
-            continue;
-        }
         if (state == "success") {
             const clicked = await clickInfiltrationRewardButton(ns, options.faction, options.cash, 5000, options.debug);
             clearInfiltrationActiveLock(ns);
@@ -116,10 +159,19 @@ async function runInfiltrationAttempt(ns, options) {
                 log(ns, `WARNING: Infiltration UI did not fully clear after hospitalization at ${options.company}.`);
             return { success: false, reason: 'hospitalized' };
         }
-        const activeSince = Number(ns.read(infiltrationActiveLockFile) || 0);
-        if (activeSince > 0 && Date.now() - activeSince > infiltrationPendingTimeout) {
+        const now = Date.now();
+        const { level, maxLevel } = getClearanceProgress();
+        const cause = observeInfiltrationProgress(watchdog, now, state, level, maxLevel);
+        if (cause) {
+            const detail = { cause, state, highestLevel: watchdog.highestLevel, maxLevel: watchdog.maxLevel,
+                elapsedMs: now - watchdog.startedAt, noProgressMs: now - watchdog.progressAt };
+            log(ns, `WARNING: Infiltration watchdog: ${options.company} ${JSON.stringify(detail)}`);
+            // Stop synthetic input before clicking the game's explicit cancel button.
+            const solverStopped = await ensureInfiltrationAutomationStopped(ns);
+            const currentState = await getInfiltrationUiState(ns);
+            const recovered = currentState !== "success" && await cancelStalledInfiltration(ns, currentState);
             clearInfiltrationActiveLock(ns);
-            return { success: false, reason: 'timeout' };
+            return { success: false, reason: "timeout", watchdog: { ...detail, solverStopped, recovered } };
         }
         await ns.sleep(100);
     }
@@ -197,6 +249,9 @@ function getInfiltrationUiStateDirect() {
     if (h4Text.some(text => text.toLowerCase() === "infiltration successful!")) return "success";
     if (h4Text.some(text => text.startsWith("Infiltrating ")) &&
         Array.from(doc.querySelectorAll("button")).some(btn => btn.textContent?.trim() === "Start")) return "start";
+    // Includes countdown stages, which have no minigame title.
+    if (Array.from(doc.querySelectorAll("button")).some(btn => getText(btn) === "Cancel Infiltration"))
+        return "running";
     if (bodyText.includes("Type it backward")) return "running";
     if (bodyText.includes("Enter the Code!")) return "running";
     if (bodyText.includes("Close the brackets.")) return "running";
