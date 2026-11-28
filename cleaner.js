@@ -3,43 +3,61 @@
  *
  * Copy to home and run:
  *   run cleaner.js                     AUDIT .js files, delete nothing
- *   run cleaner.js --delete            BACK UP then delete unprotected idle .js
+ *   run cleaner.js --delete            BACK UP then delete idle, explicitly retired .js
  *   run cleaner.js --restore           Restore from latest cleaner backup
  *   run cleaner.js --restore <name>    Restore a named cleaner-backup-*.txt
- *   run cleaner.js --known-only        Limit candidates to known old versions
+ *   run cleaner.js --known-only        Compatibility alias; always known-only now
  *
- * Protects current suite, generated workers, running scripts on reachable
- * hosts and files statically referenced by protected scripts. Backs up source
- * code to home before deletion. Doesn't modify .txt data, ledgers, or saves.
+ * Protects every non-retired script, running scripts on reachable hosts, and
+ * runtime references from retained scripts. Backs up retired sources on home
+ * before deletion. Doesn't modify .txt data, ledgers, or saves.
  *
  * IMPORTANT: Script use cannot be proven from filenames alone. Dynamic imports,
  * external schedulers, or manual one-off programs may not be discoverable.
  * Inspect the preview before using --delete. Only 'home' is cleaned.
  */
 
-const KEEP = new Set([
-  // Management and current suite
-  'bootstrap.js', 'cleaner.js',
-  'controller-v4-stock.js', 'stocks.js', 'stocks-v3.js',
-  'contracts-auto.js', 'auto-contract.js',
-  'hacknet-auto.js', 'cloud-auto.js',
-  'darknet-auto.js', 'backdoor-auto.js', 'auto-backdoor.js',
-  'ipvgo-lite.js', 'go-choose-move.js',
-  'jobs-dom.js', 'autoinfiltrate.js', 'autoinfiltrate-farm.js',
-  // Essential generated workers, including stock, controller and darknet
-  'b4-hack.js', 'b4-grow.js', 'b4-weaken.js', 'b4-xp.js',
-  'sm-op.js',
-  'dn-agent.js', 'dn-phish.js', 'dn-promote.js', 'dn-stasis.js',
-]);
-
-// Older revisions known from prior controller experiments; adjust as needed.
+// Only files explicitly retired from the maintained repository may be deleted.
+// Do not infer that unfamiliar or idle scripts are unused.
 const LEGACY = new Set([
-  'controller.js', 'controller-v2.js', 'controller-v3.js',
-  'controller-v4.js', 'controller-v4-old.js',
-  'stocks-v1.js', 'stocks-v2.js',
-  'b2-hack.js', 'b2-grow.js', 'b2-weaken.js',
-  'b3-hack.js', 'b3-grow.js', 'b3-weaken.js',
-  'ctl-hack.js', 'ctl-grow.js', 'ctl-weaken.js',
+  "auto-cloud.js",
+  "auto-contract.js",
+  "b4-grow.js",
+  "b4-hack.js",
+  "b4-weaken.js",
+  "b4-xp.js",
+  "bootstrap.js",
+  "cloud-auto.js",
+  "company-rep-55k-coop-fixed.js",
+  "controller-v4-stock.js",
+  "darknet-auto.js",
+  "dn-agent.js",
+  "dn-phish.js",
+  "dn-promote.js",
+  "dn-stasis.js",
+  "hacknet-auto.js",
+  "ipvgo-lite-controller.js",
+  "optimize-stanek.js.og.js",
+  "patch-66ton99.js",
+  "patch-autopilot.js",
+  "patch-charisma.js",
+  "patch-darknet-early.js",
+  "patch-darknet-hud.js",
+  "patch-darknet-start.js",
+  "patch-hud.js",
+  "patch-infiltration-perf.js",
+  "patch-infiltration.js",
+  "patch-infrastructure.js",
+  "patch-liquidation.js",
+  "patch-manager-launch.js",
+  "patch-programs.js",
+  "patch-quiet.js",
+  "patch-reset.js",
+  "patch-tor.js",
+  "rep-to-55k.js",
+  "sm-op.js",
+  "stocks.js",
+  "test.js"
 ]);
 
 const BACKUP_INDEX = 'cleaner-last-backup.txt';
@@ -73,7 +91,6 @@ export async function main(ns) {
   const argv = ns.args.map(String);
   const flags = new Set(argv);
   const remove = flags.has('--delete');
-  const legacyOnly = flags.has('--known-only');
   const restore = flags.has('--restore');
   const log = (msg) => {
     ns.print('[CLEAN] ' + msg);
@@ -120,12 +137,12 @@ export async function main(ns) {
 
   // Protect known files and anything active; then protect transitively
   // referenced .js files found in their source on home.
-  const protectedNames = new Set([...KEEP, ...running, strip(ns.getScriptName())]);
+  const protectedNames = new Set([...all.map(strip).filter(f => !LEGACY.has(f)), ...running, strip(ns.getScriptName())]);
   let changed;
   do {
     changed = false;
     for (const name of [...protectedNames]) {
-      if (!installed.has(name)) continue;
+      if (!installed.has(name) || name === strip(ns.getScriptName())) continue;
       for (const ref of referencedScripts(ns.read(name))) {
         const normalized = strip(ref);
         if (!installed.has(normalized) || protectedNames.has(normalized)) continue;
@@ -137,7 +154,7 @@ export async function main(ns) {
 
   const candidates = all.filter(f =>
     !protectedNames.has(strip(f)) &&
-    (!legacyOnly || LEGACY.has(strip(f)))
+    LEGACY.has(strip(f))
   );
   log(`${all.length} .js files on home; ` +
       `${running.size} running script names across ${hosts.length} hosts.`);
@@ -147,7 +164,7 @@ export async function main(ns) {
 
   if (!remove) {
     log('AUDIT ONLY. Review candidates, then run cleaner.js --delete.');
-    log('Use --known-only to restrict to known old controller/worker revisions.');
+    log('Only explicitly retired repository files are eligible.');
     return;
   }
   if (candidates.length === 0) {

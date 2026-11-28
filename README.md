@@ -183,3 +183,9 @@ Hit up the Bitburner Discord with any questions:
 - Link to the channel for these scripts: [Bitburner#alains-scripts](https://discord.com/channels/415207508303544321/935667531111342200)
 
 Many helpful folks in there are familiar with my scripts or ones similar to them and can address your questions and concerns far quicker than I can.
+
+## Repository cleanup
+
+The maintained `autopilot.js` suite is the default. Generated `Temp/` files, superseded standalone controllers/workers, duplicate company scripts and obsolete one-off patch installers were retired. They remain available in Git history at commit `4ce6483b53427d0d062de27ceafea488a1957afc`. Manual no-Singularity and infiltration sweep utilities, tests and benchmark tools are retained.
+
+`git-pull.js` downloads current files but does not remove old in-game copies. To clean home, stop automation, update, run `cleaner.js` for a dry-run, then optionally run `cleaner.js --delete`. It backs up explicitly retired, idle scripts and preserves unlisted files and runtime data. Restore with `run cleaner.js --restore`. Do not run retired patch installers against current sources.
