@@ -1,6 +1,7 @@
 // Infrastructure ROI v1. Pure estimate, deliberately conservative; not a measured causal return.
 export const infrastructureSnapshotFile = "/Temp/infrastructure-roi.txt";
 export const infrastructurePurchaseFile = "/Temp/infrastructure-last-purchase.txt";
+export const infrastructureGoalFile = "/Temp/infrastructure-progression-goal.txt";
 export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurchase, cost, addedRam, cash, reserve, homeRam, networkRam}) {
     const result = {allow:false, reason:null, estimatedExtraIncome:null, paybackMs:null,
         horizonMs:kind === "home" ? 3600000 : 1200000};
@@ -41,10 +42,22 @@ export function observeInfrastructure(previous,s) {
             ? Math.max(0,s.hackingIncome - previous.hackingIncome)*1000/(s.ts-previous.ts) : null};
 }
 function readJson(ns,file) { try {return JSON.parse(ns.read(file)||"null")} catch {return null} }
+export function progressionReserve({existing, install, goal, reset, now}) {
+    const batch = install?.lastAugReset === reset.lastAugReset ? Number(install.reservedPurchase) || 0 : 0;
+    const victory = goal?.augStart === reset.lastAugReset && goal?.nodeStart === reset.lastNodeReset &&
+        Number.isFinite(goal.ts) && now >= goal.ts && now - goal.ts <= 180000 ? Number(goal.cashRequired) || 0 : 0;
+    // A cash-only conservative reserve; do not write global reserve.txt (the purchaser must be able to use it).
+    return Math.max(0, Number(existing) || 0, batch, victory);
+}
 export function checkInfrastructure(ns,inputs) {
     const reset = ns.getResetInfo();
-    return evaluateInfrastructure({...inputs, reset, now:Date.now(),
-        snapshot:readJson(ns,infrastructureSnapshotFile), lastPurchase:readJson(ns,infrastructurePurchaseFile)});
+    const now = Date.now();
+    const reserve = progressionReserve({existing:inputs.reserve,
+        install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
+        goal:readJson(ns,infrastructureGoalFile),reset,now});
+    return {...evaluateInfrastructure({...inputs, reserve, reset, now,
+        snapshot:readJson(ns,infrastructureSnapshotFile), lastPurchase:readJson(ns,infrastructurePurchaseFile)}),
+        progressionReserve:reserve};
 }
 export function markInfrastructurePurchase(ns,kind,cost) {
     ns.write(infrastructurePurchaseFile,JSON.stringify({ts:Date.now(),augStart:ns.getResetInfo().lastAugReset,kind,cost}),"w");

@@ -6,6 +6,7 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
+import { infrastructureGoalFile } from './infrastructure-policy.js';
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -1225,6 +1226,15 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             return { status: "Daedalus priority: waiting for grafting to finish." };
 
         const trpDonation = getReqDonationForAug(trp, daedalus);
+        // Infrastructure-only reserve: cash needed for the imminent victory purchase.
+        // If donations are still locked, do not hoard hypothetical donation money.
+        try {
+            ns.write(infrastructureGoalFile, JSON.stringify({
+                ts: Date.now(), nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
+                cashRequired: ownedAugmentations.includes(augTRP) ? 0 :
+                    Math.max(0, trp.price + (canDonateToFaction(daedalus) ? trpDonation : 0))
+            }), "w");
+        } catch {}
         const trpReady = (trp.canAfford() || trp.canAffordWithDonation()) &&
             trp.prereqs.every(a => ownedAugmentations.includes(a)) &&
             trp.price + trpDonation <= playerData.money + stockValue;
