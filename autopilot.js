@@ -246,7 +246,8 @@ export async function main(ns) {
             const programs = ["BruteSSH.exe", "FTPCrack.exe", "relaySMTP.exe",
                 "HTTPWorm.exe", "SQLInject.exe", "DarkscapeNavigator.exe", "Formulas.exe"]
                 .filter(p => ns.fileExists(p, "home"));
-            const scripts = ns.ps("home").map(p => p.filename.split("/").pop());
+            const processes = ns.ps("home");
+            const scripts = processes.map(p => p.filename.split("/").pop());
             const managers = ["daemon.js", "work-for-factions.js", "stockmaster.js",
                 "darknet-manager.js", "darknet.js", "infiltration-runner.js", "casino.js"]
                 .filter(p => scripts.includes(p));
@@ -270,6 +271,23 @@ export async function main(ns) {
                 state,
                 money: player.money,
                 cachedStocksValue,
+                // BENCHMARK-V2: capture policy inputs without new dynamic API requests.
+                mults: player.mults,
+                jobs: player.jobs,
+                city: player.city,
+                reserveCash: Number(ns.read("reserve.txt") || 0),
+                ramPriority: (() => {
+                    const p = parseJsonSafe(ns.read("/Temp/home-ram-priority.txt"));
+                    return p && p.homeRam === ns.getServerMaxRam("home") && now - p.updated < 120000 ? p : null;
+                })(),
+                installPlan: (() => {
+                    const p = parseJsonSafe(ns.read("/Temp/faction-manager-install-state.txt"));
+                    return p?.lastAugReset === resetInfo.lastAugReset ? p : null;
+                })(),
+                goal: { wdHack: Number.isFinite(wdHack) ? wdHack : null,
+                    prioritizeHackForWd, prioritizeHackForDaedalus, reservingMoneyForDaedalus, forceStockLiquidation },
+                managerArgs: processes.filter(p => ["daemon.js", "hack.js", "work-for-factions.js", "stockmaster.js"].includes(p.filename.split("/").pop()))
+                    .map(p => ({ file: p.filename, pid: p.pid, args: p.args })),
                 skills: player.skills,
                 exp: player.exp,
                 homeRam: ns.getServerMaxRam("home"),
