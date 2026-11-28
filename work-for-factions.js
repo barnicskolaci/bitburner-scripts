@@ -3,6 +3,7 @@ import {
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { reputationForFavor } from './favor-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
 
 let options;
@@ -1827,9 +1828,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         factionName !== playerGang && !cannotWorkForFactions.includes(factionName) &&
         !passiveInfiltrationFactions.includes(factionName);
     const favorThreshold = Math.floor(150 * (bitNodeMults?.FavorToDonateToFaction ?? 1));
-    const favorK = 0.019802627296179712;
-    const favorRepRequired = Math.max(0, Math.ceil(25000 *
-        (Math.expm1(favorK * favorThreshold) - Math.expm1(favorK * startingFavor))) + 1);
+    const favorRepRequired = reputationForFavor(startingFavor, favorThreshold);
     const daedalusPriority = usesDaedalusVictoryPriority(currentBitnode) && factionName === "Daedalus" && !hasRedPillPurchased;
     if (daedalusPriority && redPillRepRequirement > 0)
         factionRepRequired = redPillRepRequirement;
@@ -1850,8 +1849,9 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     // If the best faction aug is within 10% of our current rep, grind all the way to it so we can get it immediately, regardless of our current rep target
     if (!daedalusPriority && (forceBestAug || highestRepAug <= 1.1 * Math.max(currentReputation, factionRepRequired)))
         factionRepRequired = Math.max(highestRepAug, factionRepRequired);
-    // Stop at the donation unlock milestone, unless nearly at the final aug already.
-    if (donationEligible && !forceBestAug && !forceRep && startingFavor < favorThreshold &&
+    // Daedalus keeps grinding until the manager actually decides to reset; never idle at the favour milestone.
+    // Other factions retain the existing milestone policy for now.
+    if (!daedalusPriority && donationEligible && !forceBestAug && !forceRep && startingFavor < favorThreshold &&
         favorRepRequired > 0 && favorRepRequired < 0.9 * factionRepRequired)
         factionRepRequired = favorRepRequired;
     if (donationEligible && !forceBestAug && !forceRep && startingFavor >= favorThreshold &&

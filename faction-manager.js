@@ -5,6 +5,7 @@ import {
     formatDuration, getErrorInfo, devConsole
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -1166,6 +1167,20 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     }
 }
 
+function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
+    const file = "/Temp/daedalus-favor-observation.txt";
+    const now = Date.now();
+    let prior = null;
+    try { prior = JSON.parse(ns.read(file) || "null"); } catch {}
+    const observation = observeFavorCycle(prior, {
+        nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset, now,
+        joined: !!daedalus?.joined, rep: daedalus?.reputation,
+        wealth: playerData.money + stockValue
+    });
+    try { ns.write(file, JSON.stringify(observation), "w"); } catch {}
+    return observation;
+}
+
 async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf11Level) {
     const state = readInstallState(ns, resetInfo);
     if (options['money-focus-active']) {
@@ -1202,6 +1217,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     // Ordinary hacking victory path: preserve reputation and purchase the Red Pill first.
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
+    const favorObservation = usesDaedalusVictoryPriority(bitNode) && !installedAugmentations.includes(augTRP)
+        ? getDaedalusFavorObservation(ns, resetInfo, daedalus) : null;
     if (usesDaedalusVictoryPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
         (daedalus?.joined || ownedAugmentations.includes(augTRP))) {
         if (await checkIfGrafting(ns))
@@ -1231,24 +1248,43 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         }
 
         const threshold = getFavorToDonate();
-        const k = 0.019802627296179712;
-        const needed = Math.max(0, Math.ceil(25000 *
-            (Math.expm1(k * threshold) - Math.expm1(k * daedalus.favor))) + 1);
-        if (daedalus.favor < threshold && daedalus.reputation >= needed &&
-            daedalus.reputation < 0.9 * trp.reputation) {
+        const now = Date.now();
+        const target = getRecentFactionRepTargets(ns, resetInfo, 120000)
+            .find(t => t.factionName === "Daedalus" && t.status === "active" &&
+                Number(t.remainingRep) > 0 && Number(t.etaMs) > 0);
+        const targetRate = target ? 1000 * Number(target.remainingRep) / Number(target.etaMs) : 0;
+        const observedRate = favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000
+            ? favorObservation.repRate : 0;
+        const repRate = Math.max(0, targetRate || 0, observedRate || 0);
+        const rejoinMs = favorObservation?.joinedAt == null ? null :
+            Math.max(60000, favorObservation.joinedAt - resetInfo.lastAugReset);
+        const netMoneyRate = favorObservation?.netMoneyRate ?? null;
+        const donationMultiplier = playerData.mults.faction_rep * bitNodeMults.FactionWorkRepGain;
+        const plan = evaluateFavorReset({
+            rep: daedalus.reputation, favor: daedalus.favor, threshold, targetRep: trp.reputation,
+            repRate, rejoinMs, netMoneyRate, donationMultiplier, price: trp.price,
+            donationPermitted: gangFaction !== "Daedalus" && shouldAllowDonationForAug(trp)
+        });
+        benchmarkPurchase(ns, "favor_reset_evaluation", {
+            faction: "Daedalus", rep: daedalus.reputation, favor: daedalus.favor,
+            threshold, targetRep: trp.reputation, repRate, observedRate, targetRate,
+            rejoinMs, netMoneyRate, donationMultiplier, ...plan
+        });
+        if (plan.decision === "reset") {
             // Reset once to unlock donations. Install any useful affordable augs via normal ascend purchasing.
             try {
                 ns.write("benchmark.txt", JSON.stringify({
                     schema: 1, event: "daedalus_favor_reset_requested", ts: Date.now(),
                     node: bitNode, nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
-                    rep: daedalus.reputation, favor: daedalus.favor, requiredRep: needed
+                    rep: daedalus.reputation, favor: daedalus.favor, requiredRep: plan.requiredRep,
+                    estimatedGrindMs: plan.grindMs, estimatedResetMs: plan.resetMs
                 }) + "\n", "a");
             } catch {}
             state.reservedPurchase = 0;
             state.installCountdown = 0;
             writeInstallState(ns, state);
             await ns.write("reserve.txt", 0, "w");
-            log(ns, "INFO: Daedalus donation threshold reached. Resetting to unlock donations.", true);
+            log(ns, `INFO: Daedalus favour reset: estimated ${formatDuration(plan.resetMs)} vs ${formatDuration(plan.grindMs)} continuing to grind.`, true);
             ns.spawn(getFilePath("ascend.js"), { threads: 1, spawnDelay: 1000 },
                 "--reset", "--allow-soft-reset", "--spend-all-before-install",
                 "--on-reset-script", options["on-reset-script"]);
@@ -1257,7 +1293,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.reservedPurchase = 0;
         state.installCountdown = 0;
         writeInstallState(ns, state);
-        return { status: "Daedalus priority: preserving current reset until donation unlock or Red Pill purchase." };
+        return { status: `Daedalus priority: continuing current reset (${plan.reason}).` };
     }
     const factionWorkIdleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     const inFirstBn9Aug = bitNode == 9 && Math.abs(resetInfo.lastNodeReset - resetInfo.lastAugReset) < 1000;
