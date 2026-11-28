@@ -228,6 +228,16 @@ function recordFocusStop(ns, type, key, until) {
         ns.write(file, data, "w");
 }
 
+// BENCHMARK-V2: decision inputs and measured rates; telemetry is non-authoritative.
+function benchmarkWork(ns, event, fields) {
+    try {
+        ns.write("benchmark.txt", JSON.stringify({
+            schema: 1, event, ts: Date.now(), node: currentBitnode,
+            augStart: currentLastAugReset, ...fields
+        }) + "\n", "a");
+    } catch {}
+}
+
 function writeFactionRepTargetStatus(ns, status) {
     const entry = {
         ...status,
@@ -1879,6 +1889,11 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         const cost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
         const donation = 1e6 * (factionRepRequired - currentReputation) /
             Math.max(0.000001, p.mults.faction_rep * (bitNodeMults?.FactionWorkRepGain ?? 1));
+        benchmarkWork(ns, "donation_evaluation", {
+            faction: factionName, rep: currentReputation, target: factionRepRequired,
+            favor: startingFavor, donationCost: donation, augCostEstimate: cost,
+            cash: p.money, wealth, reserve: Number(ns.read("reserve.txt") || 0)
+        });
         // Do not skip work simply because donations are unlocked: cash must cover it.
         if (wealth - Math.max(0, Number(ns.read("reserve.txt") || 0)) >= cost + donation) {
             writeFactionRepTargetStatus(ns, {
@@ -1915,6 +1930,15 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                 Math.max(0.001, estimateInfiltrationRunTimeMs(candidate) / 1000) : 0;
             probing = true;
             const direct = await detectBestFactionWork(ns, factionName, true);
+            benchmarkWork(ns, "faction_method_comparison", {
+                faction: factionName, rep: currentReputation, target: factionRepRequired,
+                favor: startingFavor, favorThreshold, favorRepRequired, highestRepAug,
+                directRate: direct?.bestRepRate, directWork: direct?.bestWork,
+                infiltrationRate: infilRate, infiltrationLocation: candidate?.location?.name,
+                expectedRep: candidate?.reward?.tradeRep,
+                estimatedRunMs: candidate ? estimateInfiltrationRunTimeMs(candidate) : null,
+                focused: shouldFocus
+            });
             if (direct.bestRepRate > 1.1 * infilRate &&
                 await startWorkForFaction(ns, factionName, direct.bestWork, shouldFocus)) {
                 ns.print(`INFO: Direct faction work selected for "${factionName}": ${formatNumberShort(direct.bestRepRate)} rep/s vs infiltration ${formatNumberShort(infilRate)} rep/s.`);
@@ -2079,7 +2103,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
             else
                 await ensureBackgroundWeakestCombatTraining(ns, `${factionName} infiltration`);
         }
-        const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, factionName, false, false);
+        const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, factionName, false, false, bestLocation);
         recordObservedInfiltrationRunTime(bestLocation, infiltrationResult);
         await healAfterInfiltrationIfNeeded(ns, `${bestLocation.location.name} -> ${factionName}`);
         if (!infiltrationResult.success) {
@@ -2550,7 +2574,7 @@ async function runMoneyInfiltration(ns, bestLocation, currentMoney, moneyTarget)
             return false;
         }
     }
-    const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, null, true, false);
+    const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, null, true, false, bestLocation);
     recordObservedInfiltrationRunTime(bestLocation, infiltrationResult);
     await healAfterInfiltrationIfNeeded(ns, `${bestLocation.location.name} -> cash`);
     if (!infiltrationResult.success) {
@@ -2682,7 +2706,7 @@ function formatFactionInfiltrationSelection(bestLocation, factionName, remaining
 }
 
 /** @param {NS} ns */
-async function runInfiltrationRunner(ns, city, company, factionName = null, takeCash = false, allowTravel = true) {
+async function runInfiltrationRunner(ns, city, company, factionName = null, takeCash = false, allowTravel = true, expected = null) {
     // BENCHMARK-V1: record attempts without adding a monitor or API calls.
     const attemptStarted = Date.now();
     const recordAttempt = (result, launched = false) => {
@@ -2694,7 +2718,12 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
                 launched, success: result.success === true,
                 reason: result.reason || null,
                 durationMs: Date.now() - attemptStarted,
-                runnerDurationMs: result.durationMs ?? null
+                runnerDurationMs: result.durationMs ?? null,
+                expectedCash: expected?.reward?.sellCash ?? null,
+                expectedRep: expected?.reward?.tradeRep ?? null,
+                difficulty: expected?.difficulty ?? null,
+                clearance: expected?.maxClearanceLevel ?? null,
+                security: expected?.startingSecurityLevel ?? null
             }) + "\n", "a");
         } catch { /* Telemetry must never block infiltration. */ }
         return result;
@@ -3075,6 +3104,14 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
             lastStatusUpdateTime = Date.now();
             // Measure rep gain rate to give an ETA
             const repGainRate = !isWorking ? 0 : await measureCompanyRepGainRate(ns, companyName);
+            benchmarkWork(ns, "company_work", {
+                company: companyName, faction: factionName, job: player.jobs[companyName],
+                rep: currentReputation, target: repRequiredForFaction,
+                repPerSec: repGainRate, backdoored, focused: shouldFocus,
+                studying: isStudying, working: isWorking,
+                promotion: { role: nextJobName, tier: nextJobTier,
+                    rep: requiredRep, hack: requiredHack, cha: requiredCha }
+            });
             const eta = !isWorking ? "?" : formatDuration(1000 * ((requiredRep || repRequiredForFaction) - currentReputation) / repGainRate);
             player = await getPlayerInfo(ns);
             ns.print(`Currently a "${player.jobs[companyName]}" ('${currentRole}' #${currentJobTier}) for "${companyName}" earning ${formatNumberShort(repGainRate)} rep/sec. ` +
