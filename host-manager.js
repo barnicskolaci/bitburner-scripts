@@ -237,6 +237,13 @@ async function tryToBuyBestServerPossible(ns) {
     else {
         log(ns, `SUCCESS: ${isUpgrade ? 'Upgraded' : 'Purchased'} server ${purchasedServer} with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} (budget was ${formatMoney(spendableMoney)})`, true, 'success');
+        try {
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "cloud_server_purchase", ts: Date.now(),
+                server: purchasedServer, ram: maxRamPossibleToBuy,
+                upgrade: isUpgrade, cost
+            }) + "\n", "a");
+        } catch {}
         budget -= cost;
     }
 }
