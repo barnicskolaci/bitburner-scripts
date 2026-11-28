@@ -4,6 +4,7 @@ import {
     getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
     formatDuration, getErrorInfo, devConsole
 } from './helpers.js'
+import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -1198,16 +1199,27 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const status = buildAugmentationStatus();
     const summary = getPendingAugmentationSummary(status);
     const totalCost = status.total_rep_cost + status.total_aug_cost;
-    // FACTION-STRATEGY-V1: finish BN4 through Daedalus rather than restarting unrelated grinds.
+    // Ordinary hacking victory path: preserve reputation and purchase the Red Pill first.
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
-    if (bitNode === 4 && daedalus?.joined && trp && !installedAugmentations.includes(augTRP)) {
+    if (usesDaedalusVictoryPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
+        (daedalus?.joined || ownedAugmentations.includes(augTRP))) {
         if (await checkIfGrafting(ns))
             return { status: "Daedalus priority: waiting for grafting to finish." };
 
-        if (status.affordable_augs.includes(augTRP) || ownedAugmentations.includes(augTRP)) {
+        const trpDonation = getReqDonationForAug(trp, daedalus);
+        const trpReady = (trp.canAfford() || trp.canAffordWithDonation()) &&
+            trp.prereqs.every(a => ownedAugmentations.includes(a)) &&
+            trp.price + trpDonation <= playerData.money + stockValue;
+        benchmarkPurchase(ns, "daedalus_victory_evaluation", {
+            rep: daedalus?.reputation ?? null, favor: daedalus?.favor ?? null,
+            targetRep: trp.reputation, donationCost: trpDonation, price: trp.price,
+            cash: playerData.money, stocks: stockValue, ready: trpReady,
+            queued: ownedAugmentations.includes(augTRP)
+        });
+        if (trpReady || ownedAugmentations.includes(augTRP)) {
             if (!ownedAugmentations.includes(augTRP)) {
-                purchaseableAugs = purchaseableAugs.filter(a => a.name === augTRP);
+                purchaseableAugs = [trp];
                 [purchaseFactionRepCosts] = computeCosts(purchaseableAugs);
                 if (!(await purchaseManagedAugs(ns, state, "no-neuroflux", true)) ||
                     !ownedAugmentations.includes(augTRP))
@@ -2054,12 +2066,13 @@ async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
     // Refresh player data to get an accurate read of current money
     playerData = await getPlayerInfo(ns);
     const budget = Math.max(0, playerData.money + stockValue - getReservedCash());
-    if (shouldOnlyBuyTrpInBn8()) {
+    if (shouldOnlyBuyTrpInBn8() || (options['manage-installs'] && shouldPrioritizeDaedalus(bitNode, playerData.factions, ownedAugmentations.includes(augTRP)))) {
         const trp = augmentationData[augTRP];
         accessibleAugs = accessibleAugs.filter(aug => aug.name == augTRP);
         if (accessibleAugs.length == 0 && trp?.getFromJoined() != null && trp.canAfford())
             accessibleAugs = [trp];
-        outputRows.push(`INFO: BN8 Red Pill mode: preserving cash and reset progress. Only ${augTRP} will be considered for purchase.`);
+        outputRows.push(`INFO: Red Pill victory mode: preserving cash and reset progress. Only ${augTRP} will be considered for purchase.`);
+        options['neuroflux-disabled'] = true;
     }
     let totalRepCost, totalAugCost, dropped, restart;
     // We will make every effort to keep "priority" augs in the purchase order, but start dropping them if we find we cannot afford them all
@@ -2222,8 +2235,13 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         if (factionProgressBlocker)
             return log(ns, `INFO: ${factionProgressBlocker}`, printToTerminal, 'info');
     }
-    appendAffordableConcreteAugsForInstallBatch(ns);
-    appendAffordableNeuroFluxForInstallBatch(ns);
+    const victoryOnly = options['manage-installs'] && usesDaedalusVictoryPriority(bitNode) &&
+        !installedAugmentations.includes(augTRP) &&
+        purchaseableAugs.length === 1 && purchaseableAugs[0].name === augTRP;
+    if (!victoryOnly) {
+        appendAffordableConcreteAugsForInstallBatch(ns);
+        appendAffordableNeuroFluxForInstallBatch(ns);
+    }
     purchaseableAugs = normalizePurchaseOrderPrereqs(ns, purchaseableAugs, 'final purchase order', printToTerminal);
     let [purchaseCosts, totalRepCost, totalAugCost] = computeCosts(purchaseableAugs);
     purchaseFactionRepCosts = purchaseCosts;

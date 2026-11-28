@@ -3,6 +3,7 @@ import {
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
     formatMoney, formatDuration, formatRam, getErrorInfo, tail, jsonReplacer, scanAllServers
 } from './helpers.js'
+import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { dismissIdleNotification, returnToTerminal } from './ui-idle.js';
 
 const autopilotVersion = "2026-11-28-idle-terminal.1";
@@ -754,7 +755,7 @@ export async function main(ns) {
      * @param {Player} player **/
     async function checkOnDaedalusStatus(ns, player, stocksValue) {
         // Early exit conditions, if we Daedalus is not (or is no longer) a concern for this reset
-        if (alreadyJoinedDaedalus || autoJoinDaedalusUnavailable) {
+        if (alreadyJoinedDaedalus || (autoJoinDaedalusUnavailable && !player.factions.includes("Daedalus"))) {
             prioritizeHackForDaedalus = false;
             return;
         }
@@ -765,7 +766,7 @@ export async function main(ns) {
             return alreadyJoinedDaedalus = true; // Set up an early exit condition for future checks
         }
         // See if we even have enough augmentations to attempt to join Daedalus (once we have a count of our augmentations)
-        if (playerInstalledAugCount !== null && playerInstalledAugCount < bitNodeMults.DaedalusAugsRequirement) {
+        if (!player.factions.includes("Daedalus") && playerInstalledAugCount !== null && playerInstalledAugCount < bitNodeMults.DaedalusAugsRequirement) {
             prioritizeHackForDaedalus = false;
             if (!(10 in unlockedSFs))
                 autoJoinDaedalusUnavailable = true; // Won't be able to unlock daedalus this ascend if we can't graft augs and have to install for them
@@ -776,6 +777,7 @@ export async function main(ns) {
         if (player.factions.includes("Daedalus")) {
             alreadyJoinedDaedalus = true;
             disableStockmasterForDaedalus = false;
+            if (usesDaedalusVictoryPriority(resetInfo.currentNode)) lastFactionManagerRefresh = 0;
             // If we previously took any action to "rush" Daedalus, keep the momentum going by restarting work-for-factions.js
             // so that it immediately re-assesses priorities and sees there's a new priority faction to earn reputation for.
             if (prioritizeHackForDaedalus || reservingMoneyForDaedalus) {
@@ -797,7 +799,9 @@ export async function main(ns) {
         }
         const moneyReq = 100E9;
         // If we've previously set a flag to wait for the daedalus invite and reserve money, try to speed-along joining them
-        if (reservingMoneyForDaedalus && player.money >= moneyReq) { // If our cash has dipped below the threshold again, we may need to take action below
+        const skillReady = player.skills.hacking >= 2500 || ["strength", "defense", "dexterity", "agility"].every(k => player.skills[k] >= 1500);
+        const knownAugReady = playerInstalledAugCount !== null && playerInstalledAugCount >= bitNodeMults.DaedalusAugsRequirement;
+        if ((reservingMoneyForDaedalus || (singularityAvailable && knownAugReady && skillReady)) && player.money >= moneyReq) { // If our cash has dipped below the threshold again, we may need to take action below
             prioritizeHackForDaedalus = false;
             return await getNsDataThroughFile(ns, 'ns.singularity.joinFaction(ns.args[0])', null, ["Daedalus"]); // Note, we should have already checked that we have SF4 access before reserving money
         }
@@ -805,7 +809,7 @@ export async function main(ns) {
         // Remaining logic below is for rushing a Daedalus invite in the current reset
         const totalWorth = player.money + stocksValue;
         // Check for sufficient hacking level before attempting to reserve money
-        if (player.skills.hacking < 2500) {
+        if (!skillReady) {
             prioritizeHackForDaedalus = false;
             // If we happen to already have enough money for daedalus and are only waiting on hack-level,
             // set a flag to switch daemon.js into --xp-only mode, to prioritize earning hack exp over money

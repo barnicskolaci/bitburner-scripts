@@ -2,6 +2,7 @@ import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
 } from './helpers.js'
+import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
 
 let options;
@@ -144,6 +145,7 @@ const maxFinalNeuroFluxRepTopUp = 25000;
 
 let shouldFocus; // Whether we should focus on work or let it be backgrounded (based on whether "Neuroreceptor Management Implant" is owned, or "--no-focus" is specified)
 // And a bunch of globals because managing state and encapsulation is hard.
+let redPillRepRequirement = null;
 let hasFocusPenalty, hasSimulacrum, hasRedPillPurchased, fulcrumHackReq, playerInBladeburner, wasGrafting, currentBitnode, bn3FirstInstallPending, shouldExitForBladeburner;
 let dictSourceFiles, dictFactionFavors, dictFactionAugs, playerGang, mainLoopStart, scope, numJoinedFactions, lastTravel, crimeCount;
 let currentLastAugReset = 0;
@@ -483,6 +485,7 @@ async function loadStartupData(ns) {
     const dictAugPrices = await getNsDataThroughFile(ns, dictCommand('ns.singularity.getAugmentationPrice(o)'), '/Temp/getAugmentationPrices.txt', augmentationNames);
     const dictAugStats = await getNsDataThroughFile(ns, dictCommand('ns.singularity.getAugmentationStats(o)'), '/Temp/getAugmentationStats.txt', augmentationNames);
     neuroFluxRepReq = Number(dictAugRepReqs[strNF]) || 0;
+    redPillRepRequirement = Number(dictAugRepReqs["The Red Pill"]) || null;
     const installedAugmentations = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations()`, '/Temp/player-augs-installed.txt');
     const purchasedAugmentations = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations(true)`, '/Temp/player-augs-purchased.txt');
     bn3FirstInstallPending = currentBitnode == 3 && installedAugmentations.filter(aug => aug != strNF).length == 0;
@@ -617,16 +620,16 @@ async function mainLoop(ns) {
         await loadStartupData(ns);
         wasGrafting = false;
     }
-    if (options['infiltrate-for-money-under'] > 0 && player.money < options['infiltrate-for-money-under']) {
+    if (!shouldPrioritizeDaedalus(currentBitnode, player.factions, hasRedPillPurchased) &&
+        options['infiltrate-for-money-under'] > 0 && player.money < options['infiltrate-for-money-under']) {
         await workForInfiltrationMoney(ns, options['infiltrate-for-money-under']);
         return;
     }
     await refreshNetburnersEligibility(ns);
     moneyGateStatus = null;
 
-    // FACTION-STRATEGY-V1: Once Daedalus is joined in BN4, stop unrelated rep grinds.
-    if (currentBitnode === 4 && !hasRedPillPurchased &&
-        (await getPlayerInfo(ns)).factions.includes("Daedalus")) {
+    // Once Daedalus is joined, the ordinary hacking victory path takes precedence.
+    if (shouldPrioritizeDaedalus(currentBitnode, (await getPlayerInfo(ns)).factions, hasRedPillPurchased)) {
         await workForSingleFaction(ns, "Daedalus", true);
         await ns.sleep(loopSleepInterval);
         return;
@@ -1827,15 +1830,15 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     const favorK = 0.019802627296179712;
     const favorRepRequired = Math.max(0, Math.ceil(25000 *
         (Math.expm1(favorK * favorThreshold) - Math.expm1(favorK * startingFavor))) + 1);
-    const daedalusPriority = currentBitnode === 4 && factionName === "Daedalus" && !hasRedPillPurchased;
-    if (daedalusPriority)
-        factionRepRequired = 2.5e6 * (bitNodeMults?.AugmentationRepCost ?? 1);
+    const daedalusPriority = usesDaedalusVictoryPriority(currentBitnode) && factionName === "Daedalus" && !hasRedPillPurchased;
+    if (daedalusPriority && redPillRepRequirement > 0)
+        factionRepRequired = redPillRepRequirement;
     if (forceBestAug)// If forced, ensure we earn enough rep to buy the highest rep augmentation
         factionRepRequired = Math.max(factionRepRequired, highestRepAug);
     if (forceRep !== true && forceRep > 0) // If forceRep is a number (not just a flag 'true'), ensure we earn the specified rep amount
         factionRepRequired = Math.max(factionRepRequired, forceRep)
     // Check for any reasons to skip working for this faction
-    if (!forceRep && highestRepAug == -1 && !firstFactions.includes(factionName) && !options['get-invited-to-every-faction'])
+    if (!daedalusPriority && !forceRep && highestRepAug == -1 && !firstFactions.includes(factionName) && !options['get-invited-to-every-faction'])
         return ns.print(`All "${factionName}" augmentations are owned. Skipping unlocking faction...`);
     // Ensure we get an invite to location-based factions we might want / need
     const inviteStatus = await earnFactionInvite(ns, factionName);
@@ -1845,7 +1848,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         return ns.print(`We are not yet part of faction "${factionName}". Skipping working for faction...`);
     let currentReputation = await getFactionReputation(ns, factionName);
     // If the best faction aug is within 10% of our current rep, grind all the way to it so we can get it immediately, regardless of our current rep target
-    if (forceBestAug || highestRepAug <= 1.1 * Math.max(currentReputation, factionRepRequired))
+    if (!daedalusPriority && (forceBestAug || highestRepAug <= 1.1 * Math.max(currentReputation, factionRepRequired)))
         factionRepRequired = Math.max(highestRepAug, factionRepRequired);
     // Stop at the donation unlock milestone, unless nearly at the final aug already.
     if (donationEligible && !forceBestAug && !forceRep && startingFavor < favorThreshold &&
@@ -1855,7 +1858,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         currentReputation < factionRepRequired) {
         const p = await getPlayerInfo(ns);
         const wealth = p.money + await getStocksValue(ns);
-        const cost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
+        const cost = daedalusPriority ? 0 : Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
         const donation = 1e6 * (factionRepRequired - currentReputation) /
             Math.max(0.000001, p.mults.faction_rep * (bitNodeMults?.FactionWorkRepGain ?? 1));
         benchmarkWork(ns, "donation_evaluation", {
@@ -1964,10 +1967,15 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         await tryBuyReputation(ns, true);
         const shouldRefreshPriorities = breakToMainLoop();
         const remainingRep = Math.max(0, factionRepRequired - currentReputation);
-        const currentMoney = (await getPlayerInfo(ns)).money;
+        const currentPlayer = await getPlayerInfo(ns);
+        if (factionName !== "Daedalus" && shouldPrioritizeDaedalus(currentBitnode, currentPlayer.factions, hasRedPillPurchased)) {
+            mainLoopStart = 0;
+            return false; // Safe boundary between infiltration attempts.
+        }
+        const currentMoney = currentPlayer.money;
         const stockValue = await getStocksValue(ns);
         const currentWealth = currentMoney + stockValue;
-        const desiredAugCost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
+        const desiredAugCost = daedalusPriority ? 0 : Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
         const moneyShortfall = Math.max(0, desiredAugCost - currentWealth);
         const bestLocation = await pickBestInfiltrationLocation(ns, remainingRep, currentMoney, stickyInfiltrationTarget);
         // ECONOMY-SAFE-V1: bounded cash opportunities while grinding reputation.
@@ -2960,7 +2968,10 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
     let backdoored = await checkForBackdoor(ns, companyName);
     let repRequiredForFaction = (companyConfig?.repRequiredForFaction || 400_000) - (backdoored ? 100_000 : 0);
     while (((currentReputation = (await getCompanyReputation(ns, companyName))) < repRequiredForFaction) && !player.factions.includes(factionName)) {
-        if (breakToMainLoop()) return ns.print('INFO: Interrupting corporation work to check on high-level priorities.');
+        if (breakToMainLoop() || shouldPrioritizeDaedalus(currentBitnode, player.factions, hasRedPillPurchased)) {
+            mainLoopStart = 0;
+            return ns.print('INFO: Interrupting corporation work to check on high-level priorities.');
+        }
         // Determine the next promotion we're striving for (the sooner we get promoted, the faster we can earn company rep)
         const getTier = job => Math.min( // Check all requirements for all job (taking into account modifiers) and find the minimum we meet
             job.reqRep.filter(r => (r * (backdoored ? 0.75 : 1)) <= currentReputation).length,
