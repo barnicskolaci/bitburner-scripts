@@ -212,6 +212,7 @@ export async function main(ns) {
     let autopilotHandoffLaunched = false;
     let cachedStocksValue = 0;
     let forceStockLiquidation = false;
+    let startupTerminalPending = true;
     let loggedBnCompletion = false; // Flag set to ensure that if we choose to stay in the BN, we only log the "BN completed" message once per reset.
 
     // BENCHMARK-V1: JSON Lines in a supported, persistent Bitburner text file.
@@ -349,7 +350,10 @@ export async function main(ns) {
 
         log(ns, `INFO: Auto-pilot engaged... version ${autopilotVersion}`, true, 'info');
         await dismissBlockingStartupModalsDirect(ns);
-        try { dismissIdleNotification(); returnToTerminal(); } catch {}
+        try {
+            dismissIdleNotification();
+            startupTerminalPending = !(returnToTerminal() || eval("document").getElementById("terminal-input"));
+        } catch {}
         // The game does not allow boolean flags to be turned "off" via command line, only on. Since this gets saved, notify the user about how they can turn it off.
         const flagsSet = ['disable-auto-destroy-bn', 'disable-bladeburner', 'disable-wait-for-4s', 'disable-rush-gangs', 'disable-corporation', 'disable-darknet', 'disable-grafting'].filter(f => options[f]);
         for (const flag of flagsSet)
@@ -501,7 +505,15 @@ export async function main(ns) {
         // Autopilot already has a 2s loop. A single narrow notification check adds no helper process.
         try {
             const uiBusy = ns.ps("home").some(p => /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|go)\.js$/.test(p.filename));
-            if (!uiBusy && !eval("window").tmrAutoInf) dismissIdleNotification();
+            if (!uiBusy && !eval("window").tmrAutoInf) {
+                dismissIdleNotification();
+                if (startupTerminalPending) {
+                    const doc = eval("document");
+                    if (doc.getElementById("terminal-input")) startupTerminalPending = false;
+                    else if (!ns.ps("home").some(p => /(?:^|\/)work-for-factions\.js$/.test(p.filename)))
+                        startupTerminalPending = !returnToTerminal(doc);
+                }
+            }
         } catch {}
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
