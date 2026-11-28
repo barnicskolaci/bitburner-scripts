@@ -420,6 +420,45 @@ export async function main(ns) {
         purchaseFactionRepCosts = [];
     }
     let installStatus = null;
+    // BENCHMARK-V2: capture the same inputs the manager already queried; no extra game API calls.
+    // The manager is relaunched periodically, so throttle through a temporary timestamp.
+    if (options['manage-installs'] && !ignorePlayerData) {
+        try {
+            const now = Date.now();
+            const file = "/Temp/benchmark-faction-snapshot.txt";
+            let prior = {};
+            try { prior = JSON.parse(ns.read(file) || "{}"); } catch {}
+            const first = prior.augStart !== resetInfo.lastAugReset;
+            if (first || now - Number(prior.ts || 0) >= 300000) {
+                const all = Object.values(augmentationData);
+                const status = buildAugmentationStatus();
+                const header = { schema: 1, ts: now, node: resetInfo.currentNode,
+                    nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset };
+                if (first) {
+                    ns.write("benchmark.txt", JSON.stringify({ ...header, event: "augmentation_catalog",
+                        bitNodeMults, favorToDonate: getFavorToDonate(),
+                        augmentations: all.map(a => ({ name: a.name, stats: a.stats, prereqs: a.prereqs,
+                            desired: a.desired })),
+                        providers: Object.values(factionData).map(f => ({ name: f.name, augmentations: f.augmentations }))
+                    }) + "\n", "a");
+                }
+                ns.write("benchmark.txt", JSON.stringify({ ...header, event: "faction_snapshot",
+                    cash: playerData.money, stocks: stockValue, reserve: getReservedCash(),
+                    installed: installedAugmentations, owned: ownedAugmentations,
+                    factions: Object.values(factionData).map(f => ({
+                        name: f.name, joined: f.joined, invited: f.invited, rep: f.reputation, favor: f.favor,
+                        canDonate: !!canDonateToFaction(f)
+                    })),
+                    candidates: all.filter(a => !a.owned && (a.desired || a.name === strNF))
+                        .map(a => ({ name: a.name, price: a.price, rep: a.reputation,
+                            donationAllowed: !!shouldAllowDonationForAug(a) })),
+                    affordable: status.affordable_augs, augCost: status.total_aug_cost,
+                    donationCost: status.total_rep_cost, plannedDonations: purchaseFactionRepCosts
+                }) + "\n", "a");
+                ns.write(file, JSON.stringify({ ts: now, augStart: resetInfo.lastAugReset }), "w");
+            }
+        } catch { /* Do not interfere with purchases. */ }
+    }
     if (options['manage-installs'] && !ignorePlayerData)
         installStatus = await manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf11Level);
     if (!ignorePlayerData) { // Don't do this next part if we were "mocking" the player for this run
@@ -1057,7 +1096,11 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
                 pendingUnique: summary.pendingAugCount,
                 pendingNeuroFlux: summary.pendingNfCount,
                 pendingTotal: summary.pendingAugInclNfCount,
-                summary: summary.augSummary
+                summary: summary.augSummary,
+                installed: installedAugmentations, owned: ownedAugmentations,
+                cash: playerData.money, stocks: stockValue,
+                factions: Object.values(factionData).filter(f => f.joined || f.reputation > 0)
+                    .map(f => ({ name: f.name, rep: f.reputation, favor: f.favor }))
             }) + "\n", "a");
         } catch { /* Telemetry must never prevent a reset. */ }
         ns.spawn(getFilePath('ascend.js'), { threads: 1, spawnDelay: 1000 }, ...ascendArgs);
