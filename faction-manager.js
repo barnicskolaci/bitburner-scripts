@@ -1273,12 +1273,30 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     }
 
     const quickInstallThreshold = options['player-in-gang'] ? 6 : 4;
+    // ECONOMY-SAFE-V1: ordinary nodes need concrete upgrades, not repeated
+    // NeuroFlux-only resets while the economy is still rebuilding.
     if (!cashRootGateActive && !inFirstBn9Aug && !bn8FrequentInstall &&
-        (Date.now() - resetInfo.lastAugReset) < 20 * 60 * 1000 && summary.pendingAugInclNfCount >= quickInstallThreshold) {
+        (Date.now() - resetInfo.lastAugReset) < 20 * 60 * 1000 &&
+        (progressionOrdinary ? progressionPending.size : summary.pendingAugInclNfCount) >= quickInstallThreshold) {
         shouldReset = true;
         resetStatus = `We haven't been in this reset for long. We can do a quick reset immediately for a quick stat boost.\n${resetStatus}`;
         if (installCountdown > 30 * 1000 && !options['player-in-gang'])
             installCountdown = 30 * 1000;
+    }
+
+    if (progressionOrdinary && !installTargetReady && progressionPending.size === 0 &&
+        (Date.now() - resetInfo.lastAugReset < 60 * 60000 ||
+            (status.unpurchased_count || 0) > 1)) {
+        state.reservedPurchase = 0;
+        state.installCountdown = 0;
+        writeInstallState(ns, state);
+        return { status: "Economy recovery: avoiding NeuroFlux-only reset while useful unique augmentations remain or reset is under an hour old." };
+    }
+    if (progressionOrdinary && !installTargetReady && !earlyInstallReason &&
+        Date.now() - resetInfo.lastAugReset < 60 * 60000 &&
+        progressionPending.size < quickInstallThreshold) {
+        shouldReset = false;
+        state.installCountdown = 0;
     }
 
     if (!shouldReset && bn8RedPillMode && !status.affordable_augs.includes(augTRP)) {
