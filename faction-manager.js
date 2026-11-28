@@ -1102,6 +1102,55 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const status = buildAugmentationStatus();
     const summary = getPendingAugmentationSummary(status);
     const totalCost = status.total_rep_cost + status.total_aug_cost;
+    // FACTION-STRATEGY-V1: finish BN4 through Daedalus rather than restarting unrelated grinds.
+    const daedalus = factionData["Daedalus"];
+    const trp = augmentationData[augTRP];
+    if (bitNode === 4 && daedalus?.joined && trp && !installedAugmentations.includes(augTRP)) {
+        if (await checkIfGrafting(ns))
+            return { status: "Daedalus priority: waiting for grafting to finish." };
+
+        if (status.affordable_augs.includes(augTRP) || ownedAugmentations.includes(augTRP)) {
+            if (!ownedAugmentations.includes(augTRP)) {
+                purchaseableAugs = purchaseableAugs.filter(a => a.name === augTRP);
+                [purchaseFactionRepCosts] = computeCosts(purchaseableAugs);
+                if (!(await purchaseManagedAugs(ns, state, "no-neuroflux", true)) ||
+                    !ownedAugmentations.includes(augTRP))
+                    return { status: "Daedalus priority: Red Pill purchase will be retried." };
+            }
+            const ready = buildAugmentationStatus();
+            return { status: launchAscendForManagedInstall(ns, ready,
+                getPendingAugmentationSummary(ready), resetInfo), installing: true };
+        }
+
+        const threshold = getFavorToDonate();
+        const k = 0.019802627296179712;
+        const needed = Math.max(0, Math.ceil(25000 *
+            (Math.expm1(k * threshold) - Math.expm1(k * daedalus.favor))) + 1);
+        if (daedalus.favor < threshold && daedalus.reputation >= needed &&
+            daedalus.reputation < 0.9 * trp.reputation) {
+            // Reset once to unlock donations. Install any useful affordable augs via normal ascend purchasing.
+            try {
+                ns.write("benchmark.txt", JSON.stringify({
+                    schema: 1, event: "daedalus_favor_reset_requested", ts: Date.now(),
+                    node: bitNode, nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
+                    rep: daedalus.reputation, favor: daedalus.favor, requiredRep: needed
+                }) + "\n", "a");
+            } catch {}
+            state.reservedPurchase = 0;
+            state.installCountdown = 0;
+            writeInstallState(ns, state);
+            await ns.write("reserve.txt", 0, "w");
+            log(ns, "INFO: Daedalus donation threshold reached. Resetting to unlock donations.", true);
+            ns.spawn(getFilePath("ascend.js"), { threads: 1, spawnDelay: 1000 },
+                "--reset", "--allow-soft-reset", "--spend-all-before-install",
+                "--on-reset-script", options["on-reset-script"]);
+            return { status: "Daedalus donation unlock reset requested.", installing: true };
+        }
+        state.reservedPurchase = 0;
+        state.installCountdown = 0;
+        writeInstallState(ns, state);
+        return { status: "Daedalus priority: preserving current reset until donation unlock or Red Pill purchase." };
+    }
     const factionWorkIdleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     const inFirstBn9Aug = bitNode == 9 && Math.abs(resetInfo.lastNodeReset - resetInfo.lastAugReset) < 1000;
     let reducedAugReq = Math.floor(options['reduced-aug-requirement-per-hour'] * (Date.now() - resetInfo.lastAugReset) / 3.6E6);
