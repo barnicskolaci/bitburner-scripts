@@ -192,6 +192,7 @@ export async function main(ns) {
     let daemonHost = null; // the name of the host of this daemon, so we don't have to call the function more than once.
     let dictSourceFiles = (/**@returns{{[bitNode: number]: number;}}*/() => undefined)(); // Available source files
     let bitNodeMults = (/**@returns{BitNodeMultipliers}*/() => undefined)();
+    let benchmarkResetInfo = null;
     let bitNodeN = 1; // The bitnode we're in
     let haveTixApi = false, have4sApi = false; // Whether we have WSE API accesses
     let _cachedPlayerInfo = (/**@returns{Player}*/() => undefined)(); // stores multipliers for player abilities and other player info
@@ -451,6 +452,7 @@ export async function main(ns) {
         } catch {
             resetInfo = { currentNode: 1, lastAugReset: Date.now() };
         }
+        benchmarkResetInfo = resetInfo;
         bitNodeN = resetInfo.currentNode;
         dictSourceFiles = await getActiveSourceFiles_Custom(ns, getNsDataThroughFile);
         log(ns, "The following source files are active: " + JSON.stringify(dictSourceFiles));
@@ -1260,7 +1262,7 @@ export async function main(ns) {
         try {
             ns.write("benchmark.txt", JSON.stringify({
                 schema: 1, event: "spending_snapshot", ts: Date.now(),
-                node: bitNodeN, nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
+                node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null, augStart: benchmarkResetInfo?.lastAugReset ?? null,
                 cash: getPlayerMoney(ns), globalReserve: Number(ns.read("reserve.txt") || 0),
                 effectiveReserve: reservedMoney(ns), cloudBudget: getHostManagerBudget(),
                 have4sApi, haveTixApi, homePriorityTarget: priorityHomeRam,
