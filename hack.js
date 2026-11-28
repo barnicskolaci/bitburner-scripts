@@ -797,12 +797,28 @@ export async function main(ns) {
                     lastEconomyBenchmark = Date.now();
                     try {
                         ns.write("benchmark.txt", JSON.stringify({
+                            // BENCHMARK-V2: identify why spare capacity cannot be scheduled.
                             schema: 1, event: "hack_scheduler", ts: Date.now(),
+                            node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset ?? null,
+                            augStart: resetInfo.lastAugReset, pid: ns.pid, host: ns.getHostname(),
                             mode: xpOnly ? "xp" : moneyFocus ? "money" : "normal",
                             networkRam: network.totalMaxRam, usedIncludingReserve: network.totalUsedRam,
                             targeting: targeting.map(t => t.name), prepping: prepping.length,
                             failed: failed.length, skipped: skipped.length, maxTargets,
-                            loopMs: Date.now() - start, maxBatches, cycleTimingDelay
+                            loopMs: Date.now() - start, maxBatches, cycleTimingDelay,
+                            queueDelay, loopInterval, maxStealPercentage, homeReservedRam,
+                            availableRam: network.totalFreeRam,
+                            maxPossibleTargets, preppedButNotTargeting: preppedButNotTargeting.length,
+                            cantHack: cantHack.length, prePrepping: cantHackButPrepping.length,
+                            unrooted: notRooted.length, inefficientTargets: inefficientMoneyTargets.length,
+                            lowUtilizationIterations, highUtilizationIterations,
+                            spareXp: { requested: moneyFocusSpareXpUtilization,
+                                ceiling: moneyFocusSpareXpSafeCeiling, effective: moneyFocusSpareXpEffectiveUtilization,
+                                resumeAfter: moneyFocusSpareXpResumeAfter, expectedEnd: nextMoneyFocusSpareXpEnd },
+                            topUp: { requested: moneyFocusTopUpRequested, scheduled: moneyFocusTopUpScheduled,
+                                targets: moneyFocusTopUpTargets },
+                            activeXpTargets: Object.keys(nextXpCycleEnd).filter(n => nextXpCycleEnd[n] > start),
+                            prepRegressions: targeting.reduce((total, t) => total + (t.prepRegressions || 0), 0)
                         }) + "\n", "a");
                     } catch {}
                 }
