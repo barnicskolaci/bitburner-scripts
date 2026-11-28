@@ -595,6 +595,14 @@ async function mainLoop(ns) {
     await refreshNetburnersEligibility(ns);
     moneyGateStatus = null;
 
+    // FACTION-STRATEGY-V1: Once Daedalus is joined in BN4, stop unrelated rep grinds.
+    if (currentBitnode === 4 && !hasRedPillPurchased &&
+        (await getPlayerInfo(ns)).factions.includes("Daedalus")) {
+        await workForSingleFaction(ns, "Daedalus", true);
+        await ns.sleep(loopSleepInterval);
+        return;
+    }
+
     // Remove Fulcrum from our "EarlyFactionOrder" if hack level is insufficient to backdoor their server
     let priorityFactions = bn3FirstInstallPending || !options['crime-focus'] ? preferredEarlyFactionOrder.slice() : preferredCrimeFactionOrder.slice();
     if (bn3FirstInstallPending)
@@ -1832,6 +1840,16 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     let highestRepAug = forceBestAug ? mostExpensiveAugByFaction[factionName] : mostExpensiveDesiredAugByFaction[factionName];
     let startingFavor = dictFactionFavors[factionName] || 0; // How much favour do we already have with this faction?
     let factionRepRequired = highestRepAug;
+    const donationEligible = ![3, 8, 10].includes(currentBitnode) &&
+        factionName !== playerGang && !cannotWorkForFactions.includes(factionName) &&
+        !passiveInfiltrationFactions.includes(factionName);
+    const favorThreshold = Math.floor(150 * (bitNodeMults?.FavorToDonateToFaction ?? 1));
+    const favorK = 0.019802627296179712;
+    const favorRepRequired = Math.max(0, Math.ceil(25000 *
+        (Math.expm1(favorK * favorThreshold) - Math.expm1(favorK * startingFavor))) + 1);
+    const daedalusPriority = currentBitnode === 4 && factionName === "Daedalus" && !hasRedPillPurchased;
+    if (daedalusPriority)
+        factionRepRequired = 2.5e6 * (bitNodeMults?.AugmentationRepCost ?? 1);
     if (forceBestAug)// If forced, ensure we earn enough rep to buy the highest rep augmentation
         factionRepRequired = Math.max(factionRepRequired, highestRepAug);
     if (forceRep !== true && forceRep > 0) // If forceRep is a number (not just a flag 'true'), ensure we earn the specified rep amount
@@ -1849,6 +1867,27 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     // If the best faction aug is within 10% of our current rep, grind all the way to it so we can get it immediately, regardless of our current rep target
     if (forceBestAug || highestRepAug <= 1.1 * Math.max(currentReputation, factionRepRequired))
         factionRepRequired = Math.max(highestRepAug, factionRepRequired);
+    // Stop at the donation unlock milestone, unless nearly at the final aug already.
+    if (donationEligible && !forceBestAug && !forceRep && startingFavor < favorThreshold &&
+        favorRepRequired > 0 && favorRepRequired < 0.9 * factionRepRequired)
+        factionRepRequired = favorRepRequired;
+    if (donationEligible && !forceBestAug && !forceRep && startingFavor >= favorThreshold &&
+        currentReputation < factionRepRequired) {
+        const p = await getPlayerInfo(ns);
+        const wealth = p.money + await getStocksValue(ns);
+        const cost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
+        const donation = 1e6 * (factionRepRequired - currentReputation) /
+            Math.max(0.000001, p.mults.faction_rep * (bitNodeMults?.FactionWorkRepGain ?? 1));
+        // Do not skip work simply because donations are unlocked: cash must cover it.
+        if (wealth - Math.max(0, Number(ns.read("reserve.txt") || 0)) >= cost + donation) {
+            writeFactionRepTargetStatus(ns, {
+                status: "complete", factionName, currentRep: currentReputation,
+                targetRep: factionRepRequired, remainingRep: factionRepRequired - currentReputation,
+                method: "donation-affordable", highestRepAug, forceBestAug, forceRep
+            });
+            return false;
+        }
+    }
     if (currentReputation >= factionRepRequired)
         return ns.print(`Faction "${factionName}" required rep of ${Math.round(factionRepRequired).toLocaleString('en')} has already been attained ` +
             `(Current rep: ${Math.round(currentReputation).toLocaleString('en')}). Skipping working for faction...`)
@@ -1861,6 +1900,58 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         !forceThroughInvitePriority && !forceBestAug && !forceRep) {
         loopHadPrioritizeInviteSkippedRep = true;
         return ns.print(`--prioritize-invites Skipping working for faction for now...`);
+    }
+    // Compare existing empirical direct-work rates with infiltration throughput.
+    // Never probe work types during grafting, since the probe changes player focus.
+    if ((await getCurrentWorkInfo(ns))?.type !== "GRAFTING") {
+        const priorLoopStart = mainLoopStart;
+        let probing = false;
+        try {
+            const p = await getPlayerInfo(ns);
+            const candidate = await pickBestInfiltrationLocation(ns,
+                Math.max(0, factionRepRequired - currentReputation), p.money, "");
+            const infilRate = candidate ? (candidate.reward?.tradeRep || 0) /
+                Math.max(0.001, estimateInfiltrationRunTimeMs(candidate) / 1000) : 0;
+            probing = true;
+            const direct = await detectBestFactionWork(ns, factionName, true);
+            if (direct.bestRepRate > 1.1 * infilRate &&
+                await startWorkForFaction(ns, factionName, direct.bestWork, shouldFocus)) {
+                ns.print(`INFO: Direct faction work selected for "${factionName}": ${formatNumberShort(direct.bestRepRate)} rep/s vs infiltration ${formatNumberShort(infilRate)} rep/s.`);
+                while (!breakToMainLoop()) {
+                    currentReputation = await getFactionReputation(ns, factionName);
+                    const remaining = Math.max(0, factionRepRequired - currentReputation);
+                    writeFactionRepTargetStatus(ns, {
+                        status: remaining > 0 ? "active" : "complete",
+                        factionName, currentRep: currentReputation, targetRep: factionRepRequired,
+                        remainingRep: remaining, highestRepAug, forceBestAug, forceRep,
+                        method: "direct-work", etaMs: 1000 * remaining / direct.bestRepRate
+                    });
+                    if (remaining === 0) {
+                        await stop(ns);
+                        return true;
+                    }
+                    await ns.sleep(5000);
+                    const work = await getCurrentWorkInfo(ns);
+                    if (work?.type !== "FACTION" || work.factionName !== factionName)
+                        return false;
+                }
+                const work = await getCurrentWorkInfo(ns);
+                if (work?.type === "FACTION" && work.factionName === factionName)
+                    await stop(ns);
+                return false;
+            }
+            await stop(ns);
+        } catch (err) {
+            mainLoopStart = priorLoopStart;
+            if (probing) {
+                try {
+                    const work = await getCurrentWorkInfo(ns);
+                    if (work?.type === "FACTION" && work.factionName === factionName)
+                        await stop(ns);
+                } catch {}
+            }
+            ns.print("INFO: Direct-work comparison unavailable; using infiltration.");
+        }
     }
     let lastStatusUpdateTime = 0;
     let lastSelectedInfiltrationTarget = "";
@@ -2724,7 +2815,7 @@ async function measureCompanyRepGainRate(ns, companyName) {
  * @param {NS} ns
  * @param {string} factionName The name of the faction to work for
  * @returns {Promise<FactionWorkType>} The faction work type measured to give the best reputation gain rate */
-async function detectBestFactionWork(ns, factionName) {
+async function detectBestFactionWork(ns, factionName, includeRate = false) {
     let bestWork, bestRepRate = 0;
     for (const work of Object.values(ns.enums.FactionWorkType)) {
         if (!(await startWorkForFaction(ns, factionName, work, shouldFocus))) {
@@ -2743,7 +2834,7 @@ async function detectBestFactionWork(ns, factionName) {
         mainLoopStart = 0; // Force break out of whatever work loop we're in to update info (maybe we formed a gang with the faction we were working for?)
         throw Error(`The faction "${factionName}" does not support any of the known work types. Cannot work for this faction!`);
     }
-    return bestWork;
+    return includeRate ? { bestWork, bestRepRate } : bestWork;
 }
 
 /** @param {NS} ns
