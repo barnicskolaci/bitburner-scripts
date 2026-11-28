@@ -918,10 +918,12 @@ export async function main(ns) {
                             Number(ns.read("reserve.txt") || 0) :
                             reservedMoney(ns),
                         '--priority-target',
-                            priority ? priorityHomeRam : 0
+                            priority ? priorityHomeRam : 0,
+                        '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi
                     ];
                 },
-                shouldRun: () => 4 in dictSourceFiles && shouldImproveHacking()
+                ignoreReservedRam: true,
+                shouldRun: () => hasSingularityAccess() && shouldImproveHacking()
             },
             {   // Periodically check for new faction invites and join if deemed useful to be in that faction. Also determines how many augs we could afford if we installed right now
                 interval: 31000, name: "faction-manager.js", args: ['--verbose', 'false'],
@@ -930,13 +932,15 @@ export async function main(ns) {
                     reqRam(128 / (2 ** dictSourceFiles[4])) // Uses singularity functions, and higher SF4 levels result in lower RAM requirements
             },
             {   // Periodically look to purchase new servers, but note that these are often not a great use of our money (hack income isn't everything) so we may hold-back.
-                interval: 32000, name: "host-manager.js", minRamReq: 6.55,
+                interval: 32000, name: "host-manager.js", minRamReq: 6.55, ignoreReservedRam: true,
                 // Restrict spending on new servers (i.e. temporary RAM for the current augmentation only) to be a % of total earned hack income.
                 shouldRun: () => shouldImproveHacking() && getHostManagerBudget() > 0,
                 args: () => ['--budget', getHostManagerBudget(), '--absolute-reserve', reservedMoney(ns),
                     // Mechanic to reserve more of our money the longer we've been in the BN. Starts at 0%, after 24h we should be reserving 92%.
                     '--reserve-by-time', true, '--reserve-by-time-decay-factor', 0.1, '--reserve-percent', 0,
-                    '--utilization-trigger', '0'], // Disable utilization-based restrictions on purchasing RAM
+                    '--utilization-trigger', [3, 8, 10].includes(bitNodeN) ? 0 : 0.85,
+                    '--compare-to-home-threshold', [3, 8, 10].includes(bitNodeN) ? 0.25 : 0.0625,
+                    '--compare-to-network-ram-threshold', [3, 8, 10].includes(bitNodeN) ? 0.02 : 0.01],
             },
             // Check if any new servers can be backdoored. If there are many, this can eat up a lot of RAM, so make this the last script scheduled at startup.
             { interval: 33000, name: "/Tasks/backdoor-all-servers.js", shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && playerHackSkill() > 10 }, // Don't do this until we reach hack level 10. If we backdoor too early, it's very slow and eats up RAM for a long time,
@@ -979,6 +983,15 @@ export async function main(ns) {
             (moneySources?.sinceInstall?.total ?? 0) * 0.001 - serverSpend);
         //log(ns, `Math.max(0, ${options['max-purchased-server-spend']} * (${formatMoney(moneySources?.sinceInstall?.hacking)} ?? 0) - ${formatMoney(serverSpend)}, ` +
         //    `(${formatMoney(moneySources?.sinceInstall?.total)} ?? 0) * 0.001 - ${formatMoney(serverSpend)}) = ${formatMoney(budget)}`);
+        // ECONOMY-SAFE-V1: seed useful temporary capacity from non-hacking income too.
+        if (![3, 8, 10].includes(bitNodeN)) {
+            const income = moneySources?.sinceInstall || {};
+            const seed = 0.05 * Math.max(0, income.casino || 0) +
+                0.15 * Math.max(0, income.darknet || 0) +
+                0.10 * Math.max(0, income.infiltration || 0);
+            return Math.max(budget, Math.max(0,
+                options['max-purchased-server-spend'] * Math.max(0, income.hacking || 0) + seed - serverSpend));
+        }
         return budget;
     }
 
