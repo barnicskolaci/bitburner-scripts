@@ -4,6 +4,7 @@ import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } f
 const max_ram = 2 ** 30;
 const argsSchema = [
     ['priority-target', 0],
+    ['adaptive-upgrades', false],
     ['budget', 0.2], // Spend up to this much of current cash on ram upgrades per tick (Default is high, because these are permanent for the rest of the BN)
     ['reserve', null], // Reserve this much cash before determining spending budgets (defaults to contents of reserve.txt if not specified)
 ];
@@ -22,6 +23,35 @@ export async function main(ns) {
     let spendable = Math.min(money - reserve, money * options.budget);
     if (isNaN(spendable))
         return log(ns, `ERROR: One of the arguments could not be parsed as a number: ${JSON.stringify(options)}`, true, 'error');
+    // ECONOMY-SAFE-V1: save for permanent upgrades only when the machine is busy
+    // and cash is already close to the price. Never reserve speculative future earnings.
+    if (options['adaptive-upgrades'] && options['priority-target'] <= 0) {
+        const homeRam = ns.getServerMaxRam("home");
+        const used = await getNsDataThroughFile(ns, 'ns.getServerUsedRam("home")');
+        const cost = await getNsDataThroughFile(ns, 'ns.singularity.getUpgradeHomeRamCost()');
+        const freeCash = Math.max(0, money - reserve);
+        if (homeRam < max_ram && used / homeRam >= 0.85 &&
+            Number.isFinite(cost) && cost > 0 && freeCash >= 0.75 * cost) {
+            await ns.write("/Temp/home-ram-priority.txt", JSON.stringify({
+                homeRam, cost, reserve, updated: Date.now()
+            }), "w");
+            spendable = freeCash;
+        } else {
+            ns.rm("/Temp/home-ram-priority.txt");
+            // A core helps grow/weaken on home; buy only from genuine surplus.
+            const coreCost = await getNsDataThroughFile(ns, 'ns.singularity.getUpgradeHomeCoresCost()');
+            if (used / homeRam >= 0.85 && Number.isFinite(coreCost) && coreCost > 0 &&
+                coreCost <= 0.1 * freeCash && coreCost <= spendable &&
+                await getNsDataThroughFile(ns, 'ns.singularity.upgradeHomeCores()')) {
+                spendable -= coreCost;
+                try {
+                    ns.write("benchmark.txt", JSON.stringify({
+                        schema: 1, event: "home_core_upgrade", ts: Date.now(), cost: coreCost
+                    }) + "\n", "a");
+                } catch {}
+            }
+        }
+    }
     // Quickly buy as many upgrades as we can within the budget
     do {
         const cost = await getNsDataThroughFile(ns, `ns.singularity.getUpgradeHomeRamCost()`);
@@ -49,6 +79,12 @@ export async function main(ns) {
         if (!(await getNsDataThroughFile(ns, `ns.singularity.upgradeHomeRam()`)))
             return log(ns, `ERROR: Failed to upgrade ${upgradeDesc} thinking we could afford it ` +
                 `(cash: ${formatMoney(money)} budget: ${formatMoney(spendable)})`, true, 'error');
+        try {
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "home_ram_upgrade", ts: Date.now(),
+                previousRam: currentRam, ram: nextRam, cost
+            }) + "\n", "a");
+        } catch {}
         // Otherwise, we've successfully upgraded home ram.
         log(ns, `SUCCESS: Upgraded ${upgradeDesc}`, true, 'success');
         const newMaxRam = await getNsDataThroughFile(ns, `ns.getServerMaxRam(ns.args[0])`, null, ["home"]);
