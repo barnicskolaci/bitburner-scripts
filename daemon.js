@@ -1256,6 +1256,19 @@ export async function main(ns) {
         have4sApi = have4sApi || await getNsDataThroughFile(ns, `ns.stock.has4SDataTixApi()`);
         // Update our cache of income / expenses by category
         moneySources = await getNsDataThroughFile(ns, 'ns.getMoneySources()');
+        // BENCHMARK-V2: record the spending allowance even when no purchasing manager launches.
+        try {
+            ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "spending_snapshot", ts: Date.now(),
+                node: bitNodeN, nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
+                cash: getPlayerMoney(ns), globalReserve: Number(ns.read("reserve.txt") || 0),
+                effectiveReserve: reservedMoney(ns), cloudBudget: getHostManagerBudget(),
+                have4sApi, haveTixApi, homePriorityTarget: priorityHomeRam,
+                cloudHackIncomeFraction: options['max-purchased-server-spend'],
+                hacknetEnabled: options['enable-hacknet-upgrade-manager'],
+                hackingInvestmentEnabled: shouldImproveHacking()
+            }) + "\n", "a");
+        } catch { /* Telemetry must not interfere with manager scheduling. */ }
     }
 
     class Server {
