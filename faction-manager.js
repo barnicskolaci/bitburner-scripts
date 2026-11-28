@@ -73,6 +73,19 @@ let _ns; // Used to avoid passing ns to functions that don't need it except for 
 let currentResetInfo = (/**@returns{ResetInfo}*/() => null)();
 let installBatchTopUpStatus = [];
 
+// Record only already-observed purchase outcomes; never affect spending policy.
+function benchmarkPurchase(ns, event, fields) {
+    try {
+        ns.write("benchmark.txt", JSON.stringify({
+            schema: 1, benchmarkRevision: "baseline-v3", event, ts: Date.now(),
+            node: currentResetInfo?.currentNode ?? bitNode,
+            nodeStart: currentResetInfo?.lastNodeReset ?? null,
+            augStart: currentResetInfo?.lastAugReset ?? null,
+            pid: ns.pid, ...fields
+        }) + "\n", "a");
+    } catch {}
+}
+
 function getReservedCash() {
     return bitNode == 8 ? 0 : Number(_ns?.read("reserve.txt") || 0);
 }
@@ -480,6 +493,9 @@ export async function main(ns) {
                     decision, installCountdown: installStatus?.install_countdown ?? null,
                     affordableUnique: output.affordable_count_ex_nf, affordableNf: output.affordable_count_nf,
                     awaiting: output.awaiting_install_augs, cost: output.total_aug_cost,
+                    installedUnique: output.installed_count_ex_nf, installedNeuroFlux: output.installed_count_nf,
+                    awaitingUnique: output.awaiting_install_count_ex_nf, awaitingNeuroFlux: output.awaiting_install_count_nf,
+                    installed: output.installed_augs, affordable: output.affordable_augs,
                     donationCost: output.total_rep_cost
                 }) + "\n", "a");
                 if (prior.augStart !== resetInfo.lastAugReset || now - Number(prior.ts || 0) >= 300000) {
@@ -2286,9 +2302,23 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
     }
     if (Object.keys(purchaseFactionRepCosts).length > 0 && Object.values(purchaseFactionRepCosts).some(v => v > 0)) {
         const donations = Object.keys(purchaseFactionRepCosts).map(f => ({ faction: f, amount: purchaseFactionRepCosts[f] }));
-        const donated = await getNsDataThroughFile(ns,
-            'JSON.parse(ns.args[0]).reduce((success, o) => success && ns.singularity.donateToFaction(o.faction, o.amount), true)',
-            '/Temp/facman-donate.txt', [JSON.stringify(donations)]);
+        // Preserve the original short-circuit: stop at the first failed donation.
+        const donationResults = await getNsDataThroughFile(ns, `(() => {
+            const results = [];
+            for (const o of JSON.parse(ns.args[0])) {
+                const ok = ns.singularity.donateToFaction(o.faction, o.amount);
+                results.push({ ...o, ok });
+                if (!ok) break;
+            }
+            return results;
+        })()`, '/Temp/facman-donate-benchmark-v3.txt', [JSON.stringify(donations)]);
+        const donated = Array.isArray(donationResults) &&
+            donationResults.length === donations.length && donationResults.every(o => o.ok);
+        benchmarkPurchase(ns, "donation_batch", {
+            requested: donations, results: donationResults ?? null, allSucceeded: donated,
+            confirmedSpend: Array.isArray(donationResults) ?
+                donationResults.filter(o => o.ok).reduce((sum, o) => sum + o.amount, 0) : null
+        });
         if (donated) {
             log(ns, `SUCCESS: Donated to ${donations.length} faction(s) to unlock ${augTRP} reputation.`, printToTerminal, 'success');
             await updateFactionData(ns, options['ignore-faction'].map(f => f.replaceAll("_", " ")));
@@ -2325,6 +2355,17 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
     })()`, '/Temp/facman-purchase-augs-detailed.txt', [JSON.stringify(purchaseOrder)]);
     const purchased = purchaseResults.filter(result => result.ok).length;
     const failedPurchase = purchaseResults.find(result => !result.ok);
+    benchmarkPurchase(ns, "augmentation_purchase_batch", {
+        mode: options['purchase-mode'] ?? null,
+        plannedOrder: purchaseOrder.map(o => ({ faction: o.faction, augmentation: o.augmentation })),
+        results: purchaseResults, allSucceeded: purchased === purchaseOrder.length,
+        purchasedUnique: purchaseResults.filter(o => o.ok && o.augmentation !== strNF).length,
+        purchasedNeuroFlux: purchaseResults.filter(o => o.ok && o.augmentation === strNF).length,
+        confirmedQuotedAugSpend: purchaseResults.filter(o => o.ok && Number.isFinite(o.price))
+            .reduce((sum, o) => sum + o.price, 0),
+        missingPriceCount: purchaseResults.filter(o => o.ok && !Number.isFinite(o.price)).length,
+        plannedAugCost: totalAugCost, plannedDonationCost: totalRepCost
+    });
     const afterPurchasePlayer = await getPlayerInfo(ns);
     const afterPurchaseStocks = await getStocksValue(ns);
     const afterPurchaseNet = afterPurchasePlayer.money + afterPurchaseStocks;

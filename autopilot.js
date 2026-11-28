@@ -217,12 +217,13 @@ export async function main(ns) {
     let benchmarkLastSample = 0;
     let benchmarkPrevious = null;
     let benchmarkWarned = false;
+    const benchmarkRevision = "baseline-v3";
 
     function benchmarkAppend(ns, event, fields = {}) {
         try {
             const now = Date.now();
             ns.write("benchmark.txt", JSON.stringify({
-                schema: 1, event, ts: now,
+                schema: 1, event, ts: now, benchmarkRevision,
                 node: resetInfo.currentNode,
                 nodeLevel: (dictOwnedSourceFiles[resetInfo.currentNode] || 0) + 1,
                 nodeStart: resetInfo.lastNodeReset,
@@ -265,8 +266,32 @@ export async function main(ns) {
             };
             // Observed transitions, not exact acquisition times. A new process starts a new observation window.
             const changes = benchmarkPrevious ? Object.keys(state).filter(k => state[k] !== benchmarkPrevious[k]) : [];
+            if (benchmarkPrevious === null) {
+                // Persistent marker distinguishes an actual reset from a script restart.
+                try {
+                    const markerFile = "benchmark-state.txt";
+                    const prior = parseJsonSafe(ns.read(markerFile));
+                    const sameNode = prior?.nodeStart === resetInfo.lastNodeReset && prior?.node === resetInfo.currentNode;
+                    const observed = prior?.nodeStart != null && prior?.augStart != null;
+                    const transition = !observed ? "first-observation" : !sameNode ? "node-reset" :
+                        prior.augStart !== resetInfo.lastAugReset ? "augmentation-reset" : "script-restart";
+                    benchmarkAppend(ns, "session_start", {
+                        transition, previous: observed ? prior : null,
+                        pid: ns.pid, scriptVersion: autopilotVersion,
+                        sourceFiles: dictOwnedSourceFiles, bitNodeMults, args: ns.args,
+                        installedAugmentations: playerInstalledAugCount === null ? null : installedAugmentations,
+                        observedDelayMs: now - resetInfo.lastAugReset
+                    });
+                    ns.write(markerFile, JSON.stringify({
+                        node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
+                        augStart: resetInfo.lastAugReset, observedAt: now, revision: benchmarkRevision
+                    }), "w");
+                } catch { /* Optional marker; ordinary samples must still be recorded. */ }
+            }
             benchmarkAppend(ns, "sample", {
                 initialObservation: benchmarkPrevious === null,
+                pid: ns.pid,
+                augElapsedMs: now - resetInfo.lastAugReset,
                 changes,
                 state,
                 money: player.money,

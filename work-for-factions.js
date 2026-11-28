@@ -146,6 +146,8 @@ let shouldFocus; // Whether we should focus on work or let it be backgrounded (b
 let hasFocusPenalty, hasSimulacrum, hasRedPillPurchased, fulcrumHackReq, playerInBladeburner, wasGrafting, currentBitnode, bn3FirstInstallPending, shouldExitForBladeburner;
 let dictSourceFiles, dictFactionFavors, dictFactionAugs, playerGang, mainLoopStart, scope, numJoinedFactions, lastTravel, crimeCount;
 let currentLastAugReset = 0;
+let currentLastNodeReset = null;
+const benchmarkTargetSamples = new Map();
 let firstFactions, skipFactions, completedFactions, softCompletedFactions, mostExpensiveAugByFaction, mostExpensiveDesiredAugByFaction, mostExpensiveDesiredAugCostByFaction;
 let neuroFluxRepReq = 0;
 let scriptPid = "?";
@@ -192,6 +194,7 @@ function deferFactionInvite(ns, factionName, message, cooldownMs = 5 * 60 * 1000
     const lastLog = recentFactionInviteDeferrals[factionName] ?? 0;
     if (now - lastLog >= cooldownMs) {
         recentFactionInviteDeferrals[factionName] = now;
+        benchmarkWork(ns, "faction_invite_deferred", { faction: factionName, reason: message });
         ns.print(message);
     }
     return "deferred";
@@ -207,6 +210,7 @@ function printNothingToDoStatus(ns, status, cooldownMs = statusUpdateInterval) {
 }
 
 function writeFactionWorkIdleStatus(ns, resetInfo, reason, detail = "") {
+    benchmarkWork(ns, "faction_idle", { reason, detail });
     ns.write(factionWorkIdleStatusFile, JSON.stringify({
         reason,
         detail,
@@ -224,16 +228,18 @@ function recordFocusStop(ns, type, key, until) {
         pid: ns.pid, type, key, until
     });
 
-    if (ns.read(file) !== data)
+    if (ns.read(file) !== data) {
         ns.write(file, data, "w");
+        benchmarkWork(ns, "focus_transition", { type, key, until });
+    }
 }
 
 // BENCHMARK-V2: decision inputs and measured rates; telemetry is non-authoritative.
 function benchmarkWork(ns, event, fields) {
     try {
         ns.write("benchmark.txt", JSON.stringify({
-            schema: 1, event, ts: Date.now(), node: currentBitnode,
-            augStart: currentLastAugReset, ...fields
+            schema: 1, benchmarkRevision: "baseline-v3", event, ts: Date.now(), node: currentBitnode,
+            nodeStart: currentLastNodeReset, augStart: currentLastAugReset, pid: ns.pid, ...fields
         }) + "\n", "a");
     } catch {}
 }
@@ -247,6 +253,17 @@ function writeFactionRepTargetStatus(ns, status) {
         pid: ns.pid,
     };
     ns.write(factionRepHashTargetFile, JSON.stringify(entry), "w");
+    // Log initial observations, status/method changes and periodic progress, not every polling tick.
+    try {
+        const method = entry.method ?? (entry.infiltrationLocation ? "infiltration" : "unspecified");
+        const key = JSON.stringify([entry.lastAugReset, entry.factionName, entry.targetRep,
+            entry.status, method, entry.infiltrationLocation ?? null]);
+        const prior = benchmarkTargetSamples.get(key);
+        if (prior == null || entry.updated - prior >= 60000) {
+            benchmarkTargetSamples.set(key, entry.updated);
+            benchmarkWork(ns, "faction_work_target", { ...entry, method });
+        }
+    } catch {}
 
     let history = [];
     try {
@@ -555,6 +572,7 @@ async function mainLoop(ns) {
     const resetInfo = await getResetInfoRd(ns);
     currentBitnode = resetInfo.currentNode;
     currentLastAugReset = resetInfo.lastAugReset;
+    currentLastNodeReset = resetInfo.lastNodeReset;
     await stopBn8PaidWorkIfCashIsLow(ns, player);
     if (player.factions.length > numJoinedFactions) { // If we've recently joined a new faction, reset our work scope
         scope = 1; // Back to basics until we've satisfied all highest-priority work
@@ -2713,7 +2731,8 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         try {
             ns.write("benchmark.txt", JSON.stringify({
                 schema: 1, event: "infiltration_attempt", ts: Date.now(),
-                node: currentBitnode, augStart: currentLastAugReset,
+                node: currentBitnode, nodeStart: currentLastNodeReset, augStart: currentLastAugReset,
+                pid: ns.pid,
                 city, company, faction: factionName, takeCash,
                 launched, success: result.success === true,
                 reason: result.reason || null,

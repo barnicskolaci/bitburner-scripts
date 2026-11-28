@@ -1,0 +1,27 @@
+# Progression benchmark (baseline-v3)
+
+Goal: minimise elapsed wall-clock time to BitNode completion, not augmentation count. Keep the automation strategy unchanged while collecting a baseline. Start using the normal alias; no additional monitor is required.
+
+`benchmark.txt` is newline-delimited JSON. Preserve it when syncing or cleaning. `benchmark-state.txt` is a small persistent observation marker, not gameplay state. Both may be archived together before a new experiment. Existing schema 1 records remain readable; baseline-v3 adds optional fields and events. Do not treat missing values as zero.
+
+## Compare
+
+Group by `nodeStart`, then `augStart`; compare equivalent BitNode level, Source-Files, multipliers, starting conditions and strategy flags. Use the game reset timestamps for elapsed time, not the first sample time. Offline time and manual play can confound a wall-clock comparison. Record the Git commit for each experiment externally.
+
+| Event | Use |
+| --- | --- |
+| session_start | Observed first start, node reset, augmentation reset, or same-reset process restart; actual reset timestamps, configuration, source files and installed augs where available |
+| sample / node_complete | Progress milestones, cash, income-source counters, skills/XP, home RAM, installed augs, time to completion condition |
+| faction_snapshot / augmentation_catalog | Rep/favour opportunities, donation gates, augmentation candidates and providers |
+| reset_evaluation / install_requested / daedalus_favor_reset_requested | Reset intent, waits, cost, planned batch, favour milestone; confirm an actual reset using subsequent reset timestamps |
+| donation_batch | Requested and attempted donations, success, confirmed spend |
+| augmentation_purchase_batch | Actual successful/failed purchases, prices and prerequisites, NeuroFlux vs non-NF counts |
+| faction_work_target / faction_method_comparison / donation_evaluation | Target progression, ETA, measured direct rate, expected infiltration rate and donation alternatives |
+| faction_idle / faction_invite_deferred / focus_transition | Observed idle reason, invite gate and focus changes; not a continuous activity trace |
+| company_snapshot / company_work | Company rep, favour, promotions, work rates and home cores |
+| infiltration_attempt | Attempt duration, result and expected payout; success is reward-click success, not an independently verified payout |
+| hack_scheduler / spending_snapshot / cloud_evaluation / cloud_server_purchase / home_ram_evaluation / home_ram_upgrade / home_core_upgrade | Network capacity, allocation, budget, purchase gates and infrastructure investment |
+
+Derive income/XP/rep per second from same-reset sample deltas and elapsed timestamps. Track actual purchase outcomes rather than counting planned orders. Estimate faction work duration from contiguous target observations; gaps are unknown. Some older infrastructure events lack reset identifiers; assign by timestamp only if the interval is unambiguous. A node_complete record indicates autopilot detected its win condition, not proof the next node was entered. Do not infer causal upgrade ROI from a before/after sample alone; compare matched runs.
+
+Telemetry uses existing data and bounded sampling; no new monitor or Singularity polling. Optional records can be missing if RAM or helpers are unavailable. Do not delete or clear the baseline between augmentation resets.
