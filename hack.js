@@ -133,6 +133,7 @@ export async function main(ns) {
     let currentTerminalServer = ""; // Periodically updated when intelligence farming, the current connected terminal server.
     let dictSourceFiles = (/**@returns{{[bitNode: number]: number;}}*/() => undefined)(); // Available source files
     let bitNodeMults = (/**@returns{BitNodeMultipliers}*/() => undefined)();
+    let benchmarkResetInfo = null;
     let bitNodeN = 1; // The bitnode we're in
     let _cachedPlayerInfo = (/**@returns{Player}*/() => undefined)(); // stores multipliers for player abilities and other player info
 
@@ -262,6 +263,7 @@ export async function main(ns) {
         } catch {
             resetInfo = { currentNode: 1, lastAugReset: Date.now() };
         }
+        benchmarkResetInfo = resetInfo;
         bitNodeN = resetInfo.currentNode;
         dictSourceFiles = await getActiveSourceFiles_Custom(ns, getNsDataThroughFile);
         log(ns, "The following source files are active: " + JSON.stringify(dictSourceFiles));
@@ -799,8 +801,8 @@ export async function main(ns) {
                         ns.write("benchmark.txt", JSON.stringify({
                             // BENCHMARK-V2: identify why spare capacity cannot be scheduled.
                             schema: 1, event: "hack_scheduler", ts: Date.now(),
-                            node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset ?? null,
-                            augStart: resetInfo.lastAugReset, pid: ns.pid, host: ns.getHostname(),
+                            node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null,
+                            augStart: benchmarkResetInfo?.lastAugReset ?? null, pid: ns.pid, host: daemonHost,
                             mode: xpOnly ? "xp" : moneyFocus ? "money" : "normal",
                             networkRam: network.totalMaxRam, usedIncludingReserve: network.totalUsedRam,
                             targeting: targeting.map(t => t.name), prepping: prepping.length,
