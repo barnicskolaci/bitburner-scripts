@@ -20,6 +20,13 @@ export async function main(ns) {
     if (!options) return; // Invalid options, or ran in --help mode.
     const reserve = (options['reserve'] != null ? options['reserve'] : Number(ns.read("reserve.txt") || 0));
     const money = ns.getServerMoneyAvailable("home");
+    // BENCHMARK-V2: capture purchase gates, not only successful purchases.
+    let observedCoreCost = null, observedHomeUsed = null, adaptivePriority = false;
+    const record = (event, fields) => {
+        try { ns.write("benchmark.txt", JSON.stringify({
+            schema: 1, event, ts: Date.now(), cashAtStart: money, reserve, ...fields
+        }) + "\n", "a"); } catch {}
+    };
     let spendable = Math.min(money - reserve, money * options.budget);
     if (isNaN(spendable))
         return log(ns, `ERROR: One of the arguments could not be parsed as a number: ${JSON.stringify(options)}`, true, 'error');
@@ -28,6 +35,7 @@ export async function main(ns) {
     if (options['adaptive-upgrades'] && options['priority-target'] <= 0) {
         const homeRam = ns.getServerMaxRam("home");
         const used = await getNsDataThroughFile(ns, 'ns.getServerUsedRam("home")');
+        observedHomeUsed = used;
         const cost = await getNsDataThroughFile(ns, 'ns.singularity.getUpgradeHomeRamCost()');
         const freeCash = Math.max(0, money - reserve);
         if (homeRam < max_ram && used / homeRam >= 0.85 &&
@@ -35,11 +43,13 @@ export async function main(ns) {
             await ns.write("/Temp/home-ram-priority.txt", JSON.stringify({
                 homeRam, cost, reserve, updated: Date.now()
             }), "w");
+            adaptivePriority = true;
             spendable = freeCash;
         } else {
             ns.rm("/Temp/home-ram-priority.txt");
             // A core helps grow/weaken on home; buy only from genuine surplus.
             const coreCost = await getNsDataThroughFile(ns, 'ns.singularity.getUpgradeHomeCoresCost()');
+            observedCoreCost = coreCost;
             if (used / homeRam >= 0.85 && Number.isFinite(coreCost) && coreCost > 0 &&
                 coreCost <= 0.1 * freeCash && coreCost <= spendable &&
                 await getNsDataThroughFile(ns, 'ns.singularity.upgradeHomeCores()')) {
@@ -73,6 +83,13 @@ export async function main(ns) {
         }
 
         const nextRam = currentRam * 2;
+        record("home_ram_evaluation", {
+            currentRam, nextRam, cost, spendable,
+            homeUsed: observedHomeUsed, coreCost: observedCoreCost,
+            priorityTarget: options['priority-target'], adaptivePriority,
+            adaptiveEnabled: options['adaptive-upgrades'], budgetFraction: options.budget,
+            affordableByBudget: spendable >= cost
+        });
         const upgradeDesc = `home RAM from ${formatRam(currentRam)} to ${formatRam(nextRam)} (cost: ${formatMoney(cost)})`;
         if (spendable < cost)
             return log(ns, `Money we're allowed to spend (${formatMoney(spendable)}) is less than the cost (${formatMoney(cost)}) to upgrade ${upgradeDesc}`);
