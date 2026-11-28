@@ -921,7 +921,8 @@ export async function main(ns) {
                             reservedMoney(ns),
                         '--priority-target',
                             priority ? priorityHomeRam : 0,
-                        '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi
+                        '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi,
+                        '--roi-gate', ![3, 6, 7, 8, 10].includes(bitNodeN) && !options['money-focus']
                     ];
                 },
                 ignoreReservedRam: true,
@@ -942,7 +943,8 @@ export async function main(ns) {
                     '--reserve-by-time', true, '--reserve-by-time-decay-factor', 0.1, '--reserve-percent', 0,
                     '--utilization-trigger', [3, 8, 10].includes(bitNodeN) ? 0 : 0.85,
                     '--compare-to-home-threshold', [3, 8, 10].includes(bitNodeN) ? 0.25 : 0.0625,
-                    '--compare-to-network-ram-threshold', [3, 8, 10].includes(bitNodeN) ? 0.02 : 0.01],
+                    '--compare-to-network-ram-threshold', [3, 8, 10].includes(bitNodeN) ? 0.02 : 0.01,
+                    '--roi-gate', ![3, 6, 7, 8, 10].includes(bitNodeN) && !options['money-focus']],
             },
             // Check if any new servers can be backdoored. If there are many, this can eat up a lot of RAM, so make this the last script scheduled at startup.
             { interval: 33000, name: "/Tasks/backdoor-all-servers.js", shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && playerHackSkill() > 10 }, // Don't do this until we reach hack level 10. If we backdoor too early, it's very slow and eats up RAM for a long time,

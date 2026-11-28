@@ -5,6 +5,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
+import { infrastructureSnapshotFile, observeInfrastructure } from './infrastructure-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -194,6 +195,7 @@ export async function main(ns) {
     let moneyFocusSpareXpWorkersMayExist = true; // Also detect workers left behind by a previous hack.js instance.
     let moneyFocusSpareXpResumeAfter = 0;
     let lastEconomyBenchmark = 0;
+    let previousInfrastructureSample = null;
     let lastObservedHackingIncome = null, lastObservedHackingIncomeTime = 0;
     /** PS can get expensive, and we use it a lot so we cache this for the duration of a loop
      * @param {NS} ns
@@ -797,6 +799,23 @@ export async function main(ns) {
                 // Low-frequency scheduler telemetry, using data already collected by this loop.
                 if (Date.now() - lastEconomyBenchmark >= 60000) {
                     lastEconomyBenchmark = Date.now();
+                    try {
+                        const mode = xpOnly ? "xp" : moneyFocus ? "money" : "normal";
+                        const pressure = network.totalMaxRam > 0 &&
+                            1 - network.totalFreeRam / network.totalMaxRam >= 0.85 &&
+                            (failed.length > 0 || preppedButNotTargeting.length > 0 ||
+                                moneyFocusTopUpRequested > moneyFocusTopUpScheduled);
+                        const sample = observeInfrastructure(previousInfrastructureSample, {
+                            ts:lastEconomyBenchmark, nodeStart:benchmarkResetInfo?.lastNodeReset,
+                            augStart:benchmarkResetInfo?.lastAugReset, pid:ns.pid, mode,
+                            networkRam:network.totalMaxRam, availableRam:network.totalFreeRam,
+                            homeRam:ns.getServerMaxRam("home"), pressure,
+                            hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking ?? 0
+                        });
+                        previousInfrastructureSample = sample;
+                        ns.write(infrastructureSnapshotFile,JSON.stringify(sample),"w");
+                        if (daemonHost !== "home") await ns.scp(infrastructureSnapshotFile,"home",daemonHost);
+                    } catch {}
                     try {
                         ns.write("benchmark.txt", JSON.stringify({
                             // BENCHMARK-V2: identify why spare capacity cannot be scheduled.

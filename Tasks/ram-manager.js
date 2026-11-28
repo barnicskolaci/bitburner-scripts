@@ -1,10 +1,12 @@
 // INFRASTRUCTURE-ECONOMY-V1
 import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } from '../helpers.js'
+import { checkInfrastructure, markInfrastructurePurchase } from '../infrastructure-policy.js';
 
 const max_ram = 2 ** 30;
 const argsSchema = [
     ['priority-target', 0],
     ['adaptive-upgrades', false],
+    ['roi-gate', false], // Enabled by daemon for ordinary hacking nodes; manual and reset spending unchanged.
     ['budget', 0.2], // Spend up to this much of current cash on ram upgrades per tick (Default is high, because these are permanent for the rest of the BN)
     ['reserve', null], // Reserve this much cash before determining spending budgets (defaults to contents of reserve.txt if not specified)
 ];
@@ -32,7 +34,7 @@ export async function main(ns) {
         return log(ns, `ERROR: One of the arguments could not be parsed as a number: ${JSON.stringify(options)}`, true, 'error');
     // ECONOMY-SAFE-V1: save for permanent upgrades only when the machine is busy
     // and cash is already close to the price. Never reserve speculative future earnings.
-    if (options['adaptive-upgrades'] && options['priority-target'] <= 0) {
+    if (options['adaptive-upgrades'] && !options['roi-gate'] && options['priority-target'] <= 0) {
         const homeRam = ns.getServerMaxRam("home");
         const used = await getNsDataThroughFile(ns, 'ns.getServerUsedRam("home")');
         observedHomeUsed = used;
@@ -83,6 +85,12 @@ export async function main(ns) {
         }
 
         const nextRam = currentRam * 2;
+        if (options['roi-gate'] && currentRam >= 8192) {
+            ns.rm("/Temp/home-ram-priority.txt");
+            const roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam});
+            record("infrastructure_roi_evaluation", {kind:"home",currentRam,nextRam,cost,...roi});
+            if (!roi.allow) return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
+        }
         record("home_ram_evaluation", {
             currentRam, nextRam, cost, spendable,
             homeUsed: observedHomeUsed, coreCost: observedCoreCost,
@@ -93,6 +101,7 @@ export async function main(ns) {
         const upgradeDesc = `home RAM from ${formatRam(currentRam)} to ${formatRam(nextRam)} (cost: ${formatMoney(cost)})`;
         if (spendable < cost)
             return log(ns, `Money we're allowed to spend (${formatMoney(spendable)}) is less than the cost (${formatMoney(cost)}) to upgrade ${upgradeDesc}`);
+        if (options['roi-gate'] && currentRam >= 8192) markInfrastructurePurchase(ns,"home",cost);
         if (!(await getNsDataThroughFile(ns, `ns.singularity.upgradeHomeRam()`)))
             return log(ns, `ERROR: Failed to upgrade ${upgradeDesc} thinking we could afford it ` +
                 `(cash: ${formatMoney(money)} budget: ${formatMoney(spendable)})`, true, 'error');
@@ -109,6 +118,7 @@ export async function main(ns) {
             log(ns, `WARNING: Expected to upgrade ${upgradeDesc}, but new home ram is ${newMaxRam}`, true, 'warning');
         // Only loop again if we successfully upgraded home ram, to see if we can upgrade further
         spendable -= cost;
+        if (options['roi-gate'] && currentRam >= 8192) return; // Observe one expansion at a time.
         await ns.sleep(100); // On the off-chance we have an infinite loop bug, this makes us killable.
     } while (spendable > 0)
 }

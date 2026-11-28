@@ -1,4 +1,5 @@
 import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js'
+import { checkInfrastructure, markInfrastructurePurchase } from './infrastructure-policy.js';
 
 // The purpose of the host manager is to buy the best servers it can
 // until it thinks RAM is underutilized enough that you don't need to anymore.
@@ -20,6 +21,7 @@ const argsSchema = [
     ['run-continuously', false], // Set to true to run continuously
     ['interval', 10000], // Update interval (in milliseconds) when running continuously
     ['min-ram-exponent', 5], // the minimum amount of ram to purchase
+    ['roi-gate', false], // Enabled by daemon for ordinary hacking nodes.
     ['utilization-trigger', 0.80], // the percentage utilization that will trigger an attempted purchase
     ['absolute-reserve', null], // Set to reserve a fixed amount of money. Defaults to the contents of reserve.txt on home
     ['reserve-percent', 0.9], // Set to reserve a percentage of home money
@@ -229,6 +231,17 @@ async function tryToBuyBestServerPossible(ns) {
         return setStatus(ns, `${prefix}the most RAM we can buy (${formatRam(maxRamPossibleToBuy)}) on our budget of ` +
             `${formatMoney(spendableMoney)} is less than our previously purchased server ${bestServerName} RAM ${formatRam(bestServerRam)}`);
 
+    // Evaluate incremental capacity and actual upgrade cost, not full server size.
+    if (options['roi-gate']) {
+        const upgrading = purchasedServers.length >= maxPurchasedServers;
+        const deltaRam = maxRamPossibleToBuy - (upgrading ? worstServerRam : 0);
+        const actualCost = cost - (upgrading ? costByRamExponent[Math.log2(worstServerRam)] : 0);
+        const roi = checkInfrastructure(ns,{kind:"cloud",cost:actualCost,addedRam:deltaRam,cash:cashMoney,
+            reserve:absReservedMoney,homeRam:ns.getServerMaxRam("home"),networkRam:totalMaxRam});
+        Object.assign(benchmarkHostDecision,{roi,candidateCost:actualCost,addedRam:deltaRam});
+        if (!roi.allow) return setStatus(ns, `INFO: Cloud ROI gate: ${roi.reason}`);
+        markInfrastructurePurchase(ns,"cloud",actualCost);
+    }
     let purchasedServer,
         isUpgrade = false
     // if we're at capacity, check to see if we can improve the current worst purchased server. If so, upgrade it.
