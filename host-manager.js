@@ -88,7 +88,14 @@ export async function main(ns) {
         log(ns, `host-manager will run once. Run with argument "--run-continuously" to run continuously.`)
     do {
         absReservedMoney = options['absolute-reserve'] != null ? Number(options['absolute-reserve']) : Number(ns.read("reserve.txt") || 0);
-        await tryToBuyBestServerPossible(ns);
+        // BENCHMARK-V2: one decision record per manager pass, including rejected purchases.
+        benchmarkHostDecision = { budget, absoluteReserve: absReservedMoney };
+        try { await tryToBuyBestServerPossible(ns); }
+        finally {
+            try { ns.write("benchmark.txt", JSON.stringify({
+                schema: 1, event: "cloud_evaluation", ts: Date.now(), ...benchmarkHostDecision
+            }) + "\n", "a"); } catch {}
+        }
         if (keepRunning)
             await ns.sleep(options['interval']);
     } while (keepRunning);
@@ -96,7 +103,9 @@ export async function main(ns) {
 
 // Logging system to only print a log if it is different from the last log printed.
 let lastStatus = "";
+let benchmarkHostDecision = {};
 function setStatus(ns, logMessage) {
+    benchmarkHostDecision.reason = logMessage;
     return logMessage != lastStatus ? ns.print(lastStatus = logMessage) : false;
 }
 
@@ -124,6 +133,10 @@ async function tryToBuyBestServerPossible(ns) {
 
     const totalMaxRam = rootedServers.reduce((t, s) => t + ns.getServerMaxRam(s), 0);
     const totalUsedRam = rootedServers.reduce((t, s) => t + ns.getServerUsedRam(s), 0);
+    Object.assign(benchmarkHostDecision, {
+        networkRam: totalMaxRam, usedRam: totalUsedRam, cloudCount: purchasedServers.length,
+        cloudLimit: maxPurchasedServers, utilizationTrigger: options['utilization-trigger']
+    });
     if (options['utilization-trigger'] > 0) {
         const utilizationRate = totalUsedRam / totalMaxRam;
         setStatus(ns, `Using ${Math.round(totalUsedRam).toLocaleString('en')}/${formatRam(totalMaxRam)} (` +
@@ -154,6 +167,9 @@ async function tryToBuyBestServerPossible(ns) {
     }
 
     let spendableMoney = Math.min(budget, cashMoney * (1.0 - pctReservedMoney), cashMoney - absReservedMoney);
+    Object.assign(benchmarkHostDecision, { cash: cashMoney, reserveFraction: pctReservedMoney,
+        spendable: spendableMoney, homeThreshold: options['compare-to-home-threshold'],
+        networkThreshold: options['compare-to-network-ram-threshold'] });
     if (spendableMoney <= 0.01) {
         if (!keepRunning) // Show a more detailed log if we aren't running continuously
 
@@ -244,6 +260,7 @@ async function tryToBuyBestServerPossible(ns) {
                 upgrade: isUpgrade, cost
             }) + "\n", "a");
         } catch {}
+        Object.assign(benchmarkHostDecision, { purchased: true, server: purchasedServer, ram: maxRamPossibleToBuy, cost, upgrade: isUpgrade, reason: 'purchased' });
         budget -= cost;
     }
 }
