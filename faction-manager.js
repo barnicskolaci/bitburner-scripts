@@ -466,6 +466,43 @@ export async function main(ns) {
         const output = buildAugmentationStatus();
         if (installStatus) output.install_status = installStatus;
         ns.write(output_file, JSON.stringify(output, undefined, 2), "w");
+        if (options['manage-installs']) {
+            try {
+                const now = Date.now();
+                const file = "/Temp/benchmark-company-snapshot.txt";
+                let prior = {};
+                try { prior = JSON.parse(ns.read(file) || "{}"); } catch {}
+                const decision = String(installStatus?.status || "").slice(0, 2000);
+                // Log the manager's actual decision after the normal purchase policy has run.
+                ns.write("benchmark.txt", JSON.stringify({
+                    schema: 1, event: "reset_evaluation", ts: now, node: resetInfo.currentNode,
+                    nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
+                    decision, installCountdown: installStatus?.install_countdown ?? null,
+                    affordableUnique: output.affordable_count_ex_nf, affordableNf: output.affordable_count_nf,
+                    awaiting: output.awaiting_install_augs, cost: output.total_aug_cost,
+                    donationCost: output.total_rep_cost
+                }) + "\n", "a");
+                if (prior.augStart !== resetInfo.lastAugReset || now - Number(prior.ts || 0) >= 300000) {
+                    // Optional single batched RAM-dodged query, after all normal manager work.
+                    ns.write(file, JSON.stringify({ ts: now, augStart: resetInfo.lastAugReset }), "w");
+                    const companies = ["ECorp", "MegaCorp", "Bachman & Associates", "Blade Industries",
+                        "NWO", "Clarke Incorporated", "OmniTek Incorporated", "Four Sigma",
+                        "KuaiGong International", "Fulcrum Technologies"];
+                    const data = await getNsDataThroughFile(ns, `({
+                        companies: Object.fromEntries(ns.args.map(c => [c, {
+                            rep: ns.singularity.getCompanyRep(c), favor: ns.singularity.getCompanyFavor(c)
+                        }])),
+                        currentWork: ns.singularity.getCurrentWork(),
+                        homeCores: ns.getServer("home").cpuCores
+                    })`, "/Temp/benchmark-company-data.txt", companies, false, 1, 50, true);
+                    if (data) ns.write("benchmark.txt", JSON.stringify({
+                        schema: 1, event: "company_snapshot", ts: Date.now(),
+                        node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
+                        augStart: resetInfo.lastAugReset, ...data
+                    }) + "\n", "a");
+                }
+            } catch { /* Optional measurements may be unavailable in low RAM. */ }
+        }
     }
 }
 
