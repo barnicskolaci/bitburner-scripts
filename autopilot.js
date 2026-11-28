@@ -3,8 +3,9 @@ import {
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
     formatMoney, formatDuration, formatRam, getErrorInfo, tail, jsonReplacer, scanAllServers
 } from './helpers.js'
+import { dismissIdleNotification, returnToTerminal } from './ui-idle.js';
 
-const autopilotVersion = "2026-05-13-bn3-auto-ram-bootstrap.1";
+const autopilotVersion = "2026-11-28-idle-terminal.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
@@ -348,6 +349,7 @@ export async function main(ns) {
 
         log(ns, `INFO: Auto-pilot engaged... version ${autopilotVersion}`, true, 'info');
         await dismissBlockingStartupModalsDirect(ns);
+        try { dismissIdleNotification(); returnToTerminal(); } catch {}
         // The game does not allow boolean flags to be turned "off" via command line, only on. Since this gets saved, notify the user about how they can turn it off.
         const flagsSet = ['disable-auto-destroy-bn', 'disable-bladeburner', 'disable-wait-for-4s', 'disable-rush-gangs', 'disable-corporation', 'disable-darknet', 'disable-grafting'].filter(f => options[f]);
         for (const flag of flagsSet)
@@ -496,6 +498,11 @@ export async function main(ns) {
     /** Logic run periodically throughout the BN
      * @param {NS} ns */
     async function mainLoop(ns) {
+        // Autopilot already has a 2s loop. A single narrow notification check adds no helper process.
+        try {
+            const uiBusy = ns.ps("home").some(p => /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|go)\.js$/.test(p.filename));
+            if (!uiBusy && !eval("window").tmrAutoInf) dismissIdleNotification();
+        } catch {}
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
         if (handlePreCasinoBootstrap(ns, player)) {

@@ -2,9 +2,10 @@ import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
 } from './helpers.js'
+import { dismissIdleNotification } from './ui-idle.js';
 
 let options;
-const workForFactionsVersion = "2026-06-05-rep-target-history.1";
+const workForFactionsVersion = "2026-11-28-safe-notification.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -1711,62 +1712,12 @@ async function checkFactionInvites(ns) {
 
 /** @param {NS} ns */
 async function closeTransientGameWindows(ns) {
-    const closedCount = await getNsDataThroughFile(ns, `(() => {
-        const doc = eval("document");
-        const textOf = el => (el?.innerText || el?.textContent || "").trim();
-        const lowerTextOf = el => textOf(el).toLowerCase();
-        const infiltrationMarkers = [
-            "infiltration", "infiltrating", "maximum clearance level", "clearance level",
-            "trade for reputation", "sell for money", "start infiltration"
-        ];
-        if (infiltrationMarkers.some(marker => lowerTextOf(doc.body).includes(marker)))
-            return 0;
-
-        const scriptMarkers = [
-            "script editor", "recent scripts", "active scripts", "log", "tail",
-            "kill script", "threads", "ram usage"
-        ];
-        const selectors = [
-            ".MuiDialog-root",
-            ".MuiPopover-root",
-            ".MuiMenu-root",
-            ".MuiModal-root",
-            "[role='dialog']",
-            "[role='menu']",
-            "[role='presentation']"
-        ];
-        const candidates = Array.from(doc.querySelectorAll(selectors.join(",")))
-            .filter(el => {
-                const text = lowerTextOf(el);
-                if (!text) return false;
-                if (infiltrationMarkers.some(marker => text.includes(marker))) return false;
-                if (scriptMarkers.some(marker => text.includes(marker))) return false;
-                return text.includes("invitation") || text.includes("message") || text.includes("letter") ||
-                    text.includes("faction") || text.includes("joined") || text.includes("congratulations") ||
-                    text.includes("would like") || text.includes("invite");
-            });
-
-        let closed = 0;
-        const closeTexts = ["close", "ok", "okay", "cancel", "no", "x", "×"];
-        for (const el of candidates) {
-            const buttons = Array.from(el.querySelectorAll("button,[role='button']"));
-            const closeButton = buttons.find(button => {
-                const label = (button.getAttribute("aria-label") || textOf(button)).trim().toLowerCase();
-                return closeTexts.includes(label);
-            }) || buttons[buttons.length - 1];
-            if (closeButton) {
-                closeButton.click();
-                closed++;
-            }
-        }
-        if (closed == 0 && candidates.length > 0) {
-            doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-            closed = candidates.length;
-        }
-        return closed;
-    })()`, '/Temp/close-transient-game-windows.txt');
-    if (closedCount > 0)
-        devConsoleLog(`Closed ${closedCount} transient game window${closedCount == 1 ? '' : 's'} after processing faction invitations/messages.`);
+    // The game keeps invitations in its faction list when "Decide later" is clicked.
+    // No generic close-button or Escape fallback.
+    try {
+        if (!eval("window").tmrAutoInf && dismissIdleNotification())
+            devConsoleLog("Dismissed a known faction notification.");
+    } catch {}
 }
 
 /** @param {NS} ns

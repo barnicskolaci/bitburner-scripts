@@ -1,3 +1,5 @@
+import { returnToTerminal } from './ui-idle.js';
+
 const argsSchema = [
     ['company', ''],
     ['city', ''],
@@ -49,8 +51,12 @@ export async function main(ns) {
     } finally {
         await ensureInfiltrationAutomationStopped(ns);
     }
-    if (finalResult?.success)
+    if (finalResult?.success) {
         await dismissFactionInvitationModal(ns);
+        // The reward is already claimed and the solver stopped. Leave the UI on Terminal
+        // unless a completion handoff needs to own navigation (e.g. the casino bootstrap).
+        if (!options['on-completion-script']) returnToTerminal();
+    }
     return finish(ns, options['result-file'], finalResult || { success: false, reason: 'unknown' },
         options['on-completion-script'], parseCompletionArgs(options['on-completion-script-args']));
 }
