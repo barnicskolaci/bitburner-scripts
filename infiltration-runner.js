@@ -169,7 +169,9 @@ async function runInfiltrationAttempt(ns, options) {
             // Stop synthetic input before clicking the game's explicit cancel button.
             const solverStopped = await ensureInfiltrationAutomationStopped(ns);
             const currentState = await getInfiltrationUiState(ns);
-            const recovered = currentState !== "success" && await cancelStalledInfiltration(ns, currentState);
+            // If a final stage completed during teardown, claim its reward normally.
+            if (currentState === "success" || currentState === "hospitalized") continue;
+            const recovered = await cancelStalledInfiltration(ns, currentState);
             clearInfiltrationActiveLock(ns);
             return { success: false, reason: "timeout", watchdog: { ...detail, solverStopped, recovered } };
         }
