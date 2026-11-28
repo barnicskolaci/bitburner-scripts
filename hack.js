@@ -192,6 +192,7 @@ export async function main(ns) {
     let nextMoneyFocusSpareXpEnd = 0;
     let moneyFocusSpareXpWorkersMayExist = true; // Also detect workers left behind by a previous hack.js instance.
     let moneyFocusSpareXpResumeAfter = 0;
+    let lastEconomyBenchmark = 0;
     let lastObservedHackingIncome = null, lastObservedHackingIncomeTime = 0;
     /** PS can get expensive, and we use it a lot so we cache this for the duration of a loop
      * @param {NS} ns
@@ -280,7 +281,9 @@ export async function main(ns) {
         moneyFocusMinBatches = moneyFocus ? Math.max(1, options['money-focus-min-batches']) : 1;
         moneyFocusInitialBatches = moneyFocus ? Math.max(1, Math.min(moneyFocusMinBatches, options['money-focus-initial-batches'])) : 1;
         moneyFocusMaxTopUpBatchesPerTarget = moneyFocus ? Math.max(1, options['money-focus-max-top-up-batches-per-target']) : 1;
-        moneyFocusSpareXpUtilization = moneyFocus ? Math.min(0.99, Math.max(0, options['money-focus-spare-xp-utilization'])) : 0;
+        // ECONOMY-SAFE-V1: normal mode can use disposable weaken XP as well.
+        moneyFocusSpareXpUtilization = xpOnly || hackOnly ? 0 :
+            moneyFocus ? Math.min(0.99, Math.max(0, options['money-focus-spare-xp-utilization'])) : 0.92;
         moneyFocusSpareXpSafeCeiling = moneyFocusSpareXpUtilization;
         moneyFocusSpareXpEffectiveUtilization = moneyFocusSpareXpSafeCeiling;
         const configuredCycleTimingDelay = options['cycle-timing-delay'];
@@ -688,7 +691,7 @@ export async function main(ns) {
                     if (lowUtilizationIterations >= 5 && targeting.length == maxTargets && maxTargets < maxPossibleTargets) {
                         let network = getNetworkStats();
                         let utilizationPercent = network.totalUsedRam / network.totalMaxRam;
-                        const rampUtilizationThreshold = moneyFocus ? lowUtilizationThreshold : lowUtilizationThreshold / 2;
+                        const rampUtilizationThreshold = lowUtilizationThreshold;
                         if (utilizationPercent < rampUtilizationThreshold) {
                             maxTargets++;
                             log(ns, `Increased max targets to ${maxTargets} since utilization (${formatNumber(utilizationPercent * 100, 3)}%) ` +
@@ -725,6 +728,8 @@ export async function main(ns) {
                     }
                 }
 
+                if (!moneyFocus && !xpOnly && failed.length > 0)
+                    await stopMoneyFocusSpareXp(ns, "normal hacking needs scheduling RAM");
                 let network = getNetworkStats();
                 let utilizationPercent = network.totalUsedRam / network.totalMaxRam;
                 highUtilizationIterations = utilizationPercent >= maxUtilization ? highUtilizationIterations + 1 : 0;
@@ -781,12 +786,25 @@ export async function main(ns) {
                     targeting.length === maxPossibleTargets && prepping.length === 0 && cantHackButPrepping.length === 0 &&
                     moneyFocusTopUpScheduled === moneyFocusTopUpRequested) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
-                } else if (!moneyFocus && !isWorkCapped() && lowUtilizationIterations > 10) {
-                    let expectedRunTime = getBestXPFarmTarget().timeToHack();
-                    let freeRamToUse = (expectedRunTime < loopInterval) ? // If expected runtime is fast, use as much RAM as we want, it'll all be free by our next loop.
-                        1 - (1 - lowUtilizationThreshold) / (1 - utilizationPercent) : // Take us just up to the threshold for 'lowUtilization' so we don't cause unecessary server purchases
-                        1 - (1 - maxUtilizationPreppingAboveHackLevel - 0.05) / (1 - utilizationPercent); // Otherwise, leave more room (e.g. for scheduling new batches.)
-                    await farmHackXp(ns, freeRamToUse, verbose && (expectedRunTime > 10000 || lowUtilizationIterations % 10 == 0), 1);
+                } else if (!moneyFocus && !hackOnly && failed.length === 0 &&
+                    lowUtilizationIterations > 10 && prepping.length === 0 &&
+                    cantHackButPrepping.length === 0) {
+                    await farmMoneyFocusSpareXp(ns, utilizationPercent);
+                }
+
+                // Low-frequency scheduler telemetry, using data already collected by this loop.
+                if (Date.now() - lastEconomyBenchmark >= 60000) {
+                    lastEconomyBenchmark = Date.now();
+                    try {
+                        ns.write("benchmark.txt", JSON.stringify({
+                            schema: 1, event: "hack_scheduler", ts: Date.now(),
+                            mode: xpOnly ? "xp" : moneyFocus ? "money" : "normal",
+                            networkRam: network.totalMaxRam, usedIncludingReserve: network.totalUsedRam,
+                            targeting: targeting.map(t => t.name), prepping: prepping.length,
+                            failed: failed.length, skipped: skipped.length, maxTargets,
+                            loopMs: Date.now() - start, maxBatches, cycleTimingDelay
+                        }) + "\n", "a");
+                    } catch {}
                 }
 
                 // Log some status updates
