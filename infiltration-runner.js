@@ -11,6 +11,7 @@ const argsSchema = [
     ['on-completion-script-args', ''],
     ['location-ready', false],
     ['debug', false],
+    ['single-key', false],
 ];
 
 const infiltrationStartLockFile = "/Temp/work-for-factions-infiltration-lock.txt";
@@ -129,7 +130,7 @@ async function runInfiltrationAttempt(ns, options) {
     ns.write(infiltrationStartLockFile, `${startTs}`, 'w');
     ns.write(infiltrationActiveLockFile, `${startTs}`, 'w');
     let automationStarted = false;
-    automationStarted = await ensureInfiltrationAutomationStarted(ns);
+    automationStarted = await ensureInfiltrationAutomationStarted(ns, options['single-key']);
     if (!automationStarted) {
         clearInfiltrationActiveLock(ns);
         return { success: false, reason: 'infiltrate.js-start-failed' };
@@ -143,6 +144,7 @@ async function runInfiltrationAttempt(ns, options) {
     while (true) {
         const state = await getInfiltrationUiState(ns);
         if (state == "success") {
+            const solverPerformance = readSolverPerformance();
             const clicked = await clickInfiltrationRewardButton(ns, options.faction, options.cash, 5000, options.debug);
             clearInfiltrationActiveLock(ns);
             if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
@@ -150,14 +152,14 @@ async function runInfiltrationAttempt(ns, options) {
             log(ns, clicked ?
                 `SUCCESS: Claimed infiltration reward from ${options.company} for ${options.cash ? 'cash' : `faction rep with "${options.faction}"`}.` :
                 `WARNING: Failed to claim infiltration reward from ${options.company} for ${options.cash ? 'cash' : `faction rep with "${options.faction}"`}.`);
-            return { success: clicked, reason: clicked ? 'success' : 'reward-click-failed' };
+            return { success: clicked, reason: clicked ? 'success' : 'reward-click-failed', solverPerformance };
         }
         if (state == "hospitalized") {
             clearInfiltrationActiveLock(ns);
             await dismissHospitalizedDialog(ns);
             if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
                 log(ns, `WARNING: Infiltration UI did not fully clear after hospitalization at ${options.company}.`);
-            return { success: false, reason: 'hospitalized' };
+            return { success: false, reason: 'hospitalized', solverPerformance: readSolverPerformance() };
         }
         const now = Date.now();
         const { level, maxLevel } = getClearanceProgress();
@@ -173,12 +175,19 @@ async function runInfiltrationAttempt(ns, options) {
             if (currentState === "success" || currentState === "hospitalized") continue;
             const recovered = await cancelStalledInfiltration(ns, currentState);
             clearInfiltrationActiveLock(ns);
-            return { success: false, reason: "timeout", watchdog: { ...detail, solverStopped, recovered } };
+            return { success: false, reason: "timeout", watchdog: { ...detail, solverStopped, recovered }, solverPerformance: readSolverPerformance() };
         }
         await ns.sleep(100);
     }
 }
 
+function readSolverPerformance() {
+    try {
+        const p=getWindow().bbInfPerformance;
+        if(p?.version!=="v3"||p.startedAt==null)return null;
+        return JSON.parse(JSON.stringify({...p,elapsedMs:p.elapsedMs??Date.now()-p.startedAt}));
+    }catch{return null;}
+}
 function shouldRetryHospitalized(options) {
     return options.cash && options.city == 'Sector-12' && options.company == "Joe's Guns";
 }
@@ -385,10 +394,10 @@ async function isInfiltrationAutomationActive(ns) {
     return !!getWindow().tmrAutoInf;
 }
 
-async function ensureInfiltrationAutomationStarted(ns) {
+async function ensureInfiltrationAutomationStarted(ns, singleKey = false) {
     await ensureInfiltrationAutomationStopped(ns);
     await ns.sleep(50);
-    const pid = ns.run('infiltrate.js', 1, "--quiet");
+    const pid = ns.run('infiltrate.js', 1, "--quiet", ...(singleKey?["--single-key"]:[]));
     if (!pid) return false;
     const start = Date.now();
     while (Date.now() - start < 5000) {

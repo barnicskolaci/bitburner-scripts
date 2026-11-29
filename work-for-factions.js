@@ -2725,6 +2725,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
                 durationMs: Date.now() - attemptStarted,
                 runnerDurationMs: result.durationMs ?? null,
                 watchdog: result.watchdog ?? null,
+                solverPerformance: result.solverPerformance ?? null,
                 expectedCash: expected?.reward?.sellCash ?? null,
                 expectedRep: expected?.reward?.tradeRep ?? null,
                 difficulty: expected?.difficulty ?? null,

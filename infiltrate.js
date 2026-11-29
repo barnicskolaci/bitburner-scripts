@@ -1,4 +1,4 @@
-// INFILTRATION-PERFORMANCE-V2
+// INFILTRATION-PERFORMANCE-V3
 // This script is awesome and will autocomplete the infiltrate tasks in BitBurner.
 // This was copied from https://github.com/5p0ng3b0b/bitburner-scripts/blob/main/autoinfiltrate.js and modified.
 // Type "wget https://https://raw.githubusercontent.com/66Ton99/bitburner-scripts/refs/heads/main/infiltrate.js infiltrate.js" from you home terminal to download.
@@ -26,9 +26,50 @@ const state = {
 
 // Speed of game actions, in milliseconds. Default 22
 const speed = 22;
+let batchSize = 8; // Bounded batches for synchronous deterministic inputs.
 const idleScanMs = 100;
 let lastIdleScan = -Infinity;
 let lastHospitalScan = -Infinity;
+let phase = null;
+function finishPhase() {
+    const p=wnd.bbInfPerformance;
+    if(!phase||!p)return;
+    const row=p.phases[phase.title]??={count:0,elapsedMs:0,keys:0};
+    row.count++; row.elapsedMs+=Math.round(performance.now()-phase.started); row.keys+=phase.keys;
+    phase=null;
+}
+function beginPhase(title) {
+    finishPhase();
+    phase={title,started:performance.now(),keys:0};
+}
+function drainKeys() {
+    const data=state.game.data;
+    if(!Array.isArray(data))return;
+    for(let i=0;i<batchSize&&data.length;i++)pressKey(String(data.shift()));
+}
+function wrappedAxis(from,to,size,positive,negative) {
+    const forward=(to-from+size)%size,backward=(from-to+size)%size;
+    return forward<=backward?Array(forward).fill(positive):Array(backward).fill(negative);
+}
+function gridPath(x,y,toX,toY,w,h) {
+    return [...wrappedAxis(y,toY,h,"s","w"),...wrappedAxis(x,toX,w,"d","a")];
+}
+function minePath(grid) {
+    if(!Array.isArray(grid)||!grid.length||!grid[0]?.length)return null;
+    const h=grid.length,w=grid[0].length,targets=[];
+    if(grid.some(row=>row.length!==w))return null;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(grid[y][x])targets.push([x,y]);
+    let x=0,y=0;const keys=[];
+    while(targets.length){
+        let best=0,bestPath=null;
+        for(let i=0;i<targets.length;i++){
+            const path=gridPath(x,y,...targets[i],w,h);
+            if(bestPath===null||path.length<bestPath.length){best=i;bestPath=path;}
+        }
+        keys.push(...bestPath," ");[x,y]=targets.splice(best,1)[0];
+    }
+    return keys;
+}
 
 // Small hack to save RAM.
 // This will work smoothly, because the script does not use
@@ -93,14 +134,7 @@ const infiltrationGames = [
 			const lines = getLines(getEl(screen, "p"));
 			state.game.data = lines[0].split("");
 		},
-		play: function (screen) {
-			if (!state.game.data || !state.game.data.length) {
-				delete state.game.data;
-				return;
-			}
-
-			pressKey(state.game.data.shift());
-		},
+		play: function (screen) { drainKeys(); },
 	},	
 	{
 		name: "type it backward",
@@ -108,27 +142,21 @@ const infiltrationGames = [
 			const lines = getLines(getEl(screen, "p"));
 			state.game.data = lines[0].split("");
 		},
-		play: function (screen) {
-			if (!state.game.data || !state.game.data.length) {
-				delete state.game.data;
-				return;
-			}
-
-			pressKey(state.game.data.shift());
-		},
+		play: function (screen) { drainKeys(); },
 	},
 	{
 		name: "enter the code",
-		init: function (screen) { },
+		init: function (screen) { state.game.lastCodeIndex = -1; },
 		play: function (screen) {
 			const h4 = getEl(screen, "h4");
 			const spanElements = h4[1].querySelectorAll("span");
 			// Adjust for SoA - Trickery of Hermes augmentation
 			// Use the "style" attribute to identify the current code instead of its content
-			const code = Array.from(spanElements)
-			        .filter(span => !span.attributes.style || !span.attributes.style.textContent)
-			        .map(span => span.textContent)
-			        .pop();
+			const index = Array.from(spanElements).findIndex(span => !span.attributes.style || !span.attributes.style.textContent);
+			if(index<0||index===state.game.lastCodeIndex)return;
+			const code=spanElements[index].textContent;
+			if(!["↑","↓","←","→"].includes(code))return;
+			state.game.lastCodeIndex=index;
 
 			switch (code) {
 				case "↑":
@@ -167,14 +195,7 @@ const infiltrationGames = [
 				}
 			}
 		},
-		play: function (screen) {
-			if (!state.game.data || !state.game.data.length) {
-				delete state.game.data;
-				return;
-			}
-
-			pressKey(state.game.data.shift());
-		},
+		play: function (screen) { drainKeys(); },
 	},
 	{
 		name: "guarding", // attack when his guard is down
@@ -189,8 +210,9 @@ const infiltrationGames = [
 			state.game.data = "wait";
 		},
 		play: function (screen) {
+			if(state.game.data==="done")return;
+			state.game.data="done";
 			pressKey(" ");
-			state.game.data = "done";
 		},
 	},
 	{
@@ -202,7 +224,7 @@ const infiltrationGames = [
 	},
 	{
 		name: "say something nice about the guard",
-		init: function (screen) { },
+		init: function (screen) { state.game.lastWord=null; state.game.done=false; },
 		play: function (screen) {
 			const correct = [
 				"affectionate",
@@ -229,8 +251,10 @@ const infiltrationGames = [
 				"straightforward"
 			];
 			const word = getLines(getEl(screen, "h5"))[1];
-
+			if(!word||state.game.done||state.game.lastWord===word)return;
+			state.game.lastWord=word;
 			if (-1 !== correct.indexOf(word)) {
+				state.game.done=true;
 				pressKey(" ");
 			} else {
 				pressKey("w");
@@ -288,36 +312,8 @@ const infiltrationGames = [
 	},
 	{
 		name: "mark all the mines",
-		init: function (screen) {
-			state.game.x = 0;
-			state.game.y = 0;
-			state.game.cols = state.game.data[0].length;
-			state.game.dir = 1;
-		},
-		play: function (screen) {
-			let { data, x, y, cols, dir } = state.game;
-
-			if (data[y][x]) {
-				pressKey(" ");
-				data[y][x] = false;
-			}
-
-			x += dir;
-
-			if (x < 0 || x >= cols) {
-				x = Math.max(0, Math.min(cols - 1, x));
-				y++;
-				dir *= -1;
-				pressKey("s");
-			} else {
-				pressKey(dir > 0 ? "d" : "a");
-			}
-
-			state.game.data = data;
-			state.game.x = x;
-			state.game.y = y;
-			state.game.dir = dir;
-		},
+		init: function (screen) { state.game.data=minePath(state.game.data); },
+		play: function (screen) { drainKeys(); },
 	},
 	{
 		name: "match the symbols",
@@ -376,41 +372,15 @@ const infiltrationGames = [
 					}
 				}
 			}
-			state.game.data = targets;
-			state.game.x = 0;
-			state.game.y = 0;
-		},
-		play: function (screen) {
-			const target = state.game.data[0];
-			let { x, y } = state.game;
-
-			if (!target) {
-				return;
+			if(targets.length!==data.length){state.game.data=null;return;}
+			let x=0,y=0;const keys=[];
+			for(const [toY,toX] of targets){
+				keys.push(...gridPath(x,y,toX,toY,gridSize[0],gridSize[1])," ");
+				x=toX;y=toY;
 			}
-
-			const to_y = target[0];
-			const to_x = target[1];
-
-			if (to_y < y) {
-				y--;
-				pressKey("w");
-			} else if (to_y > y) {
-				y++;
-				pressKey("s");
-			} else if (to_x < x) {
-				x--;
-				pressKey("a");
-			} else if (to_x > x) {
-				x++;
-				pressKey("d");
-			} else {
-				pressKey(" ");
-				state.game.data.shift();
-			}
-
-			state.game.x = x;
-			state.game.y = y;
+			state.game.data=keys;
 		},
+		play: function (screen) { drainKeys(); },
 	},
 	{
 		name: "cut the wires with the following properties",
@@ -486,14 +456,7 @@ const infiltrationGames = [
 			state.game.data = [...new Set(wires)];
 		},
 		play: function (screen) {
-			const wire = state.game.data;
-			//state.game.data.shift();
-			if (!wire) {
-				return;
-			}
-			for (let i = 0; i < wire.length; i++) {
-				pressKey(wire[i].toString());
-			}
+			drainKeys();
 		},
 	},
 ];
@@ -507,8 +470,10 @@ export async function main(ns) {
 		["status", false],
 		["quiet", false],
 		["debug", false],
+		["single-key", false],
 	]);
 	state.quiet = args.quiet && !args.debug;
+	batchSize=args["single-key"]?1:8;
 
 	function print(msg) {
 		if (!args.quiet) {
@@ -538,6 +503,7 @@ export async function main(ns) {
 	);
 
 	endInfiltration();
+	wnd.bbInfPerformance={version:"v3",batchSize,startedAt:null,elapsedMs:null,keys:0,ticks:0,maxTickGapMs:0,phases:{}};
 
 	// Monitor the current screen and start infiltration once a
 	// valid screen is detected.
@@ -558,6 +524,8 @@ function infLoop() {
         lastIdleScan = now;
         waitForStart();
     } else {
+        const p=wnd.bbInfPerformance,now=performance.now();
+        if(p){p.ticks++;if(p.lastTick!=null)p.maxTickGapMs=Math.max(p.maxTickGapMs,Math.round(now-p.lastTick));p.lastTick=now;}
         playGame();
     }
 }
@@ -627,6 +595,9 @@ function getLines(elements) {
  * Reset the state after infiltration is done.
  */
 function endInfiltration() {
+    finishPhase();
+    const p=wnd.bbInfPerformance;
+    if(state.started&&p?.startedAt!=null)p.elapsedMs=Math.max(0,Date.now()-p.startedAt);
     state.company = "";
     state.started = false;
     state.game = {};
@@ -663,6 +634,8 @@ function pressKey(keyOrCode) {
 		doc.dispatchEvent(keyboardEvent);
 	}
 
+	if(wnd.bbInfPerformance)wnd.bbInfPerformance.keys++;
+	if(phase)phase.keys++;
 	sendEvent("keydown");
 }
 
@@ -694,6 +667,7 @@ function waitForStart() {
 
 	state.company = title.substr(13);
 	state.started = true;
+	if(wnd.bbInfPerformance)wnd.bbInfPerformance.startedAt=Date.now();
 	wrapEventListeners();
 
 	if (!state.quiet)
@@ -733,8 +707,13 @@ function playGame() {
 		return;
 	}
 	if (screens[0].children.length < 3) {
-		return;
-	}
+        const title=normalizeGameTitle(screens[0].lastElementChild?.querySelector("h4")?.textContent||"");
+        if(title==="infiltration successful"){endInfiltration();return;}
+        if(title.startsWith("get ready")&&state.game.current!=="get ready"){
+            beginPhase("get ready");state.game={current:"get ready"};
+        }
+        return;
+    }
 
 	const screen = screens[0].children[2];
 	const h4 = getEl(screen, "h4");
@@ -752,6 +731,7 @@ function playGame() {
 	}
 
 	if ("get ready" === title) {
+		if(state.game.current!==title){beginPhase(title);state.game={current:title};}
 		return;
 	}
 
@@ -759,6 +739,7 @@ function playGame() {
 
 	if (game) {
 		if (state.game.current !== title) {
+			beginPhase(title);
 			state.game.current = title;
 			game.init(screen);
 		}
