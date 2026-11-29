@@ -481,6 +481,9 @@ export async function main(ns) {
         // Helper to determine whether we meed a given home RAM requirement (To avoid wasting precious early-BN RAM, many scripts don't launch unless we have more than a certain amount)
         const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
         // Helper to decide whether we should launch one of the hacknet upgrade manager scripts.
+        const ordinaryHacknetRoiArgs=()=>[3,6,7,8,10].includes(bitNodeN)||options['money-focus']?[]:
+            ["--calibrated-roi","--hash-servers",bitNodeN===9||9 in dictSourceFiles,
+                "--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
         const shouldUpgradeHacknet = () =>
             options['enable-hacknet-upgrade-manager'] &&
             bitNodeMults.HacknetNodeMoney > 0 && // Ensure hacknet is not disabled in this BN
@@ -765,7 +768,7 @@ export async function main(ns) {
                 cooldownMs: 30 * 1000,
                 ignoreReservedRam: false,
             },
-            { name: "hacknet-upgrade-manager.js", shouldRun: () => shouldUpgradeHacknet(), args: () => ["--continuous", "--max-payoff-time", "1h", "--interval", "0", "--reserve", hacknetReserve(ns)], shouldTail: false }, // One-time kickstart of hash income by buying everything with up to 1h payoff time immediately
+            { name: "hacknet-upgrade-manager.js", shouldRun: () => shouldUpgradeHacknet(), args: () => ["--continuous", "--max-payoff-time", "1h", "--interval", "0", "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()], shouldTail: false }, // One-time kickstart of hash income by buying everything with up to 1h payoff time immediately
             {
                 name: "spend-hacknet-hashes.js",
                 shouldRun: async () => await shouldRunSpendHashes(ns),
@@ -912,11 +915,11 @@ export async function main(ns) {
                     ].some(p => !ns.fileExists(p, "home"))
             },
             { interval: 27000, name: "/Tasks/contractor.js", minRamReq: 14.2 }, // Periodically look for coding contracts that need solving
-            // Buy every hacknet upgrade with up to 4h payoff if it is less than 10% of our current money or 8h if it is less than 1% of our current money.
-            { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", "4h", "--max-spend", getPlayerMoney(ns) * 0.1, "--reserve", hacknetReserve(ns)] },
-            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", "8h", "--max-spend", getPlayerMoney(ns) * 0.01, "--reserve", hacknetReserve(ns)] },
-            // Buy upgrades regardless of payoff if they cost less than 0.1% of our money
-            { interval: 29000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", "1E100h", "--max-spend", getPlayerMoney(ns) * 0.001, "--reserve", hacknetReserve(ns)] },
+            // Ordinary routes use tighter finite Hacknet horizons. Specialist routes retain their existing policy.
+            { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", [3,6,7,8,10].includes(bitNodeN)?"4h":"30m", "--max-spend", getPlayerMoney(ns) * 0.1, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
+            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", [3,6,7,8,10].includes(bitNodeN)?"8h":"1h", "--max-spend", getPlayerMoney(ns) * 0.01, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
+            // Keep the legacy unlimited tiny-upgrade path only for specialist routes.
+            { interval: 29000, name: "hacknet-upgrade-manager.js", shouldRun: () => [3,6,7,8,10].includes(bitNodeN)&&shouldUpgradeHacknet(), args: () => ["--continuous", "--max-payoff-time", "1E100h", "--max-spend", getPlayerMoney(ns) * 0.001, "--reserve", hacknetReserve(ns)] },
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
                     const bn3Bootstrap = bitNodeN == 3;
