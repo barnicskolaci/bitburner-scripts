@@ -34,7 +34,11 @@ let cash=1e12,cores=1,purchases=0;
 const ns={pid:9,getResetInfo:()=>reset,getServerMoneyAvailable:()=>cash,read:f=>files[f]??"",
     write:async(f,v)=>{files[f]=v;},rm:f=>{delete files[f];}};
 const query=async(ns,code,file,args)=>{
-    if(!args)return [cores,1e9];
+    if(!args){
+        ok(file==="/Temp/home-core-upgrade-quote-v1.txt","immutable core quote filename");
+        return [cores,1e9];
+    }
+    ok(file==="/Temp/home-core-upgrade-purchase-v1.txt","distinct immutable purchase filename");
     if(cores!==args[0]||cash-args[2]<args[1])return false;
     cores++;cash-=args[1];purchases++;return true;
 };
