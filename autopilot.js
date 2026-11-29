@@ -81,6 +81,7 @@ const moneyFocusBlockedScripts = [
 const argsSchema = [ // The set of all command line arguments
     ['next-bn', 0], // If we destroy the current BN, the next BN to start
     ['disable-auto-destroy-bn', false], // Set to true if you do not want to auto destroy this BN when done
+    ['disable-early-cycle-policy', false], // Restore the previous ordinary early-install policy.
     ['install-at-aug-count', 6], // Automatically install when we can afford this many new augmentations (with NF only counting as 1). Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
     ['install-at-aug-plus-nf-count', 10], // or... automatically install when we can afford this many augmentations including additional levels of Neuroflux.  Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
     ['install-for-augs', ["The Red Pill"]], // or... automatically install as soon as we can afford one of these augmentations
@@ -1656,6 +1657,8 @@ export async function main(ns) {
             args.push("--install-for-augs", aug);
         if (shouldPrioritizeSoa)
             args.push("--purchase-mode", "soa-only", "--install-for-augs", augSoaWksHarmonizer);
+        if (options['disable-early-cycle-policy'])
+            args.push("--disable-early-cycle-policy");
         if (options['disable-wait-for-4s'])
             args.push("--disable-wait-for-4s");
         if (isMoneyFocusActive())
