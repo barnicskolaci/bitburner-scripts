@@ -19,7 +19,13 @@ ok(evaluateHomeCore({...a,snapshot:{...s,homeWeakenRam:0}}).reason==="no-measure
 ok(evaluateHomeCore({...a,cores:2}).reason==="stale-or-mismatched-sample","new count");
 ok(evaluateHomeCore({...a,now:200000}).reason==="stale-or-mismatched-sample","old snapshot");
 ok(evaluateHomeCore({...a,lastCore:{nodeStart:1,augStart:2,ts:1000}}).reason==="recent-core-upgrade","cooldown");
-ok(evaluateHomeCore({...a,cost:1e11}).reason==="cash-fraction-limit","cap");
+const highIncome={...a,snapshot:{...s,conservativeIncomeRate:1e11}};
+ok(evaluateHomeCore({...highIncome,cost:1e11}).allow,"10% surplus permitted");
+ok(evaluateHomeCore({...highIncome,cost:3e11}).allow,"30% boundary permitted");
+ok(evaluateHomeCore({...highIncome,cost:3e11+1}).reason==="cash-fraction-limit","above 30% rejected");
+ok(evaluateHomeCore({...highIncome,protectedCost:5e11,cost:15e10}).allow,"30% after protected batch");
+ok(evaluateHomeCore({...highIncome,protectedCost:5e11,cost:15e10+1}).reason==="cash-fraction-limit","cap applies to surplus not total");
+ok(evaluateHomeCore({...a,cost:1e11}).reason==="payback-too-long","payback still enforced");
 const usage=measureInfrastructureUsage([{name:"home",capacity:100,used:90,processes:[{filename:"Remote/weak-target.js",threads:10,args:[0,0,0,"Batch 1"]},{filename:"Remote/weak-target.js",threads:20,args:[0,0,0,"weakenForXp"]},{filename:"Remote/grow-target.js",threads:10,args:[0,0,0,"prep"]}]}],{"weak-target.js":2,"grow-target.js":2});
 ok(usage.homeWeakenRam===20&&usage.homeGrowRam===20,"exclude XP");
 // Exercise real purchase helper with mock game state and shared lease.

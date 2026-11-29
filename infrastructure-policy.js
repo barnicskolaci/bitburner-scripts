@@ -168,7 +168,7 @@ export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snap
     out.estimatedRamSaved=s.homeWeakenRam/(cores+16);
     out.estimatedExtraIncome=.5*income*out.estimatedRamSaved/s.networkRam;
     out.paybackMs=1000*cost/out.estimatedExtraIncome;
-    if(cost>.05*surplus)return deny("cash-fraction-limit");
+    if(cost>.30*surplus)return deny("cash-fraction-limit");
     if(out.paybackMs>3600000)return deny("payback-too-long");
     return {...out,allow:true,reason:"estimated-core-payback-acceptable"};
 }
