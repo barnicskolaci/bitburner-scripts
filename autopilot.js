@@ -1,4 +1,4 @@
-import { writeBenchmark, benchmarkRevision } from './benchmark-policy.js';
+import { writeBenchmark, benchmarkRevision, benchmarkClock } from './benchmark-policy.js';
 import { runHarvestPass } from './harvest-launch.js';
 import {
     log, getFilePath, getConfiguration, getNsDataThroughFile, runCommand, waitForProcessToComplete,
@@ -252,6 +252,7 @@ export async function main(ns) {
         const now = Date.now();
         if (now - benchmarkLastSample < 60000) return;
         benchmarkLastSample = now;
+        const collectionStart=benchmarkClock();
         try {
             const programs = ["BruteSSH.exe", "FTPCrack.exe", "relaySMTP.exe",
                 "HTTPWorm.exe", "SQLInject.exe", "DarkscapeNavigator.exe", "Formulas.exe"]
@@ -299,7 +300,7 @@ export async function main(ns) {
                     }), "w");
                 } catch { /* Optional marker; ordinary samples must still be recorded. */ }
             }
-            benchmarkAppend(ns, "sample", {
+            const sampleFields = {
                 initialObservation: benchmarkPrevious === null,
                 pid: ns.pid,
                 augElapsedMs: now - resetInfo.lastAugReset,
@@ -338,7 +339,8 @@ export async function main(ns) {
                     now - target.updated <= 240000 ? target : null,
                 focus: focus && processes.some(p=>p.pid===focus.pid) ? focus : null,
                 status: lastStatusLog
-            });
+            };
+            benchmarkAppend(ns,"sample",{...sampleFields,benchmarkCollectionMs:Math.max(0,benchmarkClock()-collectionStart)});
             benchmarkPrevious = state;
         } catch (err) {
             if (!benchmarkWarned) {

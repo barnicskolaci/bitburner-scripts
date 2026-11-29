@@ -1,6 +1,32 @@
 // Schema 1 remains backward compatible. New revision identifies the optimized suite.
-export const benchmarkRevision = "optimized-v1";
-let lastWriteMs = null;
+export const benchmarkRevision = "optimized-v2";
+export function benchmarkClock() {
+    try { return typeof performance !== "undefined" ? performance.now() : Date.now(); }
+    catch { return Date.now(); }
+}
+// Per-script state: short-lived managers still read persistent gates on their first call.
+const gateCache=new Map(), profiles=new Map();
+const cacheLimit=128, cacheRefreshMs=30000;
+function getProfile(source,pid) {
+    const key=source+"|"+pid;
+    if(!profiles.has(key))profiles.set(key,{calls:0,written:0,suppressed:0,errors:0,gateReads:0,
+        gateWrites:0,appendWrites:0,recordChars:0,totalMs:0,gateMs:0,appendMs:0,maxMs:0,lastWriteMs:null});
+    return profiles.get(key);
+}
+function cachedGate(ns,file,record,p) {
+    const entry=gateCache.get(file);
+    if(entry&&entry.nodeStart===record.nodeStart&&entry.augStart===record.augStart&&
+        record.ts>=entry.checked&&record.ts-entry.checked<cacheRefreshMs)return entry.prior;
+    let prior=null;
+    p.gateReads++;
+    try{prior=JSON.parse(ns.read(file)||"null");}catch{}
+    storeGate(file,record,prior);
+    return prior;
+}
+function storeGate(file,record,prior){
+    if(gateCache.size>=cacheLimit&&!gateCache.has(file))gateCache.delete(gateCache.keys().next().value);
+    gateCache.set(file,{nodeStart:record.nodeStart,augStart:record.augStart,checked:record.ts,prior});
+}
 const normalizedReason = s => String(s??"").slice(0,2000)
     .replace(/\$[\d.,]+(?:[a-z]+)?/gi,"$#").replace(/\b\d[\d.,]*(?:[a-z]+)?/gi,"#");
 export function benchmarkGate(r) {
@@ -19,6 +45,13 @@ export function benchmarkGate(r) {
         case "favor_reset_evaluation": return {ms:120000,key:[r.decision,r.reason,r.threshold]};
         case "spending_snapshot": return {ms:120000,key:[r.have4sApi,r.haveTixApi,r.homePriorityTarget,r.hacknetEnabled,r.hackingInvestmentEnabled]};
         case "faction_idle": return {ms:120000,key:[r.reason,normalizedReason(r.detail)]};
+        case "faction_invite_deferred": return {ms:120000,key:[r.faction,normalizedReason(r.reason)]};
+        case "focus_transition": return {ms:60000,key:[r.type,r.key]};
+        case "donation_evaluation": return {ms:120000,key:[r.faction,r.target,r.favor,
+            Number.isFinite(r.wealth)&&Number.isFinite(r.donationCost)&&r.wealth>=r.donationCost+(r.augCostEstimate||0)]};
+        case "faction_method_comparison": return {ms:120000,key:[r.faction,r.target,r.directWork,r.infiltrationLocation,
+            r.directRate>1.1*r.infiltrationRate]};
+        case "company_unlock_evaluation": return {ms:120000,key:[r.selected,r.candidates?.map(c=>c.company??c.faction??null)]};
         case "parallel_progression": return r.phase==="no-infiltration"?{ms:120000,key:[r.phase,r.trainingFaction,r.reason]}:null;
         default:return null; // Never suppress purchases, reset requests, completions or attempts.
     }
@@ -30,21 +63,46 @@ export function benchmarkShouldWrite(prior,record,gate) {
         record.ts<prior.ts||record.ts-prior.ts>=gate.ms;
 }
 export function writeBenchmark(ns,fields,source,reset=null) {
+    const start=benchmarkClock();
+    let p=null, accepted=false;
     try {
-        const start=Date.now();
-        const r={...fields,schema:1,benchmarkRevision,source,pid:fields.pid??ns.pid,
-            ts:fields.ts??start,node:fields.node??reset?.currentNode??null,
+        const now=Date.now(),pid=fields.pid??ns.pid;
+        p=getProfile(source,pid);
+        // Cumulative counters cover ALL earlier calls, including suppressed evaluations.
+        // Current append cannot measure itself in its own record.
+        const r={...fields,schema:1,benchmarkRevision,source,pid,
+            ts:fields.ts??now,node:fields.node??reset?.currentNode??null,
             nodeStart:fields.nodeStart??reset?.lastNodeReset??null,augStart:fields.augStart??reset?.lastAugReset??null,
-            previousBenchmarkWriteMs:lastWriteMs};
-        const gate=benchmarkGate(r);
+            previousBenchmarkWriteMs:p.lastWriteMs};
+        const gateStart=benchmarkClock(),gate=benchmarkGate(r);
         const file=gate?"/Temp/benchmark-gate-"+source.replace(/[^a-z0-9_-]/gi,"-")+"-"+r.event+".txt":null;
         if(gate){
-            let prior=null;try{prior=JSON.parse(ns.read(file)||"null");}catch{}
-            if(!benchmarkShouldWrite(prior,r,gate))return false;
+            const prior=cachedGate(ns,file,r,p);
+            if(!benchmarkShouldWrite(prior,r,gate)){
+                p.gateMs+=Math.max(0,benchmarkClock()-gateStart);
+                p.suppressed++;
+                return false;
+            }
         }
-        ns.write("benchmark.txt",JSON.stringify(r)+"\n","a");
-        if(gate)ns.write(file,JSON.stringify({revision:benchmarkRevision,nodeStart:r.nodeStart,augStart:r.augStart,ts:r.ts,key:JSON.stringify(gate.key)}),"w");
-        lastWriteMs=Date.now()-start;
+        p.gateMs+=Math.max(0,benchmarkClock()-gateStart);
+        // Compact per-producer cumulative counters; no additional log records or worker.
+        r.benchmarkOverhead={...p};
+        const line=JSON.stringify(r)+"\n",appendStart=benchmarkClock();
+        try{ns.write("benchmark.txt",line,"a");}
+        finally{p.appendMs+=Math.max(0,benchmarkClock()-appendStart);}
+        p.appendWrites++;p.recordChars+=line.length;p.written++;accepted=true;
+        if(gate){
+            const marker={revision:benchmarkRevision,nodeStart:r.nodeStart,augStart:r.augStart,ts:r.ts,key:JSON.stringify(gate.key)};
+            try{ns.write(file,JSON.stringify(marker),"w");p.gateWrites++;storeGate(file,r,marker);}
+            catch{p.errors++;gateCache.delete(file);}
+        }
         return true;
-    }catch{return false;} // Telemetry is never authoritative for gameplay.
+    }catch{if(p)p.errors++;return accepted;}
+    finally{
+        if(p){
+            const elapsed=Math.max(0,benchmarkClock()-start);
+            p.calls++;p.totalMs+=elapsed;p.maxMs=Math.max(p.maxMs,elapsed);
+            if(accepted)p.lastWriteMs=elapsed;
+        }
+    }
 }

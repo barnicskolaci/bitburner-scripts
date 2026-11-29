@@ -1,5 +1,5 @@
 import { allowSpareXp, recoverSpareCeiling } from './infiltration-reward-policy.js';
-import { writeBenchmark } from './benchmark-policy.js';
+import { writeBenchmark, benchmarkClock } from './benchmark-policy.js';
 import {
     formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort,
     hashCode, disableLogs, log, getFilePath, getConfiguration,
@@ -812,6 +812,7 @@ export async function main(ns) {
 
                 // Refresh after XP scheduling only when sampling telemetry, not on every loop.
                 if (Date.now() - lastEconomyBenchmark >= 60000) {
+                    const collectionStart=benchmarkClock();
                     network=getNetworkStats();
                     utilizationPercent=network.totalMaxRam>0?network.totalUsedRam/network.totalMaxRam:0;
                     lastEconomyBenchmark = Date.now();
@@ -839,8 +840,9 @@ export async function main(ns) {
                         await ns.write(infrastructureSnapshotFile,JSON.stringify(sample),"w");
                         if (daemonHost !== "home") await ns.scp(infrastructureSnapshotFile,"home",daemonHost);
                     } catch {}
+                    const infrastructureSampleMs=Math.max(0,benchmarkClock()-collectionStart);
                     try {
-                        writeBenchmark(ns, {
+                        const sampleFields={
                             // BENCHMARK-V2: identify why spare capacity cannot be scheduled.
                             schema: 1, event: "hack_scheduler", ts: Date.now(),
                             node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null,
@@ -864,7 +866,9 @@ export async function main(ns) {
                                 targets: moneyFocusTopUpTargets },
                             activeXpTargets: Object.keys(nextXpCycleEnd).filter(n => nextXpCycleEnd[n] > start),
                             prepRegressions: targeting.reduce((total, t) => total + (t.prepRegressions || 0), 0)
-                        }, "hack");
+                        };
+                        writeBenchmark(ns,{...sampleFields,infrastructureSampleMs,
+                            benchmarkCollectionMs:Math.max(0,benchmarkClock()-collectionStart-infrastructureSampleMs)},"hack");
                     } catch {}
                 }
 
