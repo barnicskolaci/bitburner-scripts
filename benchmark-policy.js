@@ -33,6 +33,7 @@ export function benchmarkGate(r) {
     const event=r.event;
     switch(event) {
         case "reset_evaluation": return {ms:120000,key:[normalizedReason(r.decision),!!r.installCountdown,r.affordableUnique,r.awaitingUnique,r.installedUnique]};
+        case "home_core_evaluation": return {ms:120000,key:[r.cores,r.allow,r.reason,r.phase]};
         case "home_ram_evaluation": return {ms:180000,key:[r.currentRam,r.nextRam,r.affordableByBudget,r.adaptivePriority,r.priorityTarget]};
         case "infrastructure_roi_evaluation": return {ms:180000,key:[r.kind,r.currentRam,r.nextRam,r.allow,r.reason]};
         case "cloud_evaluation": return r.purchased?null:{ms:180000,key:[r.roi?.reason??normalizedReason(r.reason),r.roi?.allow,r.addedRam]};

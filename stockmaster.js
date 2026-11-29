@@ -4,6 +4,8 @@ import {
     formatMoney, formatNumberShort, formatDuration, getStockSymbols
 } from './helpers.js'
 
+import { buildStockServerMap, writeStockPositions, clearStockPositions } from './stock-coordination.js';
+import { writeBenchmark } from './benchmark-policy.js';
 let disableShorts = false;
 let commission = 100000; // Buy/sell commission. Expected profit must exceed this to buy anything.
 let totalProfit = 0.0; // We can keep track of how much we've earned since start.
@@ -93,6 +95,7 @@ export async function main(ns) {
                 `.forEach(proc => ns.kill(proc.pid))`, '/Temp/kill-stockmarket-scripts.js');
         }
         log(ns, 'INFO: Checking for and liquidating any stocks...', false, 'info');
+        await clearStockPositions(ns);
         await liquidate(ns); // Sell all stocks
         return;
     } // Otherwise, prevent multiple instances of this script from being started, even with different args.
@@ -149,6 +152,30 @@ export async function main(ns) {
     allStockSymbols = await getStockSymbols(ns);
     allStocks = await initAllStocks(ns);
     bitNodeMults = await tryGetBitNodeMultipliers(ns);
+    let stockServerMap={},lastMapAttempt=0,lastPositionWrite=0,lastPortfolioLog=0;
+    const publish=async(force=false)=>{
+        if(mock)return;
+        try{
+            const now=Date.now();
+            if(now-lastMapAttempt>=60000&&!Object.keys(stockServerMap).length){
+                lastMapAttempt=now;
+                try{stockServerMap=await buildStockServerMap(ns,allStockSymbols);}catch{}
+            }
+            if(!force&&now-lastPositionWrite<5000)return;
+            lastPositionWrite=now;
+            if(now<Number(ns.read(liquidationPauseFile)||0))await clearStockPositions(ns);
+            else await writeStockPositions(ns,allStocks,stockServerMap);
+            if(now-lastPortfolioLog>=60000){
+                lastPortfolioLog=now;
+                writeBenchmark(ns,{event:"stock_portfolio",realizedProfit:totalProfit,
+                    holdings:allStocks.filter(s=>s.owned()).map(s=>({symbol:s.sym,server:stockServerMap[s.sym]??null,
+                        long:s.sharesLong,short:s.sharesShort,price:s.price,forecast:s.prob,value:s.positionValue()})),
+                    mappedSymbols:Object.keys(stockServerMap).length},"stockmaster",resetInfo);
+            }
+        }catch(e){ns.print("Stock coordination: "+String(e));}
+    };
+    if(!mock)await clearStockPositions(ns);
+    await ns.write("/Temp/stock-symbols.txt",JSON.stringify(allStockSymbols),"w");
 
     if (showMarketSummary) await launchSummaryTail(ns); // Opens a separate script / window to continuously display the Pre4S forecast
 
@@ -170,6 +197,7 @@ export async function main(ns) {
             // Check whether we have 4s access yes (once we do, we can stop checking)
             if (pre4s) pre4s = !(await checkAccess(ns, "has4SDataTixApi"));
             const holdings = await refresh(ns, !pre4s, allStocks, myStocks); // Returns total stock value
+            await publish();
             const corpus = holdings + playerStats.money; // Corpus means total stocks + cash
             const maxHoldings = (1 - fracH) * corpus; // The largest value of stock we could hold without violiating fracH (Fraction to keep as cash)
             const priority = readHomeRamPriority(ns);
@@ -186,6 +214,7 @@ export async function main(ns) {
                     await doSellAll(ns, stk);
                 }
 
+                await publish(true);
                 await ns.sleep(sleepInterval);
                 continue;
             }
@@ -219,6 +248,7 @@ export async function main(ns) {
                     }
                 }
             }
+            if(sales>0)await publish(true);
             if (sales > 0) continue; // If we sold anything, loop immediately (no need to sleep) and refresh stats immediately before making purchasing decisions.
             const liquidationPauseUntil = Number(ns.read(liquidationPauseFile) || 0);
             if (Date.now() < liquidationPauseUntil) {
@@ -265,8 +295,11 @@ export async function main(ns) {
                             `\nBudget: ${formatMoney(budget)} can only buy ${numShares.toLocaleString('en')} ${owned ? 'more ' : ''}shares @ ${formatMoney(purchasePrice)}. ` +
                             `\nGiven an estimated ${marketCycleLength - estTick} ticks left in market cycle, less ${stk.timeToCoverTheSpread().toFixed(1)} ticks to cover the spread (${(stk.spread_pct * 100).toFixed(2)}%), ` +
                             `remaining ${ticksBeforeCycleEnd.toFixed(1)} ticks would only generate ${formatMoney(estEndOfCycleValue)}, which is less than 2x commission (${formatMoney(2 * commission, 3)})`);
-                    else
-                        cash -= await doBuy(ns, stk, numShares);
+                    else {
+                        const spent=await doBuy(ns,stk,numShares);
+                        cash-=spent;
+                        if(spent>0)await publish(true);
+                    }
                 }
             }
         } catch (err) {
@@ -517,6 +550,7 @@ async function doBuy(ns, stk, sharesToBuy) {
     }
     if (mock && long) stk.boughtPrice = (stk.boughtPrice * stk.sharesLong + price * sharesToBuy) / (stk.sharesLong + sharesToBuy);
     if (mock && !long) stk.boughtPriceShort = (stk.boughtPriceShort * stk.sharesShort + price * sharesToBuy) / (stk.sharesShort + sharesToBuy);
+    if(!mock)writeBenchmark(ns,{event:"stock_trade",action:long?"buy":"short",symbol:stk.sym,shares:sharesToBuy,price,forecast:stk.prob},"stockmaster",resetInfo);
     if (long) stk.sharesLong += sharesToBuy; else stk.sharesShort += sharesToBuy; // Maintained for mock mode, otherwise, redundant (overwritten at next refresh)
     return sharesToBuy * price + commission; // Return the amount spent on the transaction so it can be subtracted from our cash on hand
 }
@@ -552,6 +586,7 @@ async function doSellPosition(ns, stk, long) {
         noisy, noisy ? (profit > 0 ? 'success' : 'error') : undefined);
     if (long) stk.sharesLong -= sharesSold; else stk.sharesShort -= sharesSold; // Maintained for mock mode, otherwise, redundant (overwritten at next refresh)
     totalProfit += profit;
+    if(!mock)writeBenchmark(ns,{event:"stock_trade",action:long?"sell":"cover",symbol:stk.sym,shares:sharesSold,price,forecast:stk.prob,realizedProfit:profit},"stockmaster",resetInfo);
     return (long ? price : 2 * stk.boughtPriceShort - price) * sharesSold - commission; // Return the amount of money recieved from the transaction
 }
 

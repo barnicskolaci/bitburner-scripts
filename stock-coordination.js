@@ -52,11 +52,13 @@ export async function writeStockPositions(ns, allStocks, serverMap) {
     const positions = {};
     for (const stk of allStocks) {
         const server = serverMap[stk.sym];
-        if (!server) continue;
-        const position = stk.sharesLong > 0 ? 'long' : stk.sharesShort > 0 ? 'short' : 'none';
+        // Keep unmapped holdings for Darknet volatility promotion; never influence a hedged symbol.
+        const position = stk.sharesLong > 0 && stk.sharesShort > 0 ? 'none' :
+            stk.sharesLong > 0 ? 'long' : stk.sharesShort > 0 ? 'short' : 'none';
         positions[stk.sym] = {
-            server,
+            server:server??null,
             position,
+            value:(position==="long"?stk.sharesLong:position==="short"?stk.sharesShort:0)*Number(stk.price||0),
             shares: position === 'long' ? stk.sharesLong : position === 'short' ? stk.sharesShort : 0,
             forecast: stk.prob,
         };

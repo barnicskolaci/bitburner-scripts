@@ -1043,6 +1043,7 @@ export async function liquidateAugmentationStocks(ns, deadline=Date.now()+30000,
         if(Date.now()>=deadline){result.reason="deadline";return result;}
         const pause="/Temp/stockmaster-liquidation-pause.txt";
         await ns.write(pause,String(Math.max(Number(ns.read(pause))||0,deadline+60000)),"w");
+        await ns.write("/Temp/stock-positions.txt",JSON.stringify({lastUpdate:Date.now(),positions:{},paused:true}),"w");
         result.before=await count();
         if(!Number.isInteger(result.before)||result.before<0){result.reason="positions-unverified";return result;}
         if(result.before===0){

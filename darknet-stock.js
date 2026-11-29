@@ -1,4 +1,4 @@
-const STOCK_SYMBOLS_FILE = "/Temp/stock-symbols.txt";
+import {stockPositionFile,darknetStockStatusFile,parseStockPositions,choosePromotion} from './stock-influence-policy.js';
 
 /** @param {NS} ns */
 export async function main(ns) {
@@ -17,41 +17,33 @@ export async function main(ns) {
     ns.disableLog("sleep");
 
     const interval = Math.max(1000, Number(options.interval) || 60000);
-    let nextSymbolIndex = 0;
-    let loggedNoSymbols = false;
-    while (true) {
-        try {
-            await syncStockSymbolsFromHome(ns);
-            const symbols = getPromotionSymbols(ns, String(options["promote-stock"] ?? ""));
-            if (symbols.length === 0) {
-                if (!loggedNoSymbols) ns.print(`INFO: No stock symbols available for darknet stock promotion.`);
-                loggedNoSymbols = true;
-            } else {
-                loggedNoSymbols = false;
-                const symbol = symbols[nextSymbolIndex++ % symbols.length];
-                const result = await ns.dnet.promoteStock(symbol);
-                if (result.success) terminalLog(ns, options["verbose-terminal"], `INFO: Promoted stock volatility for ${symbol}.`);
+    let nextSymbolIndex=0,attempts=0,successes=0;
+    const threads=ns.getRunningScript()?.threads??1;
+    const explicit=parseStockSymbols(options["promote-stock"]);
+    while(true){
+        let symbol=null,position=null,forecast=null,value=null,reason="no-aligned-holdings";
+        try{
+            let positions=[];
+            if(explicit.length)symbol=explicit[nextSymbolIndex++%explicit.length];
+            else{
+                const copied=ns.getHostname()==="home"||await ns.scp(stockPositionFile,ns.getHostname(),"home");
+                if(copied)positions=parseStockPositions(ns.read(stockPositionFile));
+                const selected=choosePromotion(positions);
+                if(selected){({symbol,position,forecast,value}=selected);}
             }
-        } catch (error) {
-            ns.print(`WARN: Darknet stock promotion helper failed on ${ns.getHostname()}: ${formatError(error)}`);
-        }
+            if(symbol){
+                attempts++;
+                const result=await ns.dnet.promoteStock(symbol);
+                if(result.success){successes++;reason="promoted-volatility";terminalLog(ns,options["verbose-terminal"],"INFO: Promoted volatility for "+symbol+" ("+(position??"explicit")+").");}
+                else reason="promotion-rejected: "+String(result.message??result.code??"unknown");
+            }
+        }catch(e){reason="error: "+formatError(e);}
+        try{
+            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),symbol,position,forecast,value,reason,attempts,successes,threads}),"w");
+            if(ns.getHostname()!=="home")await ns.scp(darknetStockStatusFile,"home",ns.getHostname());
+        }catch{}
         await ns.sleep(interval);
     }
-}
-
-async function syncStockSymbolsFromHome(ns) {
-    if (ns.getHostname() === "home") return;
-    try {
-        await ns.scp(STOCK_SYMBOLS_FILE, ns.getHostname(), "home");
-    } catch {
-        // Optional stockmaster cache. Explicit --promote-stock symbols still work without it.
-    }
-}
-
-function getPromotionSymbols(ns, explicitSymbols) {
-    const explicit = parseStockSymbols(explicitSymbols);
-    if (explicit.length > 0) return explicit;
-    return parseStockSymbols(ns.read(STOCK_SYMBOLS_FILE));
 }
 
 function parseStockSymbols(value) {

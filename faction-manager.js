@@ -12,7 +12,7 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
-import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase } from './infrastructure-policy.js';
+import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
 import { inferNeuroFluxLevels, isNeuroFluxLeftoverPolicy, meetsInstallCount } from './neuroflux-policy.js';
 
@@ -2522,7 +2522,9 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
                 const homeRam=ns.getServerMaxRam("home");
                 const cost=await getNsDataThroughFile(ns,"ns.singularity.getUpgradeHomeRamCost()");
                 const cash=playerData.money,protectedCost=repCost+augCost+getReservedCash();
-                const decision=checkResetHomeRam(ns,{cash,protectedCost,cost,homeRam});
+                await tryUpgradeHomeCore(ns,getNsDataThroughFile,{protectedCost,resetMode:true,record:(event,fields)=>benchmarkPurchase(ns,event,{phase:"before-core-batch",...fields})});
+                playerData=await getPlayerInfo(ns);
+                const decision=checkResetHomeRam(ns,{cash:playerData.money,protectedCost,cost,homeRam});
                 benchmarkPurchase(ns,"reset_home_ram_evaluation",{cash,protectedCost,cost,homeRam,...decision});
                 if(decision.allow&&await claimInfrastructurePurchase(ns)){
                     try{
