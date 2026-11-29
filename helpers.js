@@ -1031,3 +1031,29 @@ export function formatTime(ns, milliseconds, milliPrecision) {
     }
     return ns.tFormat(milliseconds, milliPrecision);
 }
+
+// A real augmentation purchase must use settled cash, including small or loss-making positions.
+// Position counts, not estimated liquidation value, determine whether the sale finished.
+export async function liquidateAugmentationStocks(ns, deadline=Date.now()+30000) {
+    const result={ok:false,reason:"not-attempted",before:null,after:null,pid:0};
+    const count=()=>getNsDataThroughFile(ns,
+        'ns.stock.hasTixApiAccess() ? ns.stock.getSymbols().filter(s => { const p=ns.stock.getPosition(s); return p[0]>0 || p[2]>0; }).length : 0',
+        '/Temp/augmentation-stock-position-count-v1.txt',[],false,2,50,true);
+    try {
+        const pause="/Temp/stockmaster-liquidation-pause.txt";
+        await ns.write(pause,String(Math.max(Number(ns.read(pause))||0,deadline+60000)),"w");
+        result.before=await count();
+        if(!Number.isInteger(result.before)||result.before<0){result.reason="positions-unverified";return result;}
+        if(result.before===0){result.after=0;result.ok=true;result.reason="no-positions";return result;}
+        if(Date.now()>=deadline){result.reason="deadline";return result;}
+        result.pid=ns.run(getFilePath("stockmaster.js"),1,"--liquidate","--kill-trader","--liquidation-pause-ms",60000);
+        if(!result.pid){result.reason="liquidator-launch-failed";return result;}
+        while(ns.isRunning(result.pid)&&Date.now()<deadline)await ns.sleep(100);
+        if(ns.isRunning(result.pid)){ns.kill(result.pid);result.reason="liquidator-timeout";return result;}
+        result.after=await count();
+        result.ok=result.after===0;
+        result.reason=result.ok?"liquidated":"positions-remain-or-unverified";
+    }catch(e){result.reason="liquidation-error";result.error=String(e);}
+    finally{if(result.pid&&ns.isRunning(result.pid))ns.kill(result.pid);}
+    return result;
+}

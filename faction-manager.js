@@ -12,7 +12,8 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
-import { infrastructureGoalFile } from './infrastructure-policy.js';
+import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase } from './infrastructure-policy.js';
+import { liquidateAugmentationStocks } from './helpers.js';
 import { inferNeuroFluxLevels, isNeuroFluxLeftoverPolicy, meetsInstallCount } from './neuroflux-policy.js';
 
 // PLAYER CONFIGURATION CONSTANTS
@@ -1225,6 +1226,15 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
 function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', options['on-reset-script']];
+    if (usesDaedalusVictoryPriority(bitNode) && !["cashroot-only","soa-only"].includes(options['purchase-mode'])) {
+        ascendArgs.push("--managed-reset-sweep");
+        // Victory-only mode intentionally disables NF in the core batch, not in the final sweep.
+        const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
+        if(options['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
+            ascendArgs.push("--disable-reset-sweep");
+        if(options['neuroflux-disabled']&&options['purchase-mode']!=="no-neuroflux")exclusions.push(strNF);
+        ascendArgs.push("--sweep-exclusions",JSON.stringify({augs:exclusions,factions:options['ignore-faction'].map(f=>f.replaceAll("_"," "))}));
+    }
     if (summary.pendingAugInclNfCount == 0)
         ascendArgs.push("--allow-soft-reset");
     log(ns, `INFO: faction-manager.js invoking ascend.js to install: ${summary.augSummary}`, true, 'info');
@@ -1256,29 +1266,6 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     }
 }
 
-async function runPrePillIntelligenceHarvest(ns, state, resetInfo) {
-    state.prePillHarvestAttempted=true;
-    await ns.write(installStateFile,JSON.stringify(state),"w");
-    const deadline=Date.now()+45000;
-    let stockPid=0,stockError=null;
-    if(stockValue>0){
-        try{
-            stockPid=ns.run(getFilePath("stockmaster.js"),1,"--liquidate","--kill-trader","--liquidation-pause-ms",60000);
-            const end=Math.min(deadline,Date.now()+10000);
-            while(stockPid&&ns.isRunning(stockPid)&&Date.now()<end)await ns.sleep(100);
-        }catch(e){stockError=String(e);}
-        finally{if(stockPid&&ns.isRunning(stockPid))ns.kill(stockPid);}
-    }
-    const pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
-        dependencies:["benchmark-policy.js","progression-investment-policy.js"].map(getFilePath),
-        args:[deadline-1000,resetInfo.lastNodeReset,"pre-pill",resetInfo.lastAugReset],deadline,
-        resultFile:"/Temp/intelligence-harvest-result.txt",
-        expected:{nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,phase:"pre-pill"}});
-    const {result,...diagnostic}=pass;
-    benchmarkPurchase(ns,"intelligence_harvest_end",{phase:"pre-pill",deadline,stockWorkerStarted:!!stockPid,stockError,
-        ...diagnostic,estimatedIntelligenceXp:result?.estimatedIntelligenceXp??null,bought:result?.bought??[]});
-    if(!pass.completed)log(ns,"WARNING: Pre-Pill harvest incomplete: "+pass.reason+"; "+JSON.stringify(pass.launch??pass.error??null),true,"warning");
-}
 async function tryOpportunisticSoa(ns, resetInfo, ownedSourceFiles, trp, donationReserve) {
     const reject=reason=>{benchmarkPurchase(ns,"soa_surplus_evaluation",{reason});return 0;};
     if(options['disable-opportunistic-soa']||options['disable-intelligence-harvest'])return reject("disabled");
@@ -1289,7 +1276,7 @@ async function tryOpportunisticSoa(ns, resetInfo, ownedSourceFiles, trp, donatio
     const externalReserve=getReservedCash();
     const budget=surplusSoaBudget({cash:playerData.money,pillPrice:trp.price,donationReserve,externalReserve,initialBudget:playerData.money*.10});
     if(budget<=0){benchmarkPurchase(ns,"soa_surplus_evaluation",{reason:"no-surplus-budget",cash:playerData.money,pillPrice:trp.price,donationReserve,externalReserve,budget});return 0;}
-    const deadline=Date.now()+5000;
+    const deadline=Date.now()+20000;
     const pass=await runHarvestPass(ns,{script:getFilePath("soa-surplus.js"),
         dependencies:["soa-policy.js","victory-policy.js","benchmark-policy.js"].map(getFilePath),
         args:[resetInfo.lastNodeReset,resetInfo.lastAugReset,donationReserve,externalReserve,deadline-500],deadline,
@@ -1385,13 +1372,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                     !ownedAugmentations.includes(augTRP))
                     return { status: "Daedalus priority: Red Pill purchase will be retried." };
             }
-            if (!options['disable-intelligence-harvest'] &&
-                (bitNode===5 || ownedSourceFiles[5]>0 || playerData.skills.intelligence>0) && !state.prePillHarvestAttempted) {
-                // TRP is already secured. Use the old cycle's rep and remaining money, then install promptly.
-                try { await runPrePillIntelligenceHarvest(ns, state, resetInfo); }
-                catch(e) { log(ns, "Pre-Pill Intelligence harvest skipped: "+String(e), false, "info"); }
-                try { await refreshOwnedAfterAutomatedPurchase(ns); } catch {}
-            }
+            // Ascend now performs the same harvest after final liquidation and the RAM decision.
             const ready = buildAugmentationStatus();
             return { status: launchAscendForManagedInstall(ns, ready,
                 getPendingAugmentationSummary(ready), resetInfo), installing: true };
@@ -1436,7 +1417,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             await ns.write("reserve.txt", 0, "w");
             log(ns, `INFO: Daedalus favour reset: estimated ${formatDuration(plan.resetMs)} vs ${formatDuration(plan.grindMs)} continuing to grind.`, true);
             ns.spawn(getFilePath("ascend.js"), { threads: 1, spawnDelay: 1000 },
-                "--reset", "--allow-soft-reset", "--spend-all-before-install",
+                "--reset", "--allow-soft-reset", "--spend-all-before-install", "--managed-reset-sweep",
                 "--on-reset-script", options["on-reset-script"]);
             return { status: "Daedalus donation unlock reset requested.", installing: true };
         }
@@ -1713,8 +1694,9 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         return { status: delayReason };
     }
 
-    const addedConcrete = appendAffordableConcreteAugsForInstallBatch(ns);
-    const addedNf = appendAffordableNeuroFluxForInstallBatch(ns);
+    const deferredTopUps=usesDaedalusVictoryPriority(bitNode)&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    const addedConcrete = deferredTopUps?0:appendAffordableConcreteAugsForInstallBatch(ns);
+    const addedNf = deferredTopUps?0:appendAffordableNeuroFluxForInstallBatch(ns);
     if (addedConcrete > 0 || addedNf > 0) {
         const refreshedStatus = buildAugmentationStatus();
         const refreshedSummary = getPendingAugmentationSummary(refreshedStatus);
@@ -2511,10 +2493,47 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         if (factionProgressBlocker)
             return log(ns, `INFO: ${factionProgressBlocker}`, printToTerminal, 'info');
     }
+    const ordinary=usesDaedalusVictoryPriority(bitNode);
+    const deferTopUps=ordinary&&(options['manage-installs']||options['reset-batch'])&&
+        !["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    if(ordinary&&purchaseableAugs.length>0){
+        const liquidation=await liquidateAugmentationStocks(ns);
+        benchmarkPurchase(ns,"augmentation_stock_liquidation",liquidation);
+        if(!liquidation.ok)return log(ns,"WARNING: Augmentation purchase deferred: "+liquidation.reason,true,"warning");
+        playerData=await getPlayerInfo(ns);
+        stockValue=0;
+    }
     const victoryOnly = options['manage-installs'] && usesDaedalusVictoryPriority(bitNode) &&
         !installedAugmentations.includes(augTRP) &&
         purchaseableAugs.length === 1 && purchaseableAugs[0].name === augTRP;
-    if (!victoryOnly) {
+    if(deferTopUps){
+        // Preserve every selected concrete augmentation and its prerequisites. NF is residual spending.
+        if(purchaseableAugs.some(a=>a.name!==strNF)||numAugsAwaitingInstall>0)
+            purchaseableAugs=purchaseableAugs.filter(a=>a.name!==strNF);
+        if(purchaseableAugs.length>0&&options['manage-installs']){
+            try{
+                const [,repCost,augCost]=computeCosts(purchaseableAugs);
+                const homeRam=ns.getServerMaxRam("home");
+                const cost=await getNsDataThroughFile(ns,"ns.singularity.getUpgradeHomeRamCost()");
+                const cash=playerData.money,protectedCost=repCost+augCost+getReservedCash();
+                const decision=checkResetHomeRam(ns,{cash,protectedCost,cost,homeRam});
+                benchmarkPurchase(ns,"reset_home_ram_evaluation",{cash,protectedCost,cost,homeRam,...decision});
+                if(decision.allow&&await claimInfrastructurePurchase(ns)){
+                    try{
+                        const liveCash=(await getPlayerInfo(ns)).money;
+                        if(ns.getServerMaxRam("home")===homeRam&&checkResetHomeRam(ns,{cash:liveCash,protectedCost,cost,homeRam}).allow&&
+                            await getNsDataThroughFile(ns,"ns.singularity.upgradeHomeRam()")){
+                            await markInfrastructurePurchase(ns,"home",cost,decision);
+                            benchmarkPurchase(ns,"home_ram_upgrade",{phase:"before-core-batch",previousRam:homeRam,ram:homeRam*2,cost});
+                        }
+                    }finally{releaseInfrastructurePurchase(ns);}
+                    playerData=await getPlayerInfo(ns);
+                }
+            }catch(e){benchmarkPurchase(ns,"reset_home_ram_evaluation",{reason:"error",error:String(e)});}
+        }
+        if(!victoryOnly)appendAffordableConcreteAugsForInstallBatch(ns);
+        if(!options['manage-installs']&&!options['reset-batch'])appendAffordableNeuroFluxForInstallBatch(ns);
+    } else if (!victoryOnly) {
         const leftoverPolicy = isNeuroFluxLeftoverPolicy(bitNode) && (options['manage-installs'] || options['reset-batch']);
         // Rebuild the NF tail after all concrete top-ups; never let planned NF consume their budget.
         if (leftoverPolicy) purchaseableAugs = purchaseableAugs.filter(a => a.name !== strNF);
@@ -2537,7 +2556,7 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
     let [purchaseCosts, totalRepCost, totalAugCost] = computeCosts(purchaseableAugs);
     purchaseFactionRepCosts = purchaseCosts;
     if (purchaseableAugs.length == 0)
-        return log(ns, `INFO: Cannot afford to buy any augmentations at this time.`, printToTerminal)
+        return deferTopUps&&numAugsAwaitingInstall>0?true:log(ns, `INFO: Cannot afford to buy any augmentations at this time.`, printToTerminal)
     const externalReservedCash = getReservedCash();
     const restoreExternalReserve = async () => {
         if (Number(ns.read("reserve.txt") || 0) != externalReservedCash)

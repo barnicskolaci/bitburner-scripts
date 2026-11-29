@@ -142,3 +142,5 @@ node -e "console.log(require('./darknet-worker.js').runSelfTest())"
 ```
 
 The command will output an object in the format `{ total, passed, failures }`. If the `failures` array is empty, all tests passed successfully.
+
+- Ordinary managed augmentation spending must verify stock positions are liquidated before any purchase, protect the selected concrete batch, give justified permanent home RAM a chance before optional spending, and perform a bounded live-price unique-then-NeuroFlux sweep before reset. Preserve specialised routes, explicit exclusions and Red Pill priority; do not create extra reputation grinds or reset solely for filler.

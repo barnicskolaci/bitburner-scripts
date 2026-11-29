@@ -3,12 +3,21 @@ import {
     getActiveSourceFiles, getStockSymbols
 } from './helpers.js'
 
+import { liquidateAugmentationStocks } from './helpers.js';
+import { runHarvestPass } from './harvest-launch.js';
+import { usesDaedalusVictoryPriority } from './victory-policy.js';
+import { checkResetHomeRam, markInfrastructurePurchase } from './infrastructure-policy.js';
+import { writeBenchmark } from './benchmark-policy.js';
+
 const argsSchema = [
     ['install-augmentations', false], // By default, augs will only be purchased. Set this flag to install (a.k.a reset)
     /* OR */['reset', false], // An alias for the above flag, does the same thing.
     ['allow-soft-reset', false], // If set to true, allows ascend.js to invoke a **soft** reset (installs no augs) when no augs are affordable. This is useful e.g. when ascending rapidly to grind hacknet hash upgrades.
     ['spend-all-before-install', false], // Before installing, spend all practical cash on permanent purchases/upgrades instead of preserving a RAM budget cushion.
     ['cashroot-only', false], // Limit the final augmentation purchase pass to CashRoot Starter Kit.
+    ['managed-reset-sweep', false],
+    ['disable-reset-sweep', false],
+    ['sweep-exclusions', "{}"],
     ['skip-faction-manager-purchase', false], // Caller already purchased the intended augmentation batch.
     ['skip-staneks-gift', false], // By default, we get stanek's gift before our first install (except in BN8). If set to true, skip this step.
     // Spawn this script after installing augmentations (Note: Args not supported by the game)
@@ -18,7 +27,7 @@ const argsSchema = [
     ['prioritize-home-ram', false], // If set to true, will spend as much money as possible on upgrading home RAM before buying augmentations
 ];
 
-const ascendVersion = "2026-05-12-skip-facman-purchase.1";
+const ascendVersion = "2026-11-29-reset-sweep.1";
 const augCashRoot = "CashRoot Starter Kit";
 
 export function autocomplete(data, args) {
@@ -39,6 +48,10 @@ export async function main(ns) {
     if (!(4 in dictSourceFiles))
         return log(ns, "ERROR: You cannot automate installing augmentations until you have unlocked singularity access (SF4).", true, 'error');
     ns.disableLog('sleep');
+    const reset=ns.getResetInfo();
+    const managed=options['managed-reset-sweep']&&usesDaedalusVictoryPriority(reset.currentNode)&&
+        (options.reset||options['install-augmentations'])&&!options['cashroot-only'];
+    const record=(event,fields)=>writeBenchmark(ns,{event,...fields},"ascend",reset);
     // Kill every script except this one, since it can interfere with out spending
     let pid = await runCommand(ns, `ns.ps().filter(s => s.filename != ns.args[0]).forEach(s => ns.kill(s.pid));`,
         '/Temp/kill-everything-but.js', [ns.getScriptName()]);
@@ -52,11 +65,19 @@ export async function main(ns) {
 
     // STEP 1: Liquidate Stocks and (SF9) Hacknet Hashes
     log(ns, 'Sell stocks and hashes...', true, 'info');
-    ns.run(getFilePath('spend-hacknet-hashes.js'), 1, '--liquidate');
+    const hashPid=ns.run(getFilePath('spend-hacknet-hashes.js'),1,'--liquidate',...(managed?['--no-capacity-upgrades']:[]));
+    let verifiedStocks=null;
+    if(managed){
+        verifiedStocks=await liquidateAugmentationStocks(ns,Date.now()+30000);
+        record("augmentation_stock_liquidation",verifiedStocks);
+        if(!verifiedStocks.ok)log(ns,"WARNING: Final augmentation purchases skipped: "+verifiedStocks.reason,true,"warning");
+        // Give the continuous hash seller a bounded window, then stop it to make the cash budget stable.
+        if(hashPid){await ns.sleep(1500);if(ns.isRunning(hashPid))ns.kill(hashPid);}
+    }
 
     // If we do not have tix api access, we cannot automate checking on or selling stocks, so skip this
     const hasTixApiAccess = await getNsDataThroughFile(ns, `ns.stock.hasTixApiAccess()`);
-    if (hasTixApiAccess) {
+    if (hasTixApiAccess && !managed) {
         const stkSymbols = await getStockSymbols(ns);
         const countOwnedStocks = async () => await getNsDataThroughFile(ns, `ns.args.map(sym => ns.stock.getPosition(sym))` +
             `.reduce((t, stk) => t + (stk[0] + stk[2] > 0 ? 1 : 0), 0)`, '/Temp/owned-stocks.txt', stkSymbols);
@@ -78,7 +99,7 @@ export async function main(ns) {
             options['spend-all-before-install'] ? '1' : '0.8');
         await waitForProcessToComplete(ns, pid, true); // Wait for the script to shut down, indicating it has bought all it can.
     };
-    if (options['prioritize-home-ram']) await spendOnHomeRam();
+    if (options['prioritize-home-ram']&&!managed) await spendOnHomeRam();
 
     // STEP 3: (SF13) STANEK'S GIFT
     // There is now an API to accept stanek's gift without resorting to exploits. We must do this before installing augs for the first time
@@ -108,7 +129,7 @@ export async function main(ns) {
     if (options['skip-staneks-gift']) facmanArgs.push('--ignore-stanek');
     if (options['skip-faction-manager-purchase']) {
         log(ns, 'INFO: Skipping faction-manager purchase passes because the caller already bought the intended augmentation batch.', true, 'info');
-    } else {
+    } else if(!managed||verifiedStocks?.ok) {
         // STEP 4: Buy as many desired augmentations as possible
         log(ns, 'Purchasing augmentations...', true, 'info');
         if (options['cashroot-only'])
@@ -124,12 +145,42 @@ export async function main(ns) {
     let purchasedAugmentations = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations(true)', '/Temp/player-augs-purchased.txt');
     let installedAugmentations = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations()', '/Temp/player-augs-installed.txt');
     let noAugsToInstall = purchasedAugmentations.length == installedAugmentations.length;
-    if (noAugsToInstall && !options['allow-soft-reset'])
+    if (noAugsToInstall && !options['allow-soft-reset'] && !managed)
         return log(ns, `ERROR: See above faction-manager.js logs - there are no new purchased augs. ` +
             `Specify --allow-soft-reset to proceed without any purchased augs.`, true, 'error');
 
     // STEP 2 (If Deferred): Upgrade home RAM after purchasing augmentations if this option was set.
-    if (!options['prioritize-home-ram']) await spendOnHomeRam();
+    if(managed){
+        // Core purchases are secured. Give permanent RAM one ROI-checked opportunity before optional spending.
+        try{
+            const homeRam=ns.getServerMaxRam("home"),cash=ns.getServerMoneyAvailable("home");
+            const cost=await getNsDataThroughFile(ns,"ns.singularity.getUpgradeHomeRamCost()");
+            const decision=checkResetHomeRam(ns,{cash,protectedCost:0,cost,homeRam});
+            record("reset_home_ram_evaluation",{phase:"after-core-batch",cash,cost,homeRam,...decision});
+            if(decision.allow&&await getNsDataThroughFile(ns,"ns.singularity.upgradeHomeRam()")){
+                await markInfrastructurePurchase(ns,"home",cost,decision);
+                record("home_ram_upgrade",{phase:"after-core-batch",previousRam:homeRam,ram:homeRam*2,cost});
+            }
+        }catch(e){record("reset_home_ram_evaluation",{reason:"error",error:String(e)});}
+        if(!options['disable-reset-sweep']&&verifiedStocks?.ok){
+            const deadline=Date.now()+45000;
+            const pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
+                dependencies:["benchmark-policy.js","progression-investment-policy.js","victory-policy.js"].map(getFilePath),
+                args:[deadline-1000,reset.lastNodeReset,"pre-reset",reset.lastAugReset,options['sweep-exclusions']],
+                deadline,resultFile:"/Temp/intelligence-harvest-result.txt",
+                expected:{nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,phase:"pre-reset"}});
+            const {result,...diagnostic}=pass;
+            record("intelligence_harvest_end",{phase:"pre-reset",...diagnostic,bought:result?.bought??[],
+                estimatedIntelligenceXp:result?.estimatedIntelligenceXp??null,cashBefore:result?.cashBefore??null,cashAfter:result?.cashAfter??null});
+            if(!pass.completed)log(ns,"WARNING: Final augmentation sweep incomplete: "+pass.reason,true,"warning");
+        }else record("intelligence_harvest_end",{phase:"pre-reset",workerStarted:false,completed:false,
+            reason:options['disable-reset-sweep']?"disabled":"stock-liquidation-failed"});
+        // SoA can install immediately; re-read actual queued ordinary augs before deciding soft reset.
+        purchasedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations(true)','/Temp/player-augs-purchased.txt');
+        installedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations()','/Temp/player-augs-installed.txt');
+        noAugsToInstall=purchasedAugmentations.length===installedAugmentations.length;
+        if(noAugsToInstall&&!options['allow-soft-reset'])return log(ns,"ERROR: No queued augmentations; refusing reset.",true,"error");
+    }else if (!options['prioritize-home-ram']) await spendOnHomeRam();
 
     // STEP 5: Try to Buy 4S data / API if we haven't already and can afford it (although generally stockmaster.js would have bought these if it could)
     log(ns, 'Checking on Stock Market upgrades...', true, 'info');
@@ -192,7 +243,7 @@ export async function main(ns) {
     // TODO: No way to close the pop-up save dialog, which is a deal-breaker for me.
     */
 
-    if (!options['skip-faction-manager-purchase']) {
+    if (!managed && !options['skip-faction-manager-purchase']) {
         // STEP 4 REDUX: If somehow we have money left over and can afford some junk augs that weren't on our desired list, grab them too
         log(ns, 'Seeing if we can afford any other augmentations...', true, 'info');
         const finalFacmanArgs = [...facmanArgs];
@@ -202,8 +253,8 @@ export async function main(ns) {
     }
 
     if (options['spend-all-before-install']) {
-        log(ns, 'Spend-all mode: making one final pass over home RAM and cores before installing...', true, 'info');
-        await spendOnHomeRam();
+        log(ns, 'Spend-all mode: making one final pass over permanent upgrades before installing...', true, 'info');
+        if(!managed)await spendOnHomeRam();
         pid = await runCommand(ns, `while(ns.singularity.upgradeHomeCores()); { await ns.sleep(10); }`, '/Temp/upgrade-home-cores-final.js');
         await waitForProcessToComplete(ns, pid, true);
     }

@@ -125,3 +125,18 @@ export function chooseHacknetInvestment({offers,cash,cap,hashServers,horizonSeco
         return payoffSeconds<=horizonSeconds?[{...o,income,payoffSeconds}]:[];
     }).sort((a,b)=>a.payoffSeconds-b.payoffSeconds||a.cost-b.cost)[0]??null;
 }
+
+// At a committed reset, protect the selected concrete batch first. Evaluate a single
+// permanent RAM doubling against the cash held BEFORE the batch, not its NF leftovers.
+export function evaluateResetHomeRam({cash,protectedCost=0,cost,homeRam,reset,snapshot,lastPurchase,now}) {
+    if(![cash,protectedCost,cost,homeRam].every(Number.isFinite)||protectedCost<0||cost<=0||homeRam<=0||homeRam>=2**30)
+        return {allow:false,reason:"invalid-reset-ram-quote"};
+    if(cash-protectedCost<cost)return {allow:false,reason:"protected-batch"};
+    if(lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase?.augStart===reset.lastAugReset&&
+        now>=lastPurchase.ts&&now-lastPurchase.ts<120000)return {allow:false,reason:"recent-expansion"};
+    return evaluateInfrastructure({kind:"home",snapshot,reset,now,lastPurchase,cost,addedRam:homeRam,cash,reserve:0,homeRam});
+}
+export function checkResetHomeRam(ns,inputs) {
+    return evaluateResetHomeRam({...inputs,reset:ns.getResetInfo(),now:Date.now(),
+        snapshot:readJson(ns,infrastructureSnapshotFile),lastPurchase:readJson(ns,infrastructurePurchaseFile)});
+}

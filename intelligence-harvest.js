@@ -1,12 +1,13 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { chooseHarvestCandidate, nearHarvestEta } from './progression-investment-policy.js';
 const NF = "NeuroFlux Governor";
 const maxPurchases = 100;
 // Only after securing the Red Pill purchase or actual hacking victory. Never install, soft reset, or start a new grind.
 export async function main(ns) {
     const phase = String(ns.args[2] || "final");
-    if (!["pre-pill","final"].includes(phase)) return;
-    const deadline = Math.min(Number(ns.args[0]), Date.now()+(phase==="pre-pill"?45000:120000));
+    if (!["pre-pill","pre-reset","final"].includes(phase)) return;
+    const deadline = Math.min(Number(ns.args[0]), Date.now()+(phase==="final"?120000:45000));
     const nodeStart = Number(ns.args[1]);
     const reset = ns.getResetInfo();
     const reject=async reason=>{
@@ -21,20 +22,29 @@ export async function main(ns) {
             if(reset.lastAugReset!==Number(ns.args[3]))return reject("augmentation-cycle-mismatch");
             if(!ns.singularity.getOwnedAugmentations(true).includes("The Red Pill"))return reject("pill-not-purchased");
             if(ns.singularity.getOwnedAugmentations(false).includes("The Red Pill"))return reject("pill-already-installed");
+        }else if(phase==="pre-reset"){
+            if(!usesDaedalusVictoryPriority(reset.currentNode))return reject("specialized-route");
+            if(reset.lastAugReset!==Number(ns.args[3]))return reject("augmentation-cycle-mismatch");
         }else if(!ns.serverExists("w0r1d_d43m0n")||!ns.hasRootAccess("w0r1d_d43m0n")||
             ns.getPlayer().skills.hacking<ns.getServerRequiredHackingLevel("w0r1d_d43m0n"))return reject("victory-not-confirmed");
     }catch(e){return reject("eligibility-error: "+String(e));}
+    let exclusions={};
+    try{exclusions=JSON.parse(String(ns.args[4]||"{}"));}catch{return reject("invalid-exclusions");}
+    const excludedAugs=new Set(exclusions.augs??[]),excludedFactions=new Set(exclusions.factions??[]);
     const started = Date.now();
+    const cashBefore=ns.getPlayer().money;
     let joined = [], bought = [], failures = [], nearWaitMs = 0, reason = "exhausted-ready-offers";
     const prereqs = new Map(), blocked = new Set();
     const offers = () => {
         const rows = [];
         for (const faction of ns.getPlayer().factions) {
             if (Date.now() >= deadline) break;
+            if(excludedFactions.has(faction))continue;
             try {
                 const rep = ns.singularity.getFactionRep(faction);
                 for (const name of ns.singularity.getAugmentationsFromFaction(faction)) {
                     if (Date.now() >= deadline) break;
+                    if(excludedAugs.has(name))continue;
                     if (!prereqs.has(name)) prereqs.set(name, ns.singularity.getAugmentationPrereq(name));
                     rows.push({ faction, name, rep, requiredRep: ns.singularity.getAugmentationRepReq(name),
                         price: ns.singularity.getAugmentationPrice(name), prereqs: prereqs.get(name) });
@@ -46,6 +56,7 @@ export async function main(ns) {
     try {
         for (const faction of ns.singularity.checkFactionInvitations().slice(0,40)) {
             if (Date.now() >= deadline) break;
+            if(excludedFactions.has(faction))continue;
             try { if (ns.singularity.joinFaction(faction)) joined.push(faction); } catch {}
         }
         let triedWait = false;
@@ -65,7 +76,7 @@ export async function main(ns) {
                 await ns.sleep(0);
                 continue;
             }
-            if (triedWait || deadline - Date.now() < 8000) break;
+            if (phase==="pre-reset" || triedWait || deadline - Date.now() < 8000) break;
             triedWait = true;
             const work = ns.singularity.getCurrentWork();
             if (work?.type !== "FACTION") break;
@@ -96,7 +107,7 @@ export async function main(ns) {
         if (Date.now() >= deadline) reason = "deadline";
         else if (bought.length >= maxPurchases) reason = "purchase-cap";
     } catch (e) { reason = "error: " + String(e); }
-    const result = { event:"intelligence_harvest", phase, reason, completed:!reason.startsWith("error:"), durationMs:Date.now()-started, joined, bought, failures,
+    const result = { event:"intelligence_harvest", phase, reason, completed:!reason.startsWith("error:"), durationMs:Date.now()-started, cashBefore,cashAfter:ns.getPlayer().money, joined, bought, failures,
         nearWaitMs, purchasedUnique:bought.filter(a=>a.name!==NF).length,
         purchasedNeuroFlux:bought.filter(a=>a.name===NF).length,
         estimatedIntelligenceXp:15*bought.length+7.5*joined.length };
