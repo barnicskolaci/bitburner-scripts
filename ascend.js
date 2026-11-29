@@ -127,6 +127,14 @@ export async function main(ns) {
     if (options.reset || options['install-augmentations']) facmanArgs.push('--reset-batch');
     if (options['cashroot-only']) facmanArgs.push('--purchase-mode', 'cashroot-only');
     if (options['skip-staneks-gift']) facmanArgs.push('--ignore-stanek');
+    if(managed){
+        try{
+            const exclusions=JSON.parse(options['sweep-exclusions']);
+            for(const a of exclusions.augs??[])facmanArgs.push("--omit-aug",a.replaceAll(" ","_"));
+            for(const f of exclusions.factions??[])facmanArgs.push("--ignore-faction",f.replaceAll(" ","_"));
+            if(exclusions.augs?.includes("NeuroFlux Governor"))facmanArgs.push("--neuroflux-disabled");
+        }catch(e){options['disable-reset-sweep']=true;log(ns,"WARNING: Invalid sweep exclusions: "+String(e),true,"warning");}
+    }
     if (options['skip-faction-manager-purchase']) {
         log(ns, 'INFO: Skipping faction-manager purchase passes because the caller already bought the intended augmentation batch.', true, 'info');
     } else if(!managed||verifiedStocks?.ok) {

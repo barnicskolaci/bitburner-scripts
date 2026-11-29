@@ -3,7 +3,7 @@ import { liquidateAugmentationStocks } from './helpers.js';
 import { chooseSoaOffer, surplusSoaBudget } from './soa-policy.js';
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
 const faction = "Shadows of Anarchy", pill = "The Red Pill";
-export async function main(ns) {
+export async function main(ns, settleStocks=liquidateAugmentationStocks) {
     const [nodeStart,augStart,donationReserve,externalReserve,requestedDeadline] = ns.args.map(Number);
     const reset=ns.getResetInfo(), deadline=Math.min(requestedDeadline,Date.now()+20000), player=ns.getPlayer();
     const reject=async reason=>{
@@ -34,7 +34,7 @@ export async function main(ns) {
             if(!candidate||Date.now()>=deadline)break;
             if(!liquidation){
                 // Do not liquidate merely to look for opportunities; first prove a ready cash-funded offer.
-                liquidation=await liquidateAugmentationStocks(ns,deadline-1000);
+                liquidation=await settleStocks(ns,deadline-1000);
                 if(!liquidation.ok){reason="stock-"+liquidation.reason;break;}
                 initialBudget=Math.floor(ns.getPlayer().money*.10);
                 continue; // Recheck cash, price, prerequisites and rep after the sale.

@@ -33,6 +33,7 @@ export async function main(ns) {
     const excludedAugs=new Set(exclusions.augs??[]),excludedFactions=new Set(exclusions.factions??[]);
     const started = Date.now();
     const cashBefore=ns.getPlayer().money;
+    const intelligenceActive=reset.currentNode===5||ns.getPlayer().skills.intelligence>0;
     let joined = [], bought = [], failures = [], nearWaitMs = 0, reason = "exhausted-ready-offers";
     const prereqs = new Map(), blocked = new Set();
     const offers = () => {
@@ -110,7 +111,7 @@ export async function main(ns) {
     const result = { event:"intelligence_harvest", phase, reason, completed:!reason.startsWith("error:"), durationMs:Date.now()-started, cashBefore,cashAfter:ns.getPlayer().money, joined, bought, failures,
         nearWaitMs, purchasedUnique:bought.filter(a=>a.name!==NF).length,
         purchasedNeuroFlux:bought.filter(a=>a.name===NF).length,
-        estimatedIntelligenceXp:15*bought.length+7.5*joined.length };
+        estimatedIntelligenceXp:intelligenceActive?15*bought.length+7.5*joined.length:0 };
     await ns.write("/Temp/intelligence-harvest-result.txt",JSON.stringify({...result,nodeStart,augStart:reset.lastAugReset}),"w");
     writeBenchmark(ns,result,"intelligence-harvest",reset);
     ns.print("Intelligence harvest: "+bought.length+" augmentations, "+joined.length+" factions, estimated "+result.estimatedIntelligenceXp+" permanent XP.");

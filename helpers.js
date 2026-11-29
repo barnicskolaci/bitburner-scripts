@@ -1034,12 +1034,13 @@ export function formatTime(ns, milliseconds, milliPrecision) {
 
 // A real augmentation purchase must use settled cash, including small or loss-making positions.
 // Position counts, not estimated liquidation value, determine whether the sale finished.
-export async function liquidateAugmentationStocks(ns, deadline=Date.now()+30000) {
+export async function liquidateAugmentationStocks(ns, deadline=Date.now()+30000, countPositions=null) {
     const result={ok:false,reason:"not-attempted",before:null,after:null,pid:0};
-    const count=()=>getNsDataThroughFile(ns,
+    const count=countPositions??(()=>getNsDataThroughFile(ns,
         'ns.stock.hasTixApiAccess() ? ns.stock.getSymbols().filter(s => { const p=ns.stock.getPosition(s); return p[0]>0 || p[2]>0; }).length : 0',
-        '/Temp/augmentation-stock-position-count-v1.txt',[],false,2,50,true);
+        '/Temp/augmentation-stock-position-count-v1-'+ns.pid+'.txt',[],false,2,50,true));
     try {
+        if(Date.now()>=deadline){result.reason="deadline";return result;}
         const pause="/Temp/stockmaster-liquidation-pause.txt";
         await ns.write(pause,String(Math.max(Number(ns.read(pause))||0,deadline+60000)),"w");
         result.before=await count();
@@ -1051,8 +1052,8 @@ export async function liquidateAugmentationStocks(ns, deadline=Date.now()+30000)
         while(ns.isRunning(result.pid)&&Date.now()<deadline)await ns.sleep(100);
         if(ns.isRunning(result.pid)){ns.kill(result.pid);result.reason="liquidator-timeout";return result;}
         result.after=await count();
-        result.ok=result.after===0;
-        result.reason=result.ok?"liquidated":"positions-remain-or-unverified";
+        result.ok=result.after===0&&Date.now()<deadline;
+        result.reason=result.ok?"liquidated":Date.now()>=deadline?"deadline":"positions-remain-or-unverified";
     }catch(e){result.reason="liquidation-error";result.error=String(e);}
     finally{if(result.pid&&ns.isRunning(result.pid))ns.kill(result.pid);}
     return result;

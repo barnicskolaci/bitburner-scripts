@@ -84,6 +84,7 @@ let printToTerminal, ignorePlayerData;
 let _ns; // Used to avoid passing ns to functions that don't need it except for some logs.
 let currentResetInfo = (/**@returns{ResetInfo}*/() => null)();
 let installBatchTopUpStatus = [];
+let explicitNoNeuroFlux=false;
 
 // Record only already-observed purchase outcomes; never affect spending policy.
 function benchmarkPurchase(ns, event, fields) {
@@ -310,6 +311,7 @@ export async function main(ns) {
     ns.disableLog('disableLog');
     const runOptions = getConfiguration(ns, argsSchema);
     if (!runOptions || await instanceCount(ns) > 1) return; // Prevent multiple instances of this script from being started, even with different args.
+    explicitNoNeuroFlux=runOptions['neuroflux-disabled']||runOptions['purchase-mode']==="no-neuroflux";
     if (!applyPurchaseMode(ns, runOptions)) return;
     options = runOptions; // We don't set the global "options" until we're sure this is the only running instance
     _ns = ns;
@@ -1232,7 +1234,7 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
         const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
         if(options['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
             ascendArgs.push("--disable-reset-sweep");
-        if(options['neuroflux-disabled']&&options['purchase-mode']!=="no-neuroflux")exclusions.push(strNF);
+        if(explicitNoNeuroFlux)exclusions.push(strNF);
         ascendArgs.push("--sweep-exclusions",JSON.stringify({augs:exclusions,factions:options['ignore-faction'].map(f=>f.replaceAll("_"," "))}));
     }
     if (summary.pendingAugInclNfCount == 0)
@@ -1418,6 +1420,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             log(ns, `INFO: Daedalus favour reset: estimated ${formatDuration(plan.resetMs)} vs ${formatDuration(plan.grindMs)} continuing to grind.`, true);
             ns.spawn(getFilePath("ascend.js"), { threads: 1, spawnDelay: 1000 },
                 "--reset", "--allow-soft-reset", "--spend-all-before-install", "--managed-reset-sweep",
+                "--sweep-exclusions", JSON.stringify({augs:[...options['omit-aug'].map(a=>a.replaceAll("_"," ")),...(explicitNoNeuroFlux?[strNF]:[])],
+                    factions:options['ignore-faction'].map(f=>f.replaceAll("_"," "))}),
                 "--on-reset-script", options["on-reset-script"]);
             return { status: "Daedalus donation unlock reset requested.", installing: true };
         }
@@ -2496,12 +2500,13 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
     const ordinary=usesDaedalusVictoryPriority(bitNode);
     const deferTopUps=ordinary&&(options['manage-installs']||options['reset-batch'])&&
         !["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    let settled=false;
     if(ordinary&&purchaseableAugs.length>0){
         const liquidation=await liquidateAugmentationStocks(ns);
         benchmarkPurchase(ns,"augmentation_stock_liquidation",liquidation);
         if(!liquidation.ok)return log(ns,"WARNING: Augmentation purchase deferred: "+liquidation.reason,true,"warning");
         playerData=await getPlayerInfo(ns);
-        stockValue=0;
+        stockValue=0;settled=true;
     }
     const victoryOnly = options['manage-installs'] && usesDaedalusVictoryPriority(bitNode) &&
         !installedAugmentations.includes(augTRP) &&
@@ -2532,7 +2537,6 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
             }catch(e){benchmarkPurchase(ns,"reset_home_ram_evaluation",{reason:"error",error:String(e)});}
         }
         if(!victoryOnly)appendAffordableConcreteAugsForInstallBatch(ns);
-        if(!options['manage-installs']&&!options['reset-batch'])appendAffordableNeuroFluxForInstallBatch(ns);
     } else if (!victoryOnly) {
         const leftoverPolicy = isNeuroFluxLeftoverPolicy(bitNode) && (options['manage-installs'] || options['reset-batch']);
         // Rebuild the NF tail after all concrete top-ups; never let planned NF consume their budget.
@@ -2551,6 +2555,12 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
                 estimatedFactionRepMultiplier:Math.pow(augmentationData[strNF]?.stats?.faction_rep || 1,nf)
             });
         }
+    }
+    if(ordinary&&!settled&&purchaseableAugs.length>0){
+        const liquidation=await liquidateAugmentationStocks(ns);
+        benchmarkPurchase(ns,"augmentation_stock_liquidation",liquidation);
+        if(!liquidation.ok)return log(ns,"WARNING: Augmentation purchase deferred: "+liquidation.reason,true,"warning");
+        playerData=await getPlayerInfo(ns);stockValue=0;
     }
     purchaseableAugs = normalizePurchaseOrderPrereqs(ns, purchaseableAugs, 'final purchase order', printToTerminal);
     let [purchaseCosts, totalRepCost, totalAugCost] = computeCosts(purchaseableAugs);
