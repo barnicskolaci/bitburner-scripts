@@ -5,6 +5,7 @@ import {
     formatMoney, formatDuration, formatRam, getErrorInfo, tail, jsonReplacer, scanAllServers
 } from './helpers.js'
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
+import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, returnToTerminal } from './ui-idle.js';
 
 const autopilotVersion = "2026-11-28-idle-terminal.1";
@@ -194,6 +195,7 @@ export async function main(ns) {
     let ranCasino = false; // Flag to indicate whether we've finished the casino bootstrap for this reset.
     let alreadyJoinedDaedalus = false, autoJoinDaedalusUnavailable = false, reservingMoneyForDaedalus = false, disableStockmasterForDaedalus = false; // Flags to indicate that we should be keeping 100b cash on hand to earn an invite to Daedalus
     let prioritizeHackForDaedalus = false, prioritizeHackForWd = false;
+    let lastDaedalusJoinAttempt = 0;
     let lastScriptsCheck = 0; // Last time we got a listing of all running scripts
     let homeRam = 0; // Amount of RAM on the home server, last we checked
     let killScripts = []; // A list of scripts flagged to be restarted due to changes in priority
@@ -758,8 +760,9 @@ export async function main(ns) {
      * @param {NS} ns
      * @param {Player} player **/
     async function checkOnDaedalusStatus(ns, player, stocksValue) {
-        // Early exit conditions, if we Daedalus is not (or is no longer) a concern for this reset
-        if (alreadyJoinedDaedalus || (autoJoinDaedalusUnavailable && !player.factions.includes("Daedalus"))) {
+        const ordinaryDaedalus = usesDaedalusVictoryPriority(resetInfo.currentNode);
+        // The ordinary route reevaluates the installed count, including grafts, rather than latching an old failure.
+        if (alreadyJoinedDaedalus || (!ordinaryDaedalus && autoJoinDaedalusUnavailable && !player.factions.includes("Daedalus"))) {
             prioritizeHackForDaedalus = false;
             return;
         }
@@ -770,7 +773,7 @@ export async function main(ns) {
             return alreadyJoinedDaedalus = true; // Set up an early exit condition for future checks
         }
         // See if we even have enough augmentations to attempt to join Daedalus (once we have a count of our augmentations)
-        if (!player.factions.includes("Daedalus") && playerInstalledAugCount !== null && playerInstalledAugCount < bitNodeMults.DaedalusAugsRequirement) {
+        if (!ordinaryDaedalus && !player.factions.includes("Daedalus") && playerInstalledAugCount !== null && playerInstalledAugCount < bitNodeMults.DaedalusAugsRequirement) {
             prioritizeHackForDaedalus = false;
             if (!(10 in unlockedSFs))
                 autoJoinDaedalusUnavailable = true; // Won't be able to unlock daedalus this ascend if we can't graft augs and have to install for them
@@ -798,6 +801,38 @@ export async function main(ns) {
                     `Restarting daemon.js so managed faction work immediately re-assesses priorities.`, false, 'success');
                 killScripts.push("daemon.js"); // Schedule this to be killed (will be restarted) on the next script loop.
                 lastScriptsCheck = 0; // Reset cooldown on checking whether any changes need to be made to running scripts
+            }
+            return;
+        }
+        if (ordinaryDaedalus) {
+            const liveOwned = ns.getResetInfo().ownedAugs;
+            const installed = liveOwned instanceof Map ? liveOwned.size : playerInstalledAugCount;
+            const plan = evaluateDaedalusEligibility({ installed, required: bitNodeMults.DaedalusAugsRequirement,
+                skills: player.skills, cash: player.money, stocks: stocksValue });
+            const wasReserving = reservingMoneyForDaedalus, wasXp = prioritizeHackForDaedalus;
+            reservingMoneyForDaedalus = singularityAvailable && ["join", "liquidate"].includes(plan.action);
+            prioritizeHackForDaedalus = singularityAvailable && plan.action === "hack-xp";
+            disableStockmasterForDaedalus = reservingMoneyForDaedalus;
+            if (wasReserving !== reservingMoneyForDaedalus || wasXp !== prioritizeHackForDaedalus) {
+                lastScriptsCheck = 0;
+                lastFactionManagerRefresh = 0;
+            }
+            benchmarkAppend(ns, "daedalus_eligibility_evaluation", {
+                installed, required: bitNodeMults.DaedalusAugsRequirement, cash: player.money, stocks: stocksValue,
+                hacking: player.skills.hacking, combat: ["strength","defense","dexterity","agility"].map(k => player.skills[k]),
+                ...plan, singularityAvailable
+            });
+            if (!singularityAvailable) {
+                if (["join", "liquidate"].includes(plan.action))
+                    log_once(ns, "Daedalus count and skills are ready; obtain $100b cash and accept the invitation manually.", true, "info");
+                return;
+            }
+            if (plan.action === "liquidate") forceStockLiquidation = true;
+            if (plan.action === "join" && Date.now() - lastDaedalusJoinAttempt >= 10000) {
+                lastDaedalusJoinAttempt = Date.now();
+                try {
+                    await getNsDataThroughFile(ns, 'ns.singularity.joinFaction(ns.args[0])', null, ["Daedalus"]);
+                } catch {} // Retry on a later pass; the invite may not have been generated yet.
             }
             return;
         }
@@ -1717,8 +1752,9 @@ export async function main(ns) {
     function manageReservedMoney(ns, player, stocksValue) {
         if (resetInfo.currentNode == 8)
             return writeReserveForTarget(ns, 0, 0);
-        if (reservingMoneyForDaedalus) // Reserve 100b to get the daedalus invite
-            return writeReserveForTarget(ns, 100E9, stocksValue);
+        if (reservingMoneyForDaedalus) // The invite needs actual cash; protect it while liquidating/joining.
+            return usesDaedalusVictoryPriority(resetInfo.currentNode) ? writeCashReserve(ns, 100E9) :
+                writeReserveForTarget(ns, 100E9, stocksValue);
         if (resetInfo.currentNode == 10 && bn10SleevesIncomplete && Number.isFinite(bn10SleeveReserve) && bn10SleeveReserve > 0) {
             return writeReserveForTarget(ns, bn10SleeveReserve, stocksValue);
         }

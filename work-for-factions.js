@@ -4,6 +4,7 @@ import {
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { reputationForFavor } from './favor-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
 import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks } from './company-policy.js';
@@ -934,6 +935,24 @@ async function earnFactionInvite(ns, factionName) {
     if (invitations.includes(factionName))
         return await tryJoinFaction(ns, factionName);
 
+    // Avoid spending focus on impossible Daedalus invitations while useful augs remain uninstalled.
+    if (factionName === "Daedalus" && usesDaedalusVictoryPriority(currentBitnode) && !hasRedPillPurchased) {
+        let installed = null;
+        try {
+            installed = await getNsDataThroughFile(ns,
+                '(() => { const m=ns.getResetInfo().ownedAugs; return m instanceof Map ? m.size : new Set(ns.singularity.getOwnedAugmentations()).size; })()',
+                '/Temp/work-for-factions-daedalus-count-v2.txt');
+        } catch {}
+        const plan = evaluateDaedalusEligibility({ installed, required: bitNodeMults.DaedalusAugsRequirement,
+            skills: player.skills, cash: player.money });
+        if (plan.action === "augmentations")
+            return deferFactionInvite(ns, factionName, "Daedalus: " + plan.missing +
+                " more installed augmentations needed; continuing other faction work.");
+        if (plan.action === "join")
+            return await waitForFactionInvite(ns, factionName);
+        // The normal money gate below records the cash shortfall for existing money-infiltration fallback.
+    }
+
     // Can't join certain factions for various reasons
     let reasonPrefix = `Cannot join faction "${factionName}" because`;
     let precludingFaction;
@@ -957,7 +976,7 @@ async function earnFactionInvite(ns, factionName) {
     const physicalStats = ["strength", "defense", "dexterity", "agility"];
     // Check which stats need to be trained up
     requirement = requiredCombatByFaction[factionName];
-    let deficientStats = !requirement ? [] : physicalStats.map(stat => ({ stat, value: player.skills[stat] })).filter(stat => stat.value < requirement);
+    let deficientStats = !requirement || (factionName === "Daedalus" && player.skills.hacking >= 2500) ? [] : physicalStats.map(stat => ({ stat, value: player.skills[stat] })).filter(stat => stat.value < requirement);
     const hackHeuristic = classHeuristic(player, 'hacking');
     const crimeHeuristics = Object.fromEntries(physicalStats.map(s => [s, crimeHeuristic(player, s)]));
     // Hash for special-case factions (just 'Daedalus' for now) requiring *either* hacking *or* combat
@@ -1038,7 +1057,8 @@ async function earnFactionInvite(ns, factionName) {
     requirement = Math.max(serverReqHackingLevel, requiredHackByFaction[factionName] || 0)
     if (requirement && player.skills.hacking < requirement &&
         // Special case (Daedalus): Don't grind for hack requirement if we previously did a grind for the physical requirements
-        !(reqHackingOrCombat.includes(factionName) && workedForInvite)) {
+        !(reqHackingOrCombat.includes(factionName) && (workedForInvite ||
+            (factionName === "Daedalus" && physicalStats.every(stat => player.skills[stat] >= 1500))))) {
         const em = requirement / options['training-stat-per-multi-threshold'];
         if (options['no-studying'])
             return deferFactionInvite(ns, factionName, `${reasonPrefix} you have insufficient hack level. Need: ${requirement}, ` +

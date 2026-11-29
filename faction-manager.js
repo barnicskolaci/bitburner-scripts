@@ -1,5 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { evaluateEarlyCycle } from './early-cycle-policy.js';
+import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
 import {
@@ -577,6 +578,7 @@ function readInstallState(ns, resetInfo) {
         installCountdownResets: Number(state.installCountdownResets) || 0,
         reservedPurchase: Number(state.reservedPurchase) || 0,
         lastBn8TrpPurchaseAttempt: Number(state.lastBn8TrpPurchaseAttempt) || 0,
+        daedalusXpHoldDeadline: Number(state.daedalusXpHoldDeadline) || 0,
         companyResetHold: state.companyResetHold && Number.isFinite(state.companyResetHold.deadline) &&
             Number.isFinite(state.companyResetHold.startedAt) ? state.companyResetHold : null,
     };
@@ -1458,9 +1460,43 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             .filter(a => a !== strNF && !status.installed_augs.includes(a))
     );
 
+    // A batch that closes the actual invitation count gate is more valuable than ordinary batching.
+    const countRoute = progressionOrdinary && usesDaedalusVictoryPriority(bitNode) &&
+        !!trp && !playerData.factions.includes("Daedalus") && !installTargetReady;
+    const requiredCount = bitNodeMults.DaedalusAugsRequirement;
+    const eligibility = evaluateDaedalusEligibility({
+        installed: new Set(status.installed_augs).size, required: requiredCount,
+        skills: playerData.skills, cash: playerData.money, stocks: stockValue
+    });
+    const countCrossing = countRoute ? daedalusCountCrossing({
+        installedNames: status.installed_augs, pendingNames: [...progressionPending], required: requiredCount
+    }) : 0;
+    if (countRoute && ["join", "liquidate"].includes(eligibility.action)) {
+        state.reservedPurchase = 0;
+        state.installCountdown = 0;
+        writeInstallState(ns, state);
+        return { status: "[DAEDALUS ELIGIBILITY] Count and skills ready; preserving cycle for cash/invitation." };
+    }
+
+    if (countRoute) {
+        const xpHold = evaluateDaedalusXpHold({ now: Date.now(), priorDeadline: state.daedalusXpHoldDeadline,
+            action: eligibility.action, pendingUnique: progressionPending.size });
+        if (xpHold.deadline !== state.daedalusXpHoldDeadline) {
+            state.daedalusXpHoldDeadline = xpHold.deadline;
+            writeInstallState(ns, state);
+        }
+        if (xpHold.hold) {
+            state.reservedPurchase = 0;
+            state.installCountdown = 0;
+            writeInstallState(ns, state);
+            return { status: "[DAEDALUS ELIGIBILITY] Bounded XP rush: " + playerData.skills.hacking +
+                "/2500 hacking; reset protection expires in " + formatDuration(xpHold.deadline - Date.now()) + "." };
+        }
+    }
+
     // Keep specialist routes, gang batching, explicit priority installs and established economies unchanged.
     const earlyInput = {
-        eligible: progressionOrdinary && usesDaedalusVictoryPriority(bitNode) &&
+        eligible: !countCrossing && progressionOrdinary && usesDaedalusVictoryPriority(bitNode) &&
             !options['disable-early-cycle-policy'] && !options['player-in-gang'] && !installTargetReady &&
             !options['reserving-money-for-daedalus'] && !playerData.factions.includes("Daedalus"),
         installedUnique: new Set(status.installed_augs.filter(a => a !== strNF)).size,
@@ -1487,9 +1523,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const legacyForceDue = progressionOrdinary &&
         Date.now() - resetInfo.lastAugReset >= 60 * 60000 &&
         progressionPending.size >= 4;
-    const forcedInstallMin = earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null;
+    const forcedInstallMin = countCrossing || (earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null);
     const progressionForceDue = forcedInstallMin !== null;
-    const earlyInstallReason = earlyCycle.decision === "install"
+    const earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
+        new Set(status.installed_augs).size + "/" + requiredCount + "); installing without normal batch delay."
+        : earlyCycle.decision === "install"
         ? "[EARLY CYCLE] " + progressionPending.size + " unique augmentations ready; timed minimum " +
             forcedInstallMin + " after " + formatDuration(earlyInput.ageMs) + "."
         : legacyForceDue
@@ -1671,7 +1709,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         writeInstallState(ns, state);
         return { status: resetStatus, install_countdown: state.installCountdown };
     }
-    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady);
+    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0);
     if (companyHoldReason) {
         // Keep the selected augmentation budget reserved, but keep all normal progression running.
         state.reservedPurchase = finalTotalCost;
@@ -1686,6 +1724,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         if (!purchaseSucceeded)
             return { status: `Augmentation purchase batch failed or was only partially purchased. Not installing; faction-manager will retry after the next refresh.` };
     }
+    if (countCrossing && new Set(ownedAugmentations).size < requiredCount)
+        return { status: "[DAEDALUS ELIGIBILITY] Purchased batch did not reach the count gate; retrying later." };
     if (progressionForceDue) {
         const actual = new Set(ownedAugmentations.filter(a =>
             a !== strNF && !installedAugmentations.includes(a)));
