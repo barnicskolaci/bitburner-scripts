@@ -1,7 +1,7 @@
 import { writeBenchmark } from '../benchmark-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } from '../helpers.js'
-import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase } from '../infrastructure-policy.js';
+import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from '../infrastructure-policy.js';
 
 const max_ram = 2 ** 30;
 const argsSchema = [
@@ -65,6 +65,8 @@ export async function main(ns) {
             }
         }
     }
+    // Core ROI is independent of whether the next RAM doubling passes its gate.
+    if(options['roi-gate']&&await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record}))return;
     // Quickly buy as many upgrades as we can within the budget
     do {
         const cost = await getNsDataThroughFile(ns, `ns.singularity.getUpgradeHomeRamCost()`);

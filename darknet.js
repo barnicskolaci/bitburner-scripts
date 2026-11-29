@@ -69,7 +69,8 @@ export async function main(ns) {
             await ns.scp(worker, darkweb, "home");
             if (phishingWorker && ns.fileExists(phishingWorker, "home")) await ns.scp(phishingWorker, darkweb, "home");
             if (!options["disable-migration"] && ns.fileExists(migrationWorker, "home")) await ns.scp(migrationWorker, darkweb, "home");
-            if (!options["disable-stock-promotion"] && ns.fileExists(stockWorker, "home")) await ns.scp(stockWorker, darkweb, "home");
+            if (!options["disable-stock-promotion"] && ns.fileExists(stockWorker, "home"))
+                await ns.scp([stockWorker,"stock-influence-policy.js"], darkweb, "home");
             if (stormWorker && ns.fileExists(stormWorker, "home")) await ns.scp(stormWorker, darkweb, "home");
             if (stasis && ns.fileExists(stasis, "home")) await ns.scp(stasis, darkweb, "home");
             if(!options["legacy-resource-allocation"]&&ns.fileExists("share-home-worker.js","home"))await ns.scp("share-home-worker.js",darkweb,"home");

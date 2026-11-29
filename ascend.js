@@ -6,7 +6,7 @@ import {
 import { liquidateAugmentationStocks } from './helpers.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
-import { checkResetHomeRam, markInfrastructurePurchase } from './infrastructure-policy.js';
+import { checkResetHomeRam, markInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
 
 const argsSchema = [
@@ -171,6 +171,7 @@ export async function main(ns) {
                 record("home_ram_upgrade",{phase:"after-core-batch",previousRam:homeRam,ram:homeRam*2,cost});
             }
         }catch(e){record("reset_home_ram_evaluation",{reason:"error",error:String(e)});}
+        await tryUpgradeHomeCore(ns,getNsDataThroughFile,{resetMode:true,record:(event,fields)=>record(event,{phase:"before-final-sweep",...fields})});
         if(!options['disable-reset-sweep']&&verifiedStocks?.ok){
             const deadline=Date.now()+45000;
             const pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),

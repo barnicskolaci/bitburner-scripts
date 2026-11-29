@@ -11,7 +11,7 @@ export function classifyInfrastructureWorker(p) {
     return null;
 }
 export function measureInfrastructureUsage(hosts,costs) {
-    let networkRam=0, productiveRam=0,xpRam=0,actualUsedRam=0,homeProductiveRam=0,homeCapacity=0;
+    let networkRam=0, productiveRam=0,xpRam=0,actualUsedRam=0,homeProductiveRam=0,homeCapacity=0,homeWeakenRam=0,homeGrowRam=0;
     for(const h of hosts){
         const capacity=Math.max(0,h.capacity),used=Math.max(0,h.used);
         let productive=0,xp=0;
@@ -20,7 +20,11 @@ export function measureInfrastructureUsage(hosts,costs) {
             const name=String(p.filename).split("/").pop();
             const cost=costs[name];
             if(!kind||!Number.isFinite(cost)||cost<=0||!Number.isFinite(p.threads)||p.threads<=0)continue;
-            if(kind==="money")productive+=cost*p.threads;else xp+=cost*p.threads;
+            if(kind==="money"){
+                productive+=cost*p.threads;
+                if(h.name==="home"&&name==="weak-target.js")homeWeakenRam+=cost*p.threads;
+                if(h.name==="home"&&name==="grow-target.js")homeGrowRam+=cost*p.threads;
+            }else xp+=cost*p.threads;
         }
         productive=Math.min(capacity,used,productive);
         xp=Math.min(Math.max(0,used-productive),xp);
@@ -28,6 +32,7 @@ export function measureInfrastructureUsage(hosts,costs) {
         if(h.name==="home"){homeProductiveRam=productive;homeCapacity=capacity;}
     }
     return {networkRam,productiveRam,xpRam,actualUsedRam,homeProductiveRam,homeCapacity,
+        homeWeakenRam:Math.min(homeWeakenRam,homeProductiveRam),homeGrowRam:Math.min(homeGrowRam,homeProductiveRam),
         productiveUtilization:networkRam>0?productiveRam/networkRam:0};
 }
 export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurchase, cost, addedRam, cash, reserve, homeRam, networkRam}) {
@@ -68,7 +73,7 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
 export function observeInfrastructure(previous,s) {
     const comparable=previous?.augStart===s.augStart&&previous?.nodeStart===s.nodeStart&&
         previous?.mode===s.mode&&previous?.pid===s.pid&&previous?.homeRam===s.homeRam&&
-        previous?.networkRam===s.networkRam&&s.ts-previous.ts>=45000&&s.ts-previous.ts<=150000;
+        previous?.networkRam===s.networkRam&&previous?.homeCores===s.homeCores&&s.ts-previous.ts>=45000&&s.ts-previous.ts<=150000;
     const incomeRate=comparable&&Number.isFinite(s.hackingIncome)&&Number.isFinite(previous.hackingIncome)&&
         s.hackingIncome>=previous.hackingIncome?(s.hackingIncome-previous.hackingIncome)*1000/(s.ts-previous.ts):null;
     const conservativeIncomeRate=Number.isFinite(incomeRate)&&comparable&&Number.isFinite(previous.incomeRate)?
@@ -139,4 +144,56 @@ export function evaluateResetHomeRam({cash,protectedCost=0,cost,homeRam,reset,sn
 export function checkResetHomeRam(ns,inputs) {
     return evaluateResetHomeRam({...inputs,reset:ns.getResetInfo(),now:Date.now(),
         snapshot:readJson(ns,infrastructureSnapshotFile),lastPurchase:readJson(ns,infrastructurePurchaseFile)});
+}
+
+export function homeWeakThreads(threads,cores){
+    if(!Number.isSafeInteger(threads)||threads<1||!Number.isFinite(cores)||cores<1)return threads;
+    return Math.max(1,Math.ceil(threads/(1+(cores-1)/16)));
+}
+const corePurchaseFile="/Temp/home-core-last-purchase.txt";
+export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snapshot:s,reset,now,lastCore}){
+    const out={allow:false,reason:null,cores,cost,homeWeakenRam:s?.homeWeakenRam??null,homeGrowRam:s?.homeGrowRam??null,
+        estimatedRamSaved:null,estimatedExtraIncome:null,paybackMs:null};
+    const deny=reason=>({...out,reason});
+    if(![cash,reserve,protectedCost,cost,cores].every(Number.isFinite)||cost<=0||cores<1||cores>=8)return deny("invalid-or-max-core");
+    const surplus=cash-Math.max(0,reserve,protectedCost);
+    if(surplus<cost)return deny("protected-cash");
+    if(lastCore?.nodeStart===reset.lastNodeReset&&lastCore?.augStart===reset.lastAugReset&&now-lastCore.ts<120000)return deny("recent-core-upgrade");
+    if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||!Number.isFinite(s.ts)||now<s.ts||now-s.ts>150000||s.homeCores!==cores)
+        return deny("stale-or-mismatched-sample");
+    if(s.mode==="xp"||!(s.homeWeakenRam>0)||!(s.networkRam>0))return deny("no-measured-home-weaken-work");
+    const income=s.conservativeIncomeRate;
+    if(!(Number.isFinite(income)&&income>0))return deny("no-stable-hacking-income");
+    // Only credit weaken capacity we actually reduce, not speculative grow speedup.
+    out.estimatedRamSaved=s.homeWeakenRam/(cores+16);
+    out.estimatedExtraIncome=.5*income*out.estimatedRamSaved/s.networkRam;
+    out.paybackMs=1000*cost/out.estimatedExtraIncome;
+    if(cost>.05*surplus)return deny("cash-fraction-limit");
+    if(out.paybackMs>3600000)return deny("payback-too-long");
+    return {...out,allow:true,reason:"estimated-core-payback-acceptable"};
+}
+export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,resetMode=false,record=()=>{}}={}){
+    let locked=false;
+    try{
+        const reset=ns.getResetInfo(),now=Date.now(),s=readJson(ns,infrastructureSnapshotFile),lastCore=readJson(ns,corePurchaseFile);
+        const current=await query(ns,'[ns.getServer("home").cpuCores,ns.singularity.getUpgradeHomeCoresCost()]');
+        const [cores,cost]=current;
+        const evaluate=()=>evaluateHomeCore({cash:ns.getServerMoneyAvailable("home"),reserve:resetMode?reserve:progressionReserve({
+            existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
+            goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore});
+        let decision=evaluate();
+        record("home_core_evaluation",decision);
+        if(!decision.allow)return false;
+        locked=await claimInfrastructurePurchase(ns);
+        if(!locked)return false;
+        decision=evaluate();
+        if(!decision.allow)return false;
+        // Recheck live count and quote before buying; no extra cost beyond the approved amount.
+        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.singularity.upgradeHomeCores()',null,[cores,cost]);
+        if(!success){record("home_core_evaluation",{...decision,allow:false,reason:"purchase-failed"});return false;}
+        await ns.write(corePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cores:cores+1,cost}),"w");
+        record("home_core_upgrade",{...decision,previousCores:cores,cores:cores+1});
+        return true;
+    }catch(e){record("home_core_evaluation",{reason:"error",error:String(e)});return false;}
+    finally{if(locked)releaseInfrastructurePurchase(ns);}
 }

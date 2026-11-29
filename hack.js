@@ -7,7 +7,8 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
+import { stockPositionFile, darknetStockStatusFile, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -26,6 +27,7 @@ const argsSchema = [
     ['money-focus-initial-batches', 400], // Limit the initial per-target burst; the rolling top-up fills the remaining lookahead gradually.
     ['money-focus-max-top-up-batches-per-target', 50], // Bound each target's refill work per coordinator pass.
     ['money-focus-spare-xp-utilization', 0.90], // Fill otherwise-idle RAM with harmless weaken XP after all money pipelines are healthy.
+    ['disable-stock-influence', false],
     ['preserve-hacknet-servers', false], // Keep Hacknet server RAM unused to preserve hash production, even in --money-focus.
 
     ['reserved-ram', 32], // Keep this much home RAM free when scheduling hack/grow/weaken cycles on home.
@@ -104,6 +106,8 @@ export async function main(ns) {
     let moneyFocusMinBatches = 1;
     let moneyFocusInitialBatches = 1;
     let moneyFocusMaxTopUpBatchesPerTarget = 1;
+    let stockPositions=[],homeCoreCount=1;
+    let influenceScheduled={grow:0,hack:0,byTarget:{}},homeWeakThreadsSaved=0;
     let moneyFocusSpareXpUtilization = 0;
     let moneyFocusSpareXpEffectiveUtilization = 0;
     let moneyFocusSpareXpSafeCeiling = 0;
@@ -555,6 +559,8 @@ export async function main(ns) {
                 await getPlayerInfo(ns); // Force an update of _cachedPlayerInfo               
                 // For early players, change behaviour slightly
                 const homeRam = homeServer.totalRam(true);
+                stockPositions=options['disable-stock-influence']||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
+                    []:parseStockPositions(ns.read(stockPositionFile));
                 let targetingOrder = await getAllServersByTargetOrder(homeRam); // Sort the targets in the order we should prioritize spending RAM on them
 
                 if (!(4 in dictSourceFiles) && homeRam < 64) {
@@ -826,12 +832,13 @@ export async function main(ns) {
                         });
                         const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
                         const usage=measureInfrastructureUsage(hosts,costs);
+                        try{homeCoreCount=Math.max(1,Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores'))||1);}catch{}
                         const pressure=usage.productiveUtilization>=0.85&&
                             (failed.length>0||preppedButNotTargeting.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled);
                         const sample=observeInfrastructure(previousInfrastructureSample,{
                             ts:lastEconomyBenchmark,nodeStart:benchmarkResetInfo?.lastNodeReset,
                             augStart:benchmarkResetInfo?.lastAugReset,pid:ns.pid,mode,
-                            ...usage,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||
+                            ...usage,homeCores:homeCoreCount,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||
                                 hosts.some(x=>/^hacknet-(node|server)-/.test(x.name)&&x.used>0)).reduce((t,h)=>t+h.physical,0),
                             availableRam:network.totalFreeRam,homeRam:ns.getServerMaxRam("home"),pressure,
                             hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking??0
@@ -855,6 +862,9 @@ export async function main(ns) {
                             queueDelay, loopInterval, maxStealPercentage, homeReservedRam,
                             availableRam: network.totalFreeRam,
                             infrastructure: previousInfrastructureSample,
+                            stockInfluence:{held:stockPositions.map(p=>({symbol:p.symbol,server:p.server,position:p.position,value:p.value,forecast:p.forecast})),
+                                submittedThreads:influenceScheduled,darknet:(()=>{try{return JSON.parse(ns.read(darknetStockStatusFile)||"null");}catch{return null;}})()},
+                            homeWeakThreadsSaved,
                             maxPossibleTargets, preppedButNotTargeting: preppedButNotTargeting.length,
                             cantHack: cantHack.length, prePrepping: cantHackButPrepping.length,
                             unrooted: notRooted.length, inefficientTargets: inefficientMoneyTargets.length,
@@ -962,6 +972,7 @@ export async function main(ns) {
         // The "GetServer" object result is used with the formulas API (due to type checking that the parameter is a valid "server" instance)
         // TODO: There is now a "ns.formulas.mockServer()" function that we can switch to
         dictInitialServerInfos = await getServersDict(ns, 'getServer', targetServerNames);
+        homeCoreCount=Math.max(1,dictInitialServerInfos.home?.cpuCores??1);
         // Also immediately retrieve the data which is occasionally updated
         await updateCachedServerData(ns);
         await refreshDynamicServerData(ns);
@@ -1453,13 +1464,13 @@ export async function main(ns) {
             `\n  Weak2- End: ${formatDateTime(schedule.secondWeakenEnd)}  Start: ${formatDateTime(schedule.secondWeakenStart)}  Time: ${formatDuration(currentTarget.timeToWeaken())}`);
 
     /** Produce additional args based on the hack tool name and command line flags set */
-    function getFlagsArgs(toolName, target, allowLooping = true, overrideSilentMisfires = undefined) {
+    function getFlagsArgs(toolName, target, allowLooping = true, overrideSilentMisfires = undefined, influence=true) {
         const args = []
         const silentMisfires = options['silent-misfires'] ||
             // Must disable misfire alerts in BNs where hack income is disabled because the money gained will always return 0
             (toolName == "hack" && (bitNodeMults.ScriptHackMoneyGain * bitNodeMults.ScriptHackMoney == 0));
         if (["hack", "grow"].includes(toolName))
-            args.push(0); // Preserve remote arg position used by older grow/hack workers.
+            args.push(influence&&!xpOnly&&!loopingMode&&stockDirection(stockPositions,target,toolName)?1:0);
         args.push(overrideSilentMisfires ?? (silentMisfires ? 1 : 0)); // Optional arg to disable toast warnings about e.g. a failed hack or early grow/weaken
         args.push(allowLooping && loopingMode ? 1 : 0); // Argument to indicate whether the cycle should loop perpetually
         return args;
@@ -1627,6 +1638,17 @@ export async function main(ns) {
         let targetServer = null;
         let remainingThreads = threads;
         let splitThreads = false;
+        // Only scale a whole, finite money/prep weaken job on home. XP uses real threads,
+        // and grow's additive money term prevents a naive core division.
+        const tag=String(args?.[3]??"");
+        const canScale=tool.shortName==="weak"&&!preferredServerName&&Number.isSafeInteger(threads)&&threads>0&&
+            (tag==="prep"||tag.startsWith("Batch "));
+        const scaled=canScale?homeWeakThreads(threads,homeCoreCount):threads;
+        const homeCandidate=rootedServersByFreeRam.find(s=>s.name==="home");
+        if(scaled<threads&&homeCandidate&&computeMaxThreads(homeCandidate)>=scaled){
+            const pid=await exec(ns,tool.name,"home",{threads:scaled,temporary:(tool.runOptions.temporary??true)},...(args||[]));
+            if(pid){homeWeakThreadsSaved+=threads-scaled;return true;}
+        }
         for (let i = 0; i < rootedServersByFreeRam.length && remainingThreads > 0; i++) {
             targetServer = rootedServersByFreeRam[i];
             const maxThreadsHere = Math.min(remainingThreads, computeMaxThreads(targetServer));
@@ -1667,6 +1689,11 @@ export async function main(ns) {
             if (pid == 0) {
                 log(ns, `ERROR: Failed to exec ${tool.name} on server ${targetServer.name} with ${maxThreadsHere} threads`, false, 'error');
                 return false;
+            }
+            if((tool.shortName==="hack"||tool.shortName==="grow")&&args?.[4]){
+                influenceScheduled[tool.shortName]+=maxThreadsHere;
+                const target=String(args[0]),row=influenceScheduled.byTarget[target]??={grow:0,hack:0};
+                row[tool.shortName]+=maxThreadsHere;
             }
             // Decrement the threads that have been successfully scheduled
             remainingThreads -= maxThreadsHere;
@@ -2010,7 +2037,7 @@ export async function main(ns) {
             // Schedule the FarmXP threads first, ensuring that they are not split (if they our split, our hack threads above 'effectiveHackThreads' lose their free ride)
             let success = true;
             if (!loopRunning) { // In looping mode, we only schedule one FarmXp (hack) loop, so skip this if one is already running
-                const farmXpArgs = [server.name, scheduleTime, expTime, "FarmXP", ...getFlagsArgs(expTool.shortName, server.name, allowLoop, true)];
+                const farmXpArgs = [server.name, scheduleTime, expTime, "FarmXP", ...getFlagsArgs(expTool.shortName, server.name, allowLoop, true,false)];
                 if (verbose) log(ns, `Scheduling ${threads}x ${expTool.shortName} on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
                 success = await arbitraryExecution(ns, expTool, threads, farmXpArgs, allocatedServer?.name);
             }
@@ -2048,7 +2075,7 @@ export async function main(ns) {
                     if (allGrowLoopsScheduled) break;
                     if (verbose) log(ns, `Scheduling ${growThreadsNeeded}x grow on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
                     success &&= await arbitraryExecution(ns, getTool("grow"), growThreadsNeeded,
-                        [server.name, scheduleGrow, server.timeToGrow(), "growForXp", ...getFlagsArgs("grow", server.name, allowLoop, true)],
+                        [server.name, scheduleGrow, server.timeToGrow(), "growForXp", ...getFlagsArgs("grow", server.name, allowLoop, true,false)],
                         singleServer ? allocatedServer?.name : null, !singleServer);
                     if (success && allowLoop && !allGrowLoopsScheduled)
                         loopsByServer_Grow[server.name] = 1 + (loopsByServer_Grow[server.name] ?? 0);
@@ -2269,7 +2296,10 @@ export async function main(ns) {
                 if (lowestSec != 0) return lowestSec;
             }
             // For ready-to-hack servers, the sort order is based on money, RAM cost, and cycle time
-            let bestGains = b.getMoneyPerRamSecond() - a.getMoneyPerRamSecond(); // Groups of prepped and un-prepped servers are sorted by most money/ram.second
+            let bestGains = b.getMoneyPerRamSecond()*stockTargetBoost(stockPositions,b.name) -
+                a.getMoneyPerRamSecond()*stockTargetBoost(stockPositions,a.name);
+            if(bestGains===0&&stockPositions.length)
+                bestGains=stockTargetBoost(stockPositions,b.name)-stockTargetBoost(stockPositions,a.name); // Groups of prepped and un-prepped servers are sorted by most money/ram.second
             if (bestGains != 0) return bestGains;
             // In the unlikely event that two servers have the same gains, sort them alphabetically to ensure a stable sort
             return a.name.localeCompare(b.name)
