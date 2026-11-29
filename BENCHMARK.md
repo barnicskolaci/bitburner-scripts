@@ -107,3 +107,7 @@ Selected emitted records include `benchmarkOverhead` (first opportunity after pr
 ### Saved story message dismissal
 
 Game 3.0.1 `MessageHelpers.tsx` saves story messages separately from their informational AlertManager modal. Autopilot now checks specifically for the saved-message heading/footer and an explicit close icon/control on every normal loop, even when UI workers or an infiltration timer are active. The infiltration runner also checks at pre-attempt and post-success boundaries. Only the top visible modal is eligible; no generic Escape, backdrop click, reward click or confirmation dismissal. General notifications and terminal navigation retain their existing UI ownership guard. No additional polling loop or worker. DOM fixture tests cover known and unknown dialogs; live game verification remains outstanding.
+
+### Faction invitation dismissal
+
+The UI ownership guard now exempts both verified saved story messages and faction invitations with explicit Join and Decide later controls. Only Decide later is clicked; the game keeps the actual invitation available for faction-manager. The runner drains known notifications at boundaries with a 1.5-second cap, returning immediately when none are present; replaces the former unconditional eight-second invitation poll and global Escape fallback. Other modal and navigation ownership rules remain unchanged. Source checked against FactionInvitationManager in build 3162fd2; live validation outstanding.
