@@ -1,3 +1,4 @@
+import { writeBenchmark } from './benchmark-policy.js';
 import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js'
 import { checkInfrastructure, markInfrastructurePurchase } from './infrastructure-policy.js';
 
@@ -94,9 +95,9 @@ export async function main(ns) {
         benchmarkHostDecision = { budget, absoluteReserve: absReservedMoney };
         try { await tryToBuyBestServerPossible(ns); }
         finally {
-            try { ns.write("benchmark.txt", JSON.stringify({
+            try { writeBenchmark(ns, {
                 schema: 1, event: "cloud_evaluation", ts: Date.now(), ...benchmarkHostDecision
-            }) + "\n", "a"); } catch {}
+            }, "host-manager", ns.getResetInfo()); } catch {}
         }
         if (keepRunning)
             await ns.sleep(options['interval']);
@@ -267,11 +268,11 @@ async function tryToBuyBestServerPossible(ns) {
         log(ns, `SUCCESS: ${isUpgrade ? 'Upgraded' : 'Purchased'} server ${purchasedServer} with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} (budget was ${formatMoney(spendableMoney)})`, true, 'success');
         try {
-            ns.write("benchmark.txt", JSON.stringify({
+            writeBenchmark(ns, {
                 schema: 1, event: "cloud_server_purchase", ts: Date.now(),
                 server: purchasedServer, ram: maxRamPossibleToBuy,
                 upgrade: isUpgrade, cost
-            }) + "\n", "a");
+            }, "host-manager", ns.getResetInfo());
         } catch {}
         Object.assign(benchmarkHostDecision, { purchased: true, server: purchasedServer, ram: maxRamPossibleToBuy, cost, upgrade: isUpgrade, reason: 'purchased' });
         budget -= cost;

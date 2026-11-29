@@ -1,3 +1,4 @@
+import { writeBenchmark } from '../benchmark-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } from '../helpers.js'
 import { checkInfrastructure, markInfrastructurePurchase } from '../infrastructure-policy.js';
@@ -25,9 +26,9 @@ export async function main(ns) {
     // BENCHMARK-V2: capture purchase gates, not only successful purchases.
     let observedCoreCost = null, observedHomeUsed = null, adaptivePriority = false;
     const record = (event, fields) => {
-        try { ns.write("benchmark.txt", JSON.stringify({
+        try { writeBenchmark(ns, {
             schema: 1, event, ts: Date.now(), cashAtStart: money, reserve, ...fields
-        }) + "\n", "a"); } catch {}
+        }, "Tasks/ram-manager", ns.getResetInfo()); } catch {}
     };
     let spendable = Math.min(money - reserve, money * options.budget);
     if (isNaN(spendable))
@@ -57,9 +58,9 @@ export async function main(ns) {
                 await getNsDataThroughFile(ns, 'ns.singularity.upgradeHomeCores()')) {
                 spendable -= coreCost;
                 try {
-                    ns.write("benchmark.txt", JSON.stringify({
+                    writeBenchmark(ns, {
                         schema: 1, event: "home_core_upgrade", ts: Date.now(), cost: coreCost
-                    }) + "\n", "a");
+                    }, "Tasks/ram-manager", ns.getResetInfo());
                 } catch {}
             }
         }
@@ -106,10 +107,10 @@ export async function main(ns) {
             return log(ns, `ERROR: Failed to upgrade ${upgradeDesc} thinking we could afford it ` +
                 `(cash: ${formatMoney(money)} budget: ${formatMoney(spendable)})`, true, 'error');
         try {
-            ns.write("benchmark.txt", JSON.stringify({
+            writeBenchmark(ns, {
                 schema: 1, event: "home_ram_upgrade", ts: Date.now(),
                 previousRam: currentRam, ram: nextRam, cost
-            }) + "\n", "a");
+            }, "Tasks/ram-manager", ns.getResetInfo());
         } catch {}
         // Otherwise, we've successfully upgraded home ram.
         log(ns, `SUCCESS: Upgraded ${upgradeDesc}`, true, 'success');

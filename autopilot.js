@@ -1,3 +1,4 @@
+import { writeBenchmark, benchmarkRevision } from './benchmark-policy.js';
 import {
     log, getFilePath, getConfiguration, getNsDataThroughFile, runCommand, waitForProcessToComplete,
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
@@ -220,12 +221,11 @@ export async function main(ns) {
     let benchmarkLastSample = 0;
     let benchmarkPrevious = null;
     let benchmarkWarned = false;
-    const benchmarkRevision = "baseline-v3";
 
     function benchmarkAppend(ns, event, fields = {}) {
         try {
             const now = Date.now();
-            ns.write("benchmark.txt", JSON.stringify({
+            writeBenchmark(ns, {
                 schema: 1, event, ts: now, benchmarkRevision,
                 node: resetInfo.currentNode,
                 nodeLevel: (dictOwnedSourceFiles[resetInfo.currentNode] || 0) + 1,
@@ -233,7 +233,7 @@ export async function main(ns) {
                 augStart: resetInfo.lastAugReset,
                 elapsedMs: now - resetInfo.lastNodeReset,
                 ...fields
-            }) + "\n", "a");
+            }, "autopilot");
         } catch (err) {
             if (!benchmarkWarned) {
                 benchmarkWarned = true;
@@ -283,6 +283,8 @@ export async function main(ns) {
                         pid: ns.pid, scriptVersion: autopilotVersion,
                         sourceFiles: dictOwnedSourceFiles, bitNodeMults, args: ns.args,
                         installedAugmentations: playerInstalledAugCount === null ? null : installedAugmentations,
+                        installedNeuroFlux: resetInfo.ownedAugs instanceof Map ? (resetInfo.ownedAugs.get('NeuroFlux Governor') ?? 0) : null,
+                        strategyRevisionChanged: observed ? prior.revision !== benchmarkRevision : null,
                         observedDelayMs: now - resetInfo.lastAugReset
                     });
                     ns.write(markerFile, JSON.stringify({
@@ -321,13 +323,14 @@ export async function main(ns) {
                 homeRam: ns.getServerMaxRam("home"),
                 homeUsedRam: ns.getServerUsedRam("home"),
                 installedAugCount: playerInstalledAugCount,
+                installedNeuroFlux: resetInfo.ownedAugs instanceof Map ? (resetInfo.ownedAugs.get('NeuroFlux Governor') ?? 0) : null,
                 augmentationsKnown: playerInstalledAugCount !== null,
                 programs, managers,
                 factions: player.factions,
                 moneySources: sources,
                 repTarget: target?.lastAugReset === resetInfo.lastAugReset &&
                     now - target.updated <= 240000 ? target : null,
-                focus,
+                focus: focus && processes.some(p=>p.pid===focus.pid) ? focus : null,
                 status: lastStatusLog
             });
             benchmarkPrevious = state;

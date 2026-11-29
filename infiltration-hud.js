@@ -76,7 +76,7 @@ export async function main(ns) {
     const pauseLink = control("Pause", el => {
         paused = !paused;
         el.textContent = paused ? "Resume" : "Pause";
-        status.textContent = paused ? "Paused: text stays still." : "Live: refresh every 5s.";
+        status.textContent = paused ? "Paused: text stays still." : "Live: refresh every 10s.";
         if (!paused) render();
     });
     control("Copy", () => copy(summary || body.textContent));
@@ -95,10 +95,11 @@ export async function main(ns) {
     function readFile(name) {
         const text = ns.read(name);
         const prior = sources.get(name);
-        if (prior && text.length === prior.length && text.slice(-128) === prior.tail) return;
+        if (prior && text.length === prior.length && text.slice(-128) === prior.tail) return false;
         const append = prior && text.length >= prior.offset &&
             text.slice(Math.max(0, prior.offset - 128), prior.offset) === prior.boundary;
         const rows = append ? prior.rows : [];
+        const previousCount = rows.length;
         const start = append ? prior.offset : 0;
         const end = text.lastIndexOf("\n") + 1;
         if (end > start) {
@@ -113,6 +114,7 @@ export async function main(ns) {
         const offset = Math.max(0, end);
         sources.set(name, {rows, offset, length: text.length, tail: text.slice(-128),
             boundary: text.slice(Math.max(0, offset - 128), offset)});
+        return !append || rows.length !== previousCount;
     }
     function render() {
         const seen = new Set();
@@ -145,12 +147,11 @@ export async function main(ns) {
         if (!paused && body.textContent !== summary) body.textContent = summary;
     }
     readFile("benchmark-backup.txt");
-    status.textContent = "Live: refresh every 5s.";
+    readFile("benchmark.txt");
+    render();
+    status.textContent = "Live: refresh every 10s.";
     while (!closed && root.isConnected) {
-        if (!paused) {
-            readFile("benchmark.txt");
-            render();
-        }
-        await ns.sleep(5000);
+        await ns.sleep(10000);
+        if (!paused && !closed && root.isConnected && readFile("benchmark.txt")) render();
     }
 }

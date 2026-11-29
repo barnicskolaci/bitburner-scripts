@@ -1,3 +1,4 @@
+import { writeBenchmark } from './benchmark-policy.js';
 import {
     formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort,
     hashCode, disableLogs, log, getFilePath, getConfiguration,
@@ -817,7 +818,7 @@ export async function main(ns) {
                         if (daemonHost !== "home") await ns.scp(infrastructureSnapshotFile,"home",daemonHost);
                     } catch {}
                     try {
-                        ns.write("benchmark.txt", JSON.stringify({
+                        writeBenchmark(ns, {
                             // BENCHMARK-V2: identify why spare capacity cannot be scheduled.
                             schema: 1, event: "hack_scheduler", ts: Date.now(),
                             node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null,
@@ -840,7 +841,7 @@ export async function main(ns) {
                                 targets: moneyFocusTopUpTargets },
                             activeXpTargets: Object.keys(nextXpCycleEnd).filter(n => nextXpCycleEnd[n] > start),
                             prepRegressions: targeting.reduce((total, t) => total + (t.prepRegressions || 0), 0)
-                        }) + "\n", "a");
+                        }, "hack");
                     } catch {}
                 }
 

@@ -30,7 +30,7 @@ export async function main(ns) {
     options.subfolder = options.subfolder ? trimSlash(options.subfolder) : // Remove leading slash from any user-specified folder
         ns.getScriptName().substring(0, ns.getScriptName().lastIndexOf('/')); // Default to the current folder
     const baseUrl = `raw.githubusercontent.com/${options.github}/${options.repository}/${options.branch}/`;
-    const filesToDownload = options['new-file'].concat(options.download.length > 0 ? options.download : await repositoryListing(ns));
+    const filesToDownload = options['new-file'].concat(options.download.length > 0 ? options.download : await repositoryListing(ns)).filter(p => !isOmittedPath(p));
     for (const localFilePath of filesToDownload) {
         let fullLocalFilePath = pathJoin(options.subfolder, localFilePath);
         const remoteFilePath = `https://` + pathJoin(baseUrl, localFilePath);
@@ -78,6 +78,8 @@ export function rewriteFileForSubfolder(ns, path) {
 
 function isOmittedPath(path) {
     const normalized = trimSlash(path);
+    // These files belong to the local experiment, never to a repository download.
+    if (/^benchmark(?:[.-][^/]+)?\.txt$/.test(normalized)) return true;
     return options['omit-folder'].some(dir => {
         const omit = trimSlash(dir);
         return omit && (normalized === omit || normalized.startsWith(omit + '/'));

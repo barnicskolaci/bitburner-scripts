@@ -1,3 +1,4 @@
+import { writeBenchmark } from './benchmark-policy.js';
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
@@ -251,10 +252,10 @@ function recordFocusStop(ns, type, key, until) {
 // BENCHMARK-V2: decision inputs and measured rates; telemetry is non-authoritative.
 function benchmarkWork(ns, event, fields) {
     try {
-        ns.write("benchmark.txt", JSON.stringify({
-            schema: 1, benchmarkRevision: "baseline-v3", event, ts: Date.now(), node: currentBitnode,
+        writeBenchmark(ns, {
+            schema: 1, event, ts: Date.now(), node: currentBitnode,
             nodeStart: currentLastNodeReset, augStart: currentLastAugReset, pid: ns.pid, ...fields
-        }) + "\n", "a");
+        }, "work-for-factions");
     } catch {}
 }
 
@@ -2820,7 +2821,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     const attemptStarted = Date.now();
     const recordAttempt = (result, launched = false) => {
         try {
-            ns.write("benchmark.txt", JSON.stringify({
+            writeBenchmark(ns, {
                 schema: 1, event: "infiltration_attempt", ts: Date.now(),
                 node: currentBitnode, nodeStart: currentLastNodeReset, augStart: currentLastAugReset,
                 pid: ns.pid,
@@ -2836,7 +2837,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
                 difficulty: expected?.difficulty ?? null,
                 clearance: expected?.maxClearanceLevel ?? null,
                 security: expected?.startingSecurityLevel ?? null
-            }) + "\n", "a");
+            }, "work-for-factions");
         } catch { /* Telemetry must never block infiltration. */ }
         return result;
     };

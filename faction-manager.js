@@ -1,3 +1,4 @@
+import { writeBenchmark } from './benchmark-policy.js';
 // 66TON99-PROGRESSION-V2
 import {
     log, getConfiguration, instanceCount, formatNumberShort, formatMoney,
@@ -81,13 +82,13 @@ let installBatchTopUpStatus = [];
 // Record only already-observed purchase outcomes; never affect spending policy.
 function benchmarkPurchase(ns, event, fields) {
     try {
-        ns.write("benchmark.txt", JSON.stringify({
-            schema: 1, benchmarkRevision: "baseline-v3", event, ts: Date.now(),
+        writeBenchmark(ns, {
+            schema: 1, event, ts: Date.now(),
             node: currentResetInfo?.currentNode ?? bitNode,
             nodeStart: currentResetInfo?.lastNodeReset ?? null,
             augStart: currentResetInfo?.lastAugReset ?? null,
             pid: ns.pid, ...fields
-        }) + "\n", "a");
+        }, "faction-manager");
     } catch {}
 }
 
@@ -325,7 +326,7 @@ export async function main(ns) {
     // Determine which source files are active, which, for one, lets us determine how the cost of augmentations will scale
     playerData = await getPlayerInfo(ns);
     let resetInfo = (/**@returns{ResetInfo}*/() => null)(); // Hack to get type hints.
-    resetInfo = await getNsDataThroughFile(ns, `ns.getResetInfo()`);
+    resetInfo = await getNsDataThroughFile(ns, `(() => { const r=ns.getResetInfo(); return {...r, installedNeuroFlux: r.ownedAugs instanceof Map ? (r.ownedAugs.get("NeuroFlux Governor") ?? 0) : null}; })()`);
     currentResetInfo = resetInfo;
     bitNode = resetInfo.currentNode;
     const ownedSourceFiles = await getActiveSourceFiles(ns, false);
@@ -425,7 +426,7 @@ export async function main(ns) {
     bitNodeMults = await tryGetBitNodeMultipliers(ns);
     const nfLevels = inferNeuroFluxLevels(augmentationData[strNF]?.reputation,
         bitNodeMults?.AugmentationRepCost, installedAugmentations, ownedAugmentations);
-    nfInstalledLevel = nfLevels.installed;
+    nfInstalledLevel = Number.isInteger(resetInfo.installedNeuroFlux) && resetInfo.installedNeuroFlux >= 0 ? resetInfo.installedNeuroFlux : nfLevels.installed;
     nfLevelPurchased = nfInstalledLevel === null ? null : nfInstalledLevel + nfLevels.queued;
 
     // Create the table of all augmentations, and the breakdown of what we can afford
@@ -452,20 +453,20 @@ export async function main(ns) {
             let prior = {};
             try { prior = JSON.parse(ns.read(file) || "{}"); } catch {}
             const first = prior.augStart !== resetInfo.lastAugReset;
-            if (first || now - Number(prior.ts || 0) >= 300000) {
+            if (first || now - Number(prior.ts || 0) >= 600000) {
                 const all = Object.values(augmentationData);
                 const status = buildAugmentationStatus();
                 const header = { schema: 1, ts: now, node: resetInfo.currentNode,
                     nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset };
                 if (first) {
-                    ns.write("benchmark.txt", JSON.stringify({ ...header, event: "augmentation_catalog",
+                    writeBenchmark(ns, { ...header, event: "augmentation_catalog",
                         bitNodeMults, favorToDonate: getFavorToDonate(),
                         augmentations: all.map(a => ({ name: a.name, stats: a.stats, prereqs: a.prereqs,
                             desired: a.desired })),
                         providers: Object.values(factionData).map(f => ({ name: f.name, augmentations: f.augmentations }))
-                    }) + "\n", "a");
+                    }, "faction-manager");
                 }
-                ns.write("benchmark.txt", JSON.stringify({ ...header, event: "faction_snapshot",
+                writeBenchmark(ns, { ...header, event: "faction_snapshot",
                     cash: playerData.money, stocks: stockValue, reserve: getReservedCash(),
                     installed: installedAugmentations, owned: ownedAugmentations,
                     factions: Object.values(factionData).map(f => ({
@@ -477,7 +478,7 @@ export async function main(ns) {
                             donationAllowed: !!shouldAllowDonationForAug(a) })),
                     affordable: status.affordable_augs, augCost: status.total_aug_cost,
                     donationCost: status.total_rep_cost, plannedDonations: purchaseFactionRepCosts
-                }) + "\n", "a");
+                }, "faction-manager");
                 ns.write(file, JSON.stringify({ ts: now, augStart: resetInfo.lastAugReset }), "w");
             }
         } catch { /* Do not interfere with purchases. */ }
@@ -497,7 +498,7 @@ export async function main(ns) {
                 try { prior = JSON.parse(ns.read(file) || "{}"); } catch {}
                 const decision = String(installStatus?.status || "").slice(0, 2000);
                 // Log the manager's actual decision after the normal purchase policy has run.
-                ns.write("benchmark.txt", JSON.stringify({
+                writeBenchmark(ns, {
                     schema: 1, event: "reset_evaluation", ts: now, node: resetInfo.currentNode,
                     nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
                     decision, installCountdown: installStatus?.install_countdown ?? null,
@@ -507,8 +508,8 @@ export async function main(ns) {
                     awaitingUnique: output.awaiting_install_count_ex_nf, awaitingNeuroFlux: output.awaiting_install_count_nf,
                     installed: output.installed_augs, affordable: output.affordable_augs,
                     donationCost: output.total_rep_cost
-                }) + "\n", "a");
-                if (prior.augStart !== resetInfo.lastAugReset || now - Number(prior.ts || 0) >= 300000) {
+                }, "faction-manager");
+                if (prior.augStart !== resetInfo.lastAugReset || now - Number(prior.ts || 0) >= 600000) {
                     // Optional single batched RAM-dodged query, after all normal manager work.
                     ns.write(file, JSON.stringify({ ts: now, augStart: resetInfo.lastAugReset }), "w");
                     const companies = ["ECorp", "MegaCorp", "Bachman & Associates", "Blade Industries",
@@ -521,11 +522,11 @@ export async function main(ns) {
                         currentWork: ns.singularity.getCurrentWork(),
                         homeCores: ns.getServer("home").cpuCores
                     })`, "/Temp/benchmark-company-data.txt", companies, false, 1, 50, true);
-                    if (data) ns.write("benchmark.txt", JSON.stringify({
+                    if (data) writeBenchmark(ns, {
                         schema: 1, event: "company_snapshot", ts: Date.now(),
                         node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
                         augStart: resetInfo.lastAugReset, ...data
-                    }) + "\n", "a");
+                    }, "faction-manager");
                 }
             } catch { /* Optional measurements may be unavailable in low RAM. */ }
         }
@@ -1152,7 +1153,7 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
         // BENCHMARK-V1: this is the selected batch, not confirmation of a reset.
         try {
             const now = Date.now();
-            ns.write("benchmark.txt", JSON.stringify({
+            writeBenchmark(ns, {
                 schema: 1, event: "install_requested", ts: now,
                 node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
                 augStart: resetInfo.lastAugReset, elapsedMs: now - resetInfo.lastNodeReset,
@@ -1165,7 +1166,7 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
                 cash: playerData.money, stocks: stockValue,
                 factions: Object.values(factionData).filter(f => f.joined || f.reputation > 0)
                     .map(f => ({ name: f.name, rep: f.reputation, favor: f.favor }))
-            }) + "\n", "a");
+            }, "faction-manager");
         } catch { /* Telemetry must never prevent a reset. */ }
         ns.spawn(getFilePath('ascend.js'), { threads: 1, spawnDelay: 1000 }, ...ascendArgs);
         return `Invoking ascend.js to install: ${summary.augSummary}`;
@@ -1291,12 +1292,12 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         if (plan.decision === "reset") {
             // Reset once to unlock donations. Install any useful affordable augs via normal ascend purchasing.
             try {
-                ns.write("benchmark.txt", JSON.stringify({
+                writeBenchmark(ns, {
                     schema: 1, event: "daedalus_favor_reset_requested", ts: Date.now(),
                     node: bitNode, nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
                     rep: daedalus.reputation, favor: daedalus.favor, requiredRep: plan.requiredRep,
                     estimatedGrindMs: plan.grindMs, estimatedResetMs: plan.resetMs
-                }) + "\n", "a");
+                }, "faction-manager");
             } catch {}
             state.reservedPurchase = 0;
             state.installCountdown = 0;

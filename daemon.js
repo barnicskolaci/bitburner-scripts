@@ -1,3 +1,4 @@
+import { writeBenchmark } from './benchmark-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
@@ -1263,7 +1264,7 @@ export async function main(ns) {
         moneySources = await getNsDataThroughFile(ns, 'ns.getMoneySources()');
         // BENCHMARK-V2: record the spending allowance even when no purchasing manager launches.
         try {
-            ns.write("benchmark.txt", JSON.stringify({
+            writeBenchmark(ns, {
                 schema: 1, event: "spending_snapshot", ts: Date.now(),
                 node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null, augStart: benchmarkResetInfo?.lastAugReset ?? null,
                 cash: getPlayerMoney(ns), globalReserve: Number(ns.read("reserve.txt") || 0),
@@ -1272,7 +1273,7 @@ export async function main(ns) {
                 cloudHackIncomeFraction: options['max-purchased-server-spend'],
                 hacknetEnabled: options['enable-hacknet-upgrade-manager'],
                 hackingInvestmentEnabled: shouldImproveHacking()
-            }) + "\n", "a");
+            }, "daemon");
         } catch { /* Telemetry must not interfere with manager scheduling. */ }
     }
 
