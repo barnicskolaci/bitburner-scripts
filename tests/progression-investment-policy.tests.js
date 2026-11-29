@@ -1,4 +1,4 @@
-import { infiltrationCombatFloor, chooseCombatInvestment, chooseHarvestCandidate, nearHarvestEta } from "../progression-investment-policy.js";
+import { infiltrationCombatFloor, chooseCombatInvestment, chooseHarvestCandidate, nearHarvestEta, balancedCombatTargets, backgroundCombatStopReason } from "../progression-investment-policy.js";
 const tests=[];
 const eq=(name,actual,expected)=>{if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error(name+": "+JSON.stringify(actual)+" != "+JSON.stringify(expected));tests.push(name);};
 eq("uneven stats qualify",infiltrationCombatFloor({strength:1,defense:1,dexterity:1,agility:1000,charisma:1000},3,1),0);
@@ -22,4 +22,17 @@ eq("near ETA",nearHarvestEta({gap:100,repGain:50,elapsedMs:3000,remainingMs:3000
 eq("no observed rate",nearHarvestEta({gap:100,repGain:0,elapsedMs:3000,remainingMs:30000}),null);
 eq("long grind",nearHarvestEta({gap:1000,repGain:50,elapsedMs:3000,remainingMs:120000}),null);
 eq("deadline",nearHarvestEta({gap:100,repGain:50,elapsedMs:3000,remainingMs:7000}),null);
+const screenshot={strength:38,defense:39,dexterity:43,agility:210};
+eq("neglected screenshot stats only",balancedCombatTargets(screenshot).map(x=>x.stat),["strength","defense","dexterity"]);
+eq("balanced bounded steps",balancedCombatTargets(screenshot).map(x=>x.target),[50,50,50]);
+eq("defense HP cap",balancedCombatTargets({strength:100,defense:100,dexterity:100,agility:100}),[{stat:"defense",target:125}]);
+eq("no optional work above caps",balancedCombatTargets({strength:100,defense:200,dexterity:100,agility:100}),[]);
+eq("specific target bounded",balancedCombatTargets(screenshot,50).map(x=>x.target),[50,50,50]);
+const plan={stat:"strength",gymStat:"str",gym:"Powerhouse Gym",target:50,deadline:60000,augStart:1};
+const observation={skills:screenshot,work:{type:"CLASS",classType:"str",location:"Powerhouse Gym"},now:30000,augStart:1};
+eq("valid block",backgroundCombatStopReason(plan,observation),null);
+eq("stop at deadline",backgroundCombatStopReason(plan,{...observation,now:60000}),"block-expired");
+eq("stop at target",backgroundCombatStopReason(plan,{...observation,skills:{...screenshot,strength:50}}),"target-reached");
+eq("never stop replaced company",backgroundCombatStopReason(plan,{...observation,work:{type:"COMPANY"}}),"work-changed");
+eq("ignore prior reset",backgroundCombatStopReason(plan,{...observation,augStart:2}),"stale-plan");
 console.log(tests.length+" progression investment tests passed");

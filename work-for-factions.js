@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
-import { infiltrationCombatFloor, chooseCombatInvestment } from './progression-investment-policy.js';
+import { infiltrationCombatFloor, chooseCombatInvestment, balancedCombatTargets, backgroundCombatStopReason } from './progression-investment-policy.js';
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
@@ -14,7 +14,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-11-29-adaptive-combat.1";
+const workForFactionsVersion = "2026-11-29-adaptive-combat.2";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -476,8 +476,10 @@ export async function main(ns) {
     while (true) { // After each loop, we will repeat all prevous work "strategies" to see if anything new has been unlocked, and add one more "strategy" to the queue
         try {
             const loopResult = await mainLoop(ns);
-            if (loopResult == "deferred-idle" || loopResult == "bladeburner-idle" || loopResult == "nothing-actionable-idle")
+            if (loopResult == "deferred-idle" || loopResult == "bladeburner-idle" || loopResult == "nothing-actionable-idle") {
+                await enforceBackgroundCombatPlan(ns, null, true);
                 return;
+            }
         } catch (err) {
             log(ns, 'WARNING: work-for-factions.js caught an unhandled error in its main loop. Trying again in 5 seconds...\n' + getErrorInfo(err), false, 'warning');
             await ns.sleep(loopSleepInterval);
@@ -602,6 +604,16 @@ async function mainLoop(ns) {
     currentLastAugReset = resetInfo.lastAugReset;
     currentLastNodeReset = resetInfo.lastNodeReset;
     await stopBn8PaidWorkIfCashIsLow(ns, player);
+    await enforceBackgroundCombatPlan(ns, player);
+    // A restarted worker clears the HUD marker. Recover any orphaned gym work in
+    // ordinary automated progression before selecting a new explicit activity.
+    if(parallelProgressionEnabled()&&!readBackgroundCombatPlan(ns)&&!ns.read("/Temp/focus-stop.txt")){
+        const orphan=await getCurrentWorkInfo(ns);
+        if(orphan.type==="CLASS"&&Object.values(gymStatBySkill).includes(orphan.classType)){
+            if(await stopMatchingBackgroundGym(ns,orphan.classType,orphan.location))
+                benchmarkWork(ns,"adaptive_combat_end",{reason:"orphaned-gym-work",gymStat:orphan.classType});
+        }
+    }
     if (player.factions.length > numJoinedFactions) { // If we've recently joined a new faction, reset our work scope
         scope = 1; // Back to basics until we've satisfied all highest-priority work
         numJoinedFactions = player.factions.length;
@@ -1488,6 +1500,8 @@ function formatCombatTrainingPlan(plan) {
 
 /** @param {NS} ns */
 async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown faction", preferredCity = null) {
+    // Explicit faction requirements own their own training, not the optional block.
+    ns.rm(backgroundCombatPlanFile);
     const initialPlayer = await getPlayerInfo(ns);
     const gymName = chooseCombatTrainingGym(initialPlayer, requirement, preferredCity);
     const gymCity = Object.entries(bestGymByCity).find(([, gym]) => gym == gymName)?.[0] || "Sector-12";
@@ -1499,6 +1513,10 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
         const trainingPlan = getCombatTrainingPlan(player, requirement, gymName);
         if (trainingPlan.stats.length == 0) {
             log(ns, `SUCCESS: Achieved ${requirement} in all combat stats for "${factionName}" while training at the gym.`, false, 'info');
+            if(statToTrain){
+                const work=await getCurrentWorkInfo(ns);
+                if(work.type==="CLASS"&&work.classType===gymStatBySkill[statToTrain]&&work.location===gymName)await stop(ns);
+            }
             return true;
         }
         if (!statToTrain || player.skills[statToTrain] >= requirement)
@@ -1530,6 +1548,9 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
         }
         await ns.sleep(loopSleepInterval);
     }
+    // A priority refresh ends this explicit training segment. Don't leave the
+    // last stat training indefinitely if the next strategy doesn't need it.
+    if(statToTrain)await stopMatchingBackgroundGym(ns,gymStatBySkill[statToTrain],gymName);
 }
 
 /** @param {NS} ns */
@@ -1665,7 +1686,11 @@ async function trainInfiltrationCharisma(ns, preferredCity) {
 }
 
 async function startBackgroundCombatTraining(ns, requirement, factionName = "unknown faction", preferredCity = null) {
-    if (!parallelProgressionEnabled() && await trainInfiltrationCharisma(ns, preferredCity)) return true;
+    if (parallelProgressionEnabled()) {
+        if(await tryAdaptiveCombatInvestment(ns,factionName,preferredCity,requirement))return true;
+        return await ensureBackgroundWeakestCombatTraining(ns,factionName,preferredCity);
+    }
+    if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
     const gymStatBySkill = { strength: "str", defense: "def", dexterity: "dex", agility: "agi" };
     const player = await getPlayerInfo(ns);
@@ -1748,32 +1773,85 @@ async function activeCompanyResetHold(ns, work) {
     } catch { return false; }
 }
 
-async function tryAdaptiveCombatInvestment(ns, reason, preferredCity) {
+const backgroundCombatPlanFile="/Temp/background-combat-plan.txt";
+function readBackgroundCombatPlan(ns){
+    try{return JSON.parse(ns.read(backgroundCombatPlanFile)||"null");}catch{return null;}
+}
+async function stopMatchingBackgroundGym(ns,stat,gym){
+    return await getNsDataThroughFile(ns,`(() => {
+        const w=ns.singularity.getCurrentWork();
+        return w?.type==="CLASS"&&w.classType===ns.args[0]&&w.location===ns.args[1]&&ns.singularity.stopAction();
+    })()`,"/Temp/background-combat-stop-v1.txt",[stat,gym]);
+}
+async function enforceBackgroundCombatPlan(ns,player=null,force=false){
+    const plan=readBackgroundCombatPlan(ns);
+    if(!plan)return false;
+    if(plan.augStart!==currentLastAugReset){ns.rm(backgroundCombatPlanFile);return false;}
+    player=player||await getPlayerInfo(ns);
+    const work=await getCurrentWorkInfo(ns);
+    const reason=backgroundCombatStopReason(plan,{skills:player.skills,work,now:Date.now(),augStart:currentLastAugReset});
+    if(reason==="work-changed"){ns.rm(backgroundCombatPlanFile);return false;}
+    if(!reason&&!force)return false;
+    // Recheck the exact gym job inside the stop command. Never stop company, grafting or other work.
+    const stopped=await stopMatchingBackgroundGym(ns,plan.gymStat,plan.gym);
+    ns.rm(backgroundCombatPlanFile);
+    if(stopped){
+        ns.rm("/Temp/focus-stop.txt");
+        benchmarkWork(ns,"adaptive_combat_end",{stat:plan.stat,target:plan.target,startSkill:plan.startSkill,
+            endSkill:player.skills[plan.stat],durationMs:Date.now()-plan.started,reason:reason??"released"});
+    }
+    return !!stopped;
+}
+async function tryAdaptiveCombatInvestment(ns, reason, preferredCity, requirement=null) {
+    await enforceBackgroundCombatPlan(ns);
     const player = await getPlayerInfo(ns);
     const work = await getCurrentWorkInfo(ns);
     if (await activeCompanyResetHold(ns, work)) return true;
     if (work.type === "GRAFTING" || await isValidInterruption(ns, work)) return false;
     const gym = isCrossCityBackgroundTrainingEnabled() ?
-        chooseBackgroundTrainingGym(player, 100, preferredCity, preferredCity) : bestGymByCity[player.city];
-    if (!gym) return false;
-    const targets = { strength: 100, defense: 200, dexterity: 100, agility: 100 };
-    const candidates = Object.entries(targets).flatMap(([stat, target]) =>
-        [...new Set([Math.min(target, 50), Math.min(target, 100), target])]
-            .filter(level => level > player.skills[stat])
-            .map(level => ({ stat, target: level, etaMs: 1.25 * estimateGymStatTrainingMs(player, stat, level, gym) })));
+        chooseBackgroundTrainingGym(player, requirement??100, preferredCity, preferredCity) : bestGymByCity[player.city];
+    if (!gym) {
+        await enforceBackgroundCombatPlan(ns,player,true);
+        if(work.type==="CLASS"&&Object.values(gymStatBySkill).includes(work.classType))
+            await stopMatchingBackgroundGym(ns,work.classType,work.location);
+        return false;
+    }
+    const candidates = balancedCombatTargets(player.skills,requirement).map(c=>({...c,
+        etaMs:Math.max(1000,1.25*estimateGymStatTrainingMs(player,c.stat,c.target,gym))}));
     const investment = chooseCombatInvestment({ skills: player.skills, candidates });
-    if (!investment) return false;
+    if (!investment) {
+        await enforceBackgroundCombatPlan(ns,player,true);
+        // Recover an unbounded legacy gym job only in this optional training context.
+        if(work.type==="CLASS"&&Object.values(gymStatBySkill).includes(work.classType)&&!readBackgroundCombatPlan(ns))
+            await stopMatchingBackgroundGym(ns,work.classType,work.location);
+        return false;
+    }
     const stat = gymStatBySkill[investment.stat];
     const goal = "Adaptive combat " + investment.stat + " ≥ " + investment.target;
-    if (work.type === "CLASS" && String(work.classType || "").toLowerCase() === stat && work.location === gym) {
-        recordFocusStop(ns, "CLASS", stat, goal);
-        return true;
+    const prior=readBackgroundCombatPlan(ns);
+    if(prior&&prior.stat===investment.stat&&prior.gym===gym&&work.type==="CLASS"&&work.classType===stat&&work.location===gym){
+        recordFocusStop(ns,"CLASS",stat,"Adaptive combat "+prior.stat+" ≥ "+prior.target);
+        return true; // Do not roll the deadline forward on every infiltration.
     }
-    if (!await ensureCashForAction(ns, player, getPaidTrainingRequiredMoney(player, gym, preferredCity), goal)) return false;
-    const started = await workOutAtGym(ns, false, stat, gym, goal);
-    if (started) benchmarkWork(ns, "adaptive_combat_training", { stat: investment.stat, target: investment.target,
-        etaMs: investment.etaMs, skills: player.skills, hp: player.hp, gym, reason,
-        previousWork: work.type, previousCompany: work.companyName ?? null });
+    if(prior)await enforceBackgroundCombatPlan(ns,player,true);
+    if (!await ensureCashForAction(ns, player, getPaidTrainingRequiredMoney(player, gym, preferredCity), goal)){
+        if(work.type==="CLASS"&&Object.values(gymStatBySkill).includes(work.classType))
+            await stopMatchingBackgroundGym(ns,work.classType,work.location);
+        return false;
+    }
+    const current=await getCurrentWorkInfo(ns);
+    if(current.type==="GRAFTING"||await activeCompanyResetHold(ns,current))return false;
+    const started=current.type==="CLASS"&&current.classType===stat&&current.location===gym ||
+        await workOutAtGym(ns,false,stat,gym,goal);
+    if (started) {
+        const now=Date.now();
+        await ns.write(backgroundCombatPlanFile,JSON.stringify({stat:investment.stat,gymStat:stat,gym,target:investment.target,
+            startSkill:player.skills[investment.stat],started:now,deadline:now+60000,augStart:currentLastAugReset}),"w");
+        recordFocusStop(ns,"CLASS",stat,goal);
+        benchmarkWork(ns,"adaptive_combat_training",{stat:investment.stat,target:investment.target,
+            etaMs:investment.etaMs,skills:player.skills,hp:player.hp,gym,reason,blockMs:60000,
+            previousWork:work.type,previousCompany:work.companyName??null});
+    }
     return started;
 }
 
@@ -1782,6 +1860,9 @@ async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration"
     if (parallelProgressionEnabled()) {
         if (await tryAdaptiveCombatInvestment(ns, reason, preferredCity)) return true;
         if (await ensureParallelCompanyWork(ns)) return true;
+        // No eligible bounded combat investment: do not fall through to unlimited weakest-stat work.
+        await enforceBackgroundCombatPlan(ns,null,true);
+        return false;
     }
     if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
@@ -2887,7 +2968,11 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     const marketPlan=expected?.marketPlan;
     if(marketPlan?.waitMs>0){
         benchmarkWork(ns,"infiltration_reward_wait",{company,faction:factionName,takeCash,waitMs:marketPlan.waitMs,plan:marketPlan});
-        await ns.sleep(marketPlan.waitMs);
+        const waitUntil=Date.now()+marketPlan.waitMs;
+        while(Date.now()<waitUntil){
+            await ns.sleep(Math.min(5000,Math.max(1,waitUntil-Date.now())));
+            await enforceBackgroundCombatPlan(ns);
+        }
         if(marketPlan.nextReward<=0)return {success:false,reason:"market-recovery"};
     }
     const attemptStarted = Date.now();
@@ -2943,8 +3028,16 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         infiltrationConsoleStatus(`launch-failed ${company}@${city}`, 'error');
         return recordAttempt({ success: false, reason: 'launch-failed' });
     }
-    while (await getNsDataThroughFile(ns, 'ns.isRunning(ns.args[0])', null, [pid]))
+    let nextCombatCheck=Date.now()+5000;
+    while (await getNsDataThroughFile(ns, 'ns.isRunning(ns.args[0])', null, [pid])) {
+        if(Date.now()>=nextCombatCheck){
+            nextCombatCheck=Date.now()+5000;
+            // Stop only the planned gym class. Never navigate or start a different job inside a solver run.
+            try{await enforceBackgroundCombatPlan(ns);}catch{}
+        }
         await ns.sleep(100);
+    }
+    try{await enforceBackgroundCombatPlan(ns);}catch{}
     const result = ns.read(resultFile);
     let parsedResult;
     try { parsedResult = result ? JSON.parse(result) : { success: false, reason: 'missing-result' }; }
