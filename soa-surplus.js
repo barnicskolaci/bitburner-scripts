@@ -5,9 +5,16 @@ const faction = "Shadows of Anarchy", pill = "The Red Pill";
 export async function main(ns) {
     const [nodeStart,augStart,donationReserve,externalReserve,requestedDeadline] = ns.args.map(Number);
     const reset=ns.getResetInfo(), deadline=Math.min(requestedDeadline,Date.now()+5000), player=ns.getPlayer();
-    if(!usesDaedalusVictoryPriority(reset.currentNode)||reset.lastNodeReset!==nodeStart||reset.lastAugReset!==augStart||
-        !Number.isFinite(deadline)||Date.now()>=deadline||!player.factions.includes(faction)||!player.factions.includes("Daedalus")||
-        !(reset.currentNode===5||player.skills.intelligence>0))return;
+    const reject=async reason=>{
+        const result={event:"soa_surplus_purchase",nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,reason,completed:false,bought:[],estimatedIntelligenceXp:0};
+        await ns.write("/Temp/soa-surplus-result.txt",JSON.stringify(result),"w");
+        writeBenchmark(ns,result,"soa-surplus",reset);
+    };
+    if(!usesDaedalusVictoryPriority(reset.currentNode))return reject("specialized-route");
+    if(reset.lastNodeReset!==nodeStart||reset.lastAugReset!==augStart)return reject("reset-mismatch");
+    if(!Number.isFinite(deadline)||Date.now()>=deadline)return reject("expired-deadline");
+    if(!player.factions.includes(faction)||!player.factions.includes("Daedalus"))return reject("faction-not-joined");
+    if(!(reset.currentNode===5||player.skills.intelligence>0))return reject("intelligence-locked");
     const bought=[], failures=[];
     const initialBudget=Math.floor(player.money*0.10);
     let spent=0, reason="no-ready-surplus-offer";
@@ -29,7 +36,7 @@ export async function main(ns) {
             await ns.sleep(0);
         }
     } catch(e){reason="error: "+String(e);}
-    const result={event:"soa_surplus_purchase",nodeStart,augStart,reason,bought,failures,spent,initialBudget,estimatedIntelligenceXp:15*bought.length};
-    writeBenchmark(ns,result,"soa-surplus",reset);
+    const result={event:"soa_surplus_purchase",nodeStart,augStart,reason,completed:!reason.startsWith("error:")&&reason!=="purchase-failed",bought,failures,spent,initialBudget,estimatedIntelligenceXp:15*bought.length};
     await ns.write("/Temp/soa-surplus-result.txt",JSON.stringify(result),"w");
+    writeBenchmark(ns,result,"soa-surplus",reset);
 }

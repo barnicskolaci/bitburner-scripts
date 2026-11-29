@@ -279,8 +279,15 @@ export async function main(ns) {
             requirements.push(helperBurstRam.stats, helperBurstRam.contractor, helperBurstRam.ramManager);
             requirements.push(helperBurstRam.go);
         }
-        if (options?.['singularity-confirmed'] || 4 in dictSourceFiles)
+        if (options?.['singularity-confirmed'] || 4 in dictSourceFiles) {
             requirements.push(helperBurstRam.factionManager, helperBurstRam.workForFactions);
+            // Parent and worker coexist; use compiled costs (which vary with SF4).
+            if(homeMaxRam>=128){
+                const workerRam=Math.max(0,...["intelligence-harvest.js","soa-surplus.js","stockmaster.js"].map(p=>ns.getScriptRam(getFilePath(p),"home")));
+                const parentRam=Math.max(helperBurstRam.factionManager,ns.getScriptRam(getFilePath("faction-manager.js"),"home"));
+                if(workerRam>0)requirements.push(parentRam+workerRam);
+            }
+        }
         const largestBurst = Math.max(0, ...requirements);
         const practicalFloor = homeMaxRam >= 64 ? 32 : 0;
         return Math.max(practicalFloor, largestBurst + helperReservePadding);

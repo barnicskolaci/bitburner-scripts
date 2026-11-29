@@ -30,7 +30,11 @@ export async function main(ns) {
     options.subfolder = options.subfolder ? trimSlash(options.subfolder) : // Remove leading slash from any user-specified folder
         ns.getScriptName().substring(0, ns.getScriptName().lastIndexOf('/')); // Default to the current folder
     const baseUrl = `raw.githubusercontent.com/${options.github}/${options.repository}/${options.branch}/`;
-    const filesToDownload = options['new-file'].concat(options.download.length > 0 ? options.download : await repositoryListing(ns)).filter(p => !isOmittedPath(p));
+    const listed=options.download.length>0?options.download:await repositoryListing(ns);
+    // Fallback listing otherwise silently omits newly added workers.
+    const required=options.github==="barnicskolaci"&&options.repository==="bitburner-scripts"&&options.download.length===0?
+        ["harvest-launch.js","intelligence-harvest.js","soa-surplus.js","soa-policy.js","progression-investment-policy.js","victory-policy.js","benchmark-policy.js"]:[];
+    const filesToDownload=[...new Set([...options['new-file'],...listed,...required])].filter(p=>!isOmittedPath(p));
     for (const localFilePath of filesToDownload) {
         let fullLocalFilePath = pathJoin(options.subfolder, localFilePath);
         const remoteFilePath = `https://` + pathJoin(baseUrl, localFilePath);

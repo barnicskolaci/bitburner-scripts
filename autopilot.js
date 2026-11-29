@@ -1,4 +1,5 @@
 import { writeBenchmark, benchmarkRevision } from './benchmark-policy.js';
+import { runHarvestPass } from './harvest-launch.js';
 import {
     log, getFilePath, getConfiguration, getNsDataThroughFile, runCommand, waitForProcessToComplete,
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
@@ -8,7 +9,7 @@ import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, returnToTerminal } from './ui-idle.js';
 
-const autopilotVersion = "2026-11-28-idle-terminal.1";
+const autopilotVersion = "2026-11-29-harvest-launch.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
@@ -1029,28 +1030,28 @@ export async function main(ns) {
         if (prior?.nodeStart === resetInfo.lastNodeReset) return;
         const deadline = Date.now() + 120000;
         await ns.write(file, JSON.stringify({nodeStart:resetInfo.lastNodeReset,deadline}), "w");
-        let pid = 0;
+        let stockPid=0, stockError=null, pass=null;
         try {
-            if (cachedStocksValue > 0) {
-                pid = launchScriptHelper(ns, "stockmaster.js", ["--liquidate","--kill-trader","--liquidation-pause-ms",120000]);
-                const liquidationEnd = Math.min(deadline,Date.now()+15000);
-                while (pid && ns.isRunning(pid) && Date.now()<liquidationEnd) await ns.sleep(100);
-                if (pid && ns.isRunning(pid)) ns.kill(pid);
+            if (cachedStocksValue>0) {
+                try {
+                    stockPid=launchScriptHelper(ns,"stockmaster.js",["--liquidate","--kill-trader","--liquidation-pause-ms",120000]);
+                    const end=Math.min(deadline,Date.now()+15000);
+                    while(stockPid&&ns.isRunning(stockPid)&&Date.now()<end)await ns.sleep(100);
+                } catch(e){stockError=String(e);}
+                finally{if(stockPid&&ns.isRunning(stockPid))ns.kill(stockPid);}
             }
-            pid = 0;
-            if (Date.now()<deadline) pid = launchScriptHelper(ns,"intelligence-harvest.js",[deadline,resetInfo.lastNodeReset,"final"]);
-            while (pid && ns.isRunning(pid) && Date.now()<deadline) await ns.sleep(100);
-            if (pid && ns.isRunning(pid)) ns.kill(pid);
-            const result = parseJsonSafe(ns.read("/Temp/intelligence-harvest-result.txt"));
-            const completed = result?.nodeStart===resetInfo.lastNodeReset && result.phase==="final";
-            benchmarkAppend(ns,"intelligence_harvest_end",{
-                phase:"final",workerStarted:!!pid,deadline,completed,
-                estimatedIntelligenceXp:completed?result.estimatedIntelligenceXp:null
-            });
-        } catch (e) {
-            if (pid && ns.isRunning(pid)) ns.kill(pid);
-            log(ns,"INFO: Intelligence harvest unavailable; proceeding to BitNode destruction: "+String(e),false,"info");
-        }
+            pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
+                dependencies:["benchmark-policy.js","progression-investment-policy.js"].map(getFilePath),
+                args:[deadline-1000,resetInfo.lastNodeReset,"final"],deadline,final:true,
+                resultFile:"/Temp/intelligence-harvest-result.txt",
+                expected:{nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,phase:"final"}});
+        } catch(e){pass={workerStarted:false,completed:false,reason:"pass-exception",error:String(e)};}
+        const {result,...diagnostic}=pass;
+        benchmarkAppend(ns,"intelligence_harvest_end",{phase:"final",deadline,stockWorkerStarted:!!stockPid,stockError,
+            ...diagnostic,estimatedIntelligenceXp:result?.estimatedIntelligenceXp??null,bought:result?.bought??[]});
+        if(!pass.completed)log(ns,"WARNING: Final Intelligence harvest incomplete: "+pass.reason+
+            "; "+JSON.stringify(pass.launch??pass.error??null)+". Continuing BitNode destruction.",true,"warning");
+        else log(ns,"INFO: Final Intelligence harvest bought "+(result?.bought?.length??0)+" augmentation(s).",true,"info");
     }
 
     /** In BN8 the final WD path depends on port crackers, but most cash may be invested in stocks.
