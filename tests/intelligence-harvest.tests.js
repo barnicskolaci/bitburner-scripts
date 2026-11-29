@@ -1,9 +1,9 @@
 import { main } from "../intelligence-harvest.js";
-async function simulate({victory=true,failA=false,expired=false,phase="final",pillQueued=true}={}) {
+async function simulate({victory=true,failA=false,expired=false,phase="final",pillQueued=true,node=5,exclusions={},augStart=456}={}) {
     let cash=100,joined=["F"],owned=phase==="pre-pill"&&pillQueued?["The Red Pill"]:[],attempts=[],writes={};
     const initialOwned=owned.length;
     const prices={A:5,B:15,C:10,"NeuroFlux Governor":1};
-    const ns={args:[Date.now()+(expired?-1:30000),123,phase,456],getResetInfo:()=>({lastNodeReset:123,lastAugReset:456,currentNode:5}),
+    const ns={args:[Date.now()+(expired?-1:30000),123,phase,augStart,JSON.stringify(exclusions)],getResetInfo:()=>({lastNodeReset:123,lastAugReset:456,currentNode:node}),
         serverExists:()=>true,hasRootAccess:()=>true,getServerRequiredHackingLevel:()=>2500,
         getPlayer:()=>({skills:{hacking:victory?2600:100},factions:joined,money:cash}),
         sleep:async()=>{},write:(p,v)=>{if(p.startsWith("/Temp/intelligence-harvest-result"))writes[p]=JSON.parse(v);},read:()=>"",print:()=>{},pid:1,
@@ -28,6 +28,14 @@ export async function runTests() {
     if(d.attempts.length||d.joined.length!==1)throw Error("deadline gate");
     if(e.owned[0]!=="The Red Pill"||!e.owned.includes("A")||e.result.phase!=="pre-pill")throw Error("pre-pill purchase gate");
     if(f.attempts.length||f.joined.length!==1)throw Error("missing pill gate");
-    return 6;
+    const g=await simulate({phase:"pre-reset",victory:false});
+    if(!g.owned.includes("A")||!g.result.completed||g.result.phase!=="pre-reset")throw Error("ordinary reset sweep");
+    const h=await simulate({phase:"pre-reset",node:8});
+    if(h.attempts.length||h.result.reason!=="specialized-route")throw Error("specialized reset gate");
+    const i=await simulate({phase:"pre-reset",exclusions:{augs:["A","NeuroFlux Governor"],factions:["G"]}});
+    if(i.owned.join()!=="B"||i.joined.includes("G"))throw Error("explicit exclusions/prereq");
+    const j=await simulate({phase:"pre-reset",augStart:1});
+    if(j.attempts.length||j.result.reason!=="augmentation-cycle-mismatch")throw Error("cycle guard");
+    return 10;
 }
 console.log(await runTests()+" intelligence worker tests passed");

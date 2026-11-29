@@ -1,5 +1,6 @@
 import { writeBenchmark, benchmarkRevision, benchmarkClock } from './benchmark-policy.js';
 import { runHarvestPass } from './harvest-launch.js';
+import { liquidateAugmentationStocks } from './helpers.js';
 import {
     log, getFilePath, getConfiguration, getNsDataThroughFile, runCommand, waitForProcessToComplete,
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
@@ -1031,24 +1032,19 @@ export async function main(ns) {
         if (prior?.nodeStart === resetInfo.lastNodeReset) return;
         const deadline = Date.now() + 120000;
         await ns.write(file, JSON.stringify({nodeStart:resetInfo.lastNodeReset,deadline}), "w");
-        let stockPid=0, stockError=null, pass=null;
+        let liquidation=null,pass=null;
         try {
-            if (cachedStocksValue>0) {
-                try {
-                    stockPid=launchScriptHelper(ns,"stockmaster.js",["--liquidate","--kill-trader","--liquidation-pause-ms",120000]);
-                    const end=Math.min(deadline,Date.now()+15000);
-                    while(stockPid&&ns.isRunning(stockPid)&&Date.now()<end)await ns.sleep(100);
-                } catch(e){stockError=String(e);}
-                finally{if(stockPid&&ns.isRunning(stockPid))ns.kill(stockPid);}
-            }
-            pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
-                dependencies:["benchmark-policy.js","progression-investment-policy.js"].map(getFilePath),
+            liquidation=await liquidateAugmentationStocks(ns,Math.min(deadline-2000,Date.now()+30000));
+            benchmarkAppend(ns,"augmentation_stock_liquidation",liquidation);
+            if(!liquidation.ok)pass={workerStarted:false,completed:false,reason:"stock-"+liquidation.reason};
+            else pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
+                dependencies:["benchmark-policy.js","progression-investment-policy.js","victory-policy.js"].map(getFilePath),
                 args:[deadline-1000,resetInfo.lastNodeReset,"final"],deadline,final:true,
                 resultFile:"/Temp/intelligence-harvest-result.txt",
                 expected:{nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,phase:"final"}});
         } catch(e){pass={workerStarted:false,completed:false,reason:"pass-exception",error:String(e)};}
         const {result,...diagnostic}=pass;
-        benchmarkAppend(ns,"intelligence_harvest_end",{phase:"final",deadline,stockWorkerStarted:!!stockPid,stockError,
+        benchmarkAppend(ns,"intelligence_harvest_end",{phase:"final",deadline,stockLiquidation:liquidation,
             ...diagnostic,estimatedIntelligenceXp:result?.estimatedIntelligenceXp??null,bought:result?.bought??[]});
         if(!pass.completed)log(ns,"WARNING: Final Intelligence harvest incomplete: "+pass.reason+
             "; "+JSON.stringify(pass.launch??pass.error??null)+". Continuing BitNode destruction.",true,"warning");
