@@ -336,7 +336,9 @@ function shouldDeferCompanyFaction(player, factionName) {
         return false;
     if (options['no-company-work'])
         return true;
-    return player.skills.hacking < getCompanyInviteHackRequirement(factionName);
+    return player.skills.hacking < getCompanyInviteHackRequirement(factionName) ||
+        (usesDaedalusVictoryPriority(currentBitnode) && factionName === "Fulcrum Secret Technologies" &&
+            player.skills.hacking < fulcrumHackReq);
 }
 
 function canPursueFaction(player, factionName) {
@@ -679,6 +681,7 @@ async function mainLoop(ns) {
         factionWorkOrder = factionWorkOrder.filter(f=>!isLockedCompany(f)).concat(locked);
     }
     for (let index=0; index<factionWorkOrder.length; index++) {
+        if (breakToMainLoop()) break;
         let faction = factionWorkOrder[index];
         if (useCompanyUnlockRanking() && preferredCompanyFactionOrder.includes(faction) &&
             !player.factions.includes(faction) && !pinnedFirstFactions.includes(faction)) {
@@ -2907,7 +2910,7 @@ async function orderCompanyUnlocks(ns, player, order) {
     const candidates = order.filter(f=>preferredCompanyFactionOrder.includes(f)&&!player.factions.includes(f));
     if(!candidates.length)return order;
     const now=Date.now();
-    const key=candidates.join("|")+"|"+player.factions.join("|");
+    const key=order.join("|")+"|"+player.factions.join("|");
     if(companyRankingCache?.key===key && now-companyRankingCache.ts<60000)return companyRankingCache.order;
     try {
         const names=candidates.map(f=>companySpecificConfigs.find(c=>c.name===f)?.companyName||f);
@@ -3039,6 +3042,14 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
     let isStudying = false, isWorking = false, decidedNotToStudy = false;
     let backdoored = await checkForBackdoor(ns, companyName);
     let repRequiredForFaction = (companyConfig?.repRequiredForFaction || 400_000) - (backdoored ? 100_000 : 0);
+    // Passive contract/sleeve reputation can meet the threshold without us holding a job.
+    // Membership still requires employment; apply rather than waiting indefinitely for an invite.
+    if (factionName !== "Silhouette" && !player.jobs[companyName] &&
+        await getCompanyReputation(ns, companyName) >= repRequiredForFaction) {
+        const role = companyPromotionCandidates(jobs, player.skills, repRequiredForFaction, statModifier, backdoored)[0]?.role;
+        if (!role || !await tryApplyToCompany(ns, companyName, role)) return false;
+        player = await getPlayerInfo(ns);
+    }
     while (((currentReputation = (await getCompanyReputation(ns, companyName))) < repRequiredForFaction) && !player.factions.includes(factionName)) {
         if (breakToMainLoop() || shouldPrioritizeDaedalus(currentBitnode, player.factions, hasRedPillPurchased)) {
             mainLoopStart = 0;
