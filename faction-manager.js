@@ -326,7 +326,9 @@ export async function main(ns) {
     // Determine which source files are active, which, for one, lets us determine how the cost of augmentations will scale
     playerData = await getPlayerInfo(ns);
     let resetInfo = (/**@returns{ResetInfo}*/() => null)(); // Hack to get type hints.
-    resetInfo = await getNsDataThroughFile(ns, `(() => { const r=ns.getResetInfo(); return {...r, installedNeuroFlux: r.ownedAugs instanceof Map ? (r.ownedAugs.get("NeuroFlux Governor") ?? 0) : null}; })()`);
+    // Keep a dedicated result path; helpers.js already preserves Maps across JSON serialization.
+    resetInfo = await getNsDataThroughFile(ns, `ns.getResetInfo()`, "/Temp/faction-manager-reset-info.txt");
+    resetInfo.installedNeuroFlux = resetInfo.ownedAugs instanceof Map ? (resetInfo.ownedAugs.get("NeuroFlux Governor") ?? 0) : null;
     currentResetInfo = resetInfo;
     bitNode = resetInfo.currentNode;
     const ownedSourceFiles = await getActiveSourceFiles(ns, false);
