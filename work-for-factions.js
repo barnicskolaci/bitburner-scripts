@@ -5,6 +5,7 @@ import {
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { reputationForFavor } from './favor-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
+import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks } from './company-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
 
 let options;
@@ -58,7 +59,7 @@ const strNF = "NeuroFlux Governor";
 const companySpecificConfigs = [
     { name: "NWO", statModifier: 25 },
     { name: "MegaCorp", statModifier: 25 },
-    { name: "Blade Industries", statModifier: 25 },
+    { name: "ECorp", statModifier: 25 },
     { name: "Fulcrum Secret Technologies", companyName: "Fulcrum Technologies" }, // Special snowflake
     { name: "Silhouette", companyName: "TBD", repRequiredForFaction: 1.0e7 } // Hack: 3.2e6 should be enough rep to get the CTO position, but once
     // we hit this rep we might break out of the work loop before getting the final promotion, so we keep working until we get the faction invite.
@@ -67,16 +68,16 @@ const jobs = [ // Job stat requirements for a company with a base stat modifier 
     {
         name: "IT",
         reqRep: [0e0, 7e3, 35e3, 175e3],
-        reqHck: [225, 250, 275, 375], // [1, 26, 51, 151] + 224
+        reqHck: [225, 250, 375, 475], // v3.0.1: [1,26,151,251] + 224
         reqCha: [0e0, 0e0, 275, 300], // [0,  0, 51,  76] + 224
-        repMult: [0.9, 1.1, 1.3, 1.4]
+        repMult: [0.9, 1.1, 1.3, 1.4], chaWeight: [0.10, 0.15, 0.20, 0.20]
     },
     {
         name: "Software",
         reqRep: [0e0, 8e3, 4e4, 2e5, 4e5, 8e5, 16e5, 32e5],
         reqHck: [225, 275, 475, 625, 725, 725, 825, 975],   // [1, 51, 251, 401, 501, 501, 601, 751] + 224
         reqCha: [0e0, 0e0, 275, 375, 475, 475, 625, 725],   // [0,  0,  51, 151, 251, 251, 401, 501] + 224
-        repMult: [0.9, 1.1, 1.3, 1.5, 1.6, 1.6, 1.75, 2.0]
+        repMult: [0.9, 1.1, 1.3, 1.5, 1.6, 1.6, 1.75, 2.0], chaWeight: [0.15,0.15,0.20,0.25,0.25,0.25,0.30,0.35]
     },
 ]
 const factions = ["Illuminati", "Daedalus", "The Covenant", "ECorp", "MegaCorp", "Bachman & Associates", "Blade Industries", "NWO", "Clarke Incorporated", "OmniTek Incorporated",
@@ -155,6 +156,8 @@ let currentLastNodeReset = null;
 const benchmarkTargetSamples = new Map();
 let firstFactions, skipFactions, completedFactions, softCompletedFactions, mostExpensiveAugByFaction, mostExpensiveDesiredAugByFaction, mostExpensiveDesiredAugCostByFaction;
 let neuroFluxRepReq = 0;
+let companyDesiredAugs = {};
+let companyRankingCache = null;
 let scriptPid = "?";
 let recentHospitalizedLocations = {};
 let recentFactionInviteDeferrals = {};
@@ -522,6 +525,8 @@ async function loadStartupData(ns) {
         Object.keys(dictAugStats[aug]).some(key => options['desired-stats'].some(stat => key.includes(stat)))
     );
 
+    companyDesiredAugs = Object.fromEntries(allKnownFactions.map(f => [f,dictFactionAugs[f].filter(a=>isDesiredAug(a)&&!purchasedAugmentations.includes(a))]));
+    companyRankingCache = null;
     mostExpensiveAugByFaction = Object.fromEntries(allKnownFactions.map(f => [f,
         dictFactionAugs[f].filter(isRelevantAug)
             .reduce((max, aug) => Math.max(max, dictAugRepReqs[aug]), -1)]));
@@ -662,9 +667,26 @@ async function mainLoop(ns) {
         (mostExpensiveAugByFaction["Sector-12"] || -1) > 0;
     const pinnedFirstFactions = bn3FirstInstallPending || shouldPinSector12 || (!options['crime-focus'] && !skipFactions.includes("Sector-12")) ?
         ["Sector-12"].concat(firstFactions.filter(f => f != "Sector-12")) : firstFactions;
-    const factionWorkOrder = pinnedFirstFactions.concat(priorityFactions.filter(f => // Remove factions from our initial "work order" if we've bought all desired augmentations.
+    let factionWorkOrder = pinnedFirstFactions.concat(priorityFactions.filter(f => // Remove factions from our initial "work order" if we've bought all desired augmentations.
         !pinnedFirstFactions.includes(f) && !skipFactions.includes(f) && !softCompletedFactions.includes(f) && canPursueFaction(player, f)));
-    for (const faction of factionWorkOrder) {
+    // Work already accessible factions before expensive new employment unlocks.
+    // Explicit user priorities and specialist node policies are unchanged.
+    if (useCompanyUnlockRanking()) {
+        const isLockedCompany = f => preferredCompanyFactionOrder.includes(f) &&
+            !player.factions.includes(f) && !pinnedFirstFactions.includes(f);
+        const locked = factionWorkOrder.filter(isLockedCompany);
+        // Ranking is deferred until company work is actually reached below.
+        factionWorkOrder = factionWorkOrder.filter(f=>!isLockedCompany(f)).concat(locked);
+    }
+    for (let index=0; index<factionWorkOrder.length; index++) {
+        let faction = factionWorkOrder[index];
+        if (useCompanyUnlockRanking() && preferredCompanyFactionOrder.includes(faction) &&
+            !player.factions.includes(faction) && !pinnedFirstFactions.includes(faction)) {
+            const rest = factionWorkOrder.slice(index);
+            const ranked = await orderCompanyUnlocks(ns, player, rest);
+            factionWorkOrder.splice(index,rest.length,...ranked);
+            faction = factionWorkOrder[index];
+        }
         if (breakToMainLoop()) break; // Only continue on to the next faction if it isn't time for a high-level update.
         let earnedNewFactionInvite = false;
         if (!options['no-company-work'] && preferredCompanyFactionOrder.includes(faction)) // If this is a company faction, we need to work for the company first
@@ -686,6 +708,7 @@ async function mainLoop(ns) {
 
     // Strategy 3: Work for any megacorporations not yet completed to earn their faction invites. Once joined, we don't lose these factions on reset.
     let megacorpFactions = preferredCompanyFactionOrder.filter(f => !skipFactions.includes(f) && canPursueFaction(player, f));
+    if (useCompanyUnlockRanking()) megacorpFactions = await orderCompanyUnlocks(ns, await getPlayerInfo(ns), megacorpFactions);
     if (!options['no-company-work'])
         await workForAllMegacorps(ns, megacorpFactions, false);
     if (exitAfterDeferredInviteOnlyPass(ns)) return "deferred-idle";
@@ -2875,6 +2898,54 @@ async function detectBestFactionWork(ns, factionName, includeRate = false) {
  *  @param {Array<string>} megacorpFactionsInPreferredOrder - The list of all corporate factions to work for, sorted in the order they should be worked for
  *  @param {Array<string>} megacorpFactionsInPreferredOrder - The list of all corporate factions, sorted in the order they should be worked for
  * */
+function useCompanyUnlockRanking() {
+    return usesDaedalusVictoryPriority(currentBitnode) && !options['no-company-work'] &&
+        !options['get-invited-to-every-faction'] && !options['prioritize-invites'] && !options['crime-focus'];
+}
+
+async function orderCompanyUnlocks(ns, player, order) {
+    const candidates = order.filter(f=>preferredCompanyFactionOrder.includes(f)&&!player.factions.includes(f));
+    if(!candidates.length)return order;
+    const now=Date.now();
+    const key=candidates.join("|")+"|"+player.factions.join("|");
+    if(companyRankingCache?.key===key && now-companyRankingCache.ts<60000)return companyRankingCache.order;
+    try {
+        const names=candidates.map(f=>companySpecificConfigs.find(c=>c.name===f)?.companyName||f);
+        const data=await getNsDataThroughFile(ns,
+            'Object.fromEntries(ns.args.map(c=>[c,{rep:ns.singularity.getCompanyRep(c),favor:ns.singularity.getCompanyFavor(c)}]))',
+            '/Temp/company-unlock-inputs.txt',names);
+        const backdoors=await backdoorStatusByServer(ns);
+        const accessible=new Set(player.factions.flatMap(f=>dictFactionAugs[f]||[]));
+        const rows=candidates.map((f,orderIndex)=>{
+            const config=companySpecificConfigs.find(c=>c.name===f);
+            const name=config?.companyName||f, state=data[name];
+            if(!state)return null;
+            const backdoored=!!backdoors[serverByCompany[name]];
+            const useful=companyDesiredAugs[f]||[];
+            const exclusive=useful.filter(a=>!accessible.has(a)).length;
+            const estimate=estimateCompanyUnlock({jobs,skills:player.skills,rep:state.rep,favor:state.favor,
+                offset:config?.statModifier||0,backdoored,companyRepMult:player.mults.company_rep,
+                nodeRepMult:bitNodeMults?.CompanyWorkRepGain??1,focusMult:hasFocusPenalty&&!shouldFocus?0.8:1});
+            return {faction:f,company:name,rep:state.rep,favor:state.favor,backdoored,exclusive,
+                shared:useful.length-exclusive,order:orderIndex,etaMs:estimate?.etaMs??null,
+                initialRate:estimate?.initialRate??null,target:estimate?.target??null,
+                favorAfterReset:companyFavorAfterReset(state.favor,state.rep)};
+        }).filter(Boolean);
+        const ranked=rankCompanyUnlocks(rows.filter(r=>r.etaMs!==null));
+        const rankedNames=ranked.map(r=>r.faction);
+        const sorted=rankedNames.concat(candidates.filter(f=>!rankedNames.includes(f)));
+        // Replace only locked-company slots; joined factions and explicitly ordered other work stay intact.
+        const result=order.map(f=>candidates.includes(f)?sorted.shift():f);
+        companyRankingCache={key,ts:now,order:result};
+        benchmarkWork(ns,"company_unlock_evaluation",{selected:rankedNames[0]??null,candidates:ranked,
+            unavailable:rows.filter(r=>r.etaMs===null),reason:"useful-access-per-estimated-unlock-time"});
+        return result;
+    } catch(err) {
+        ns.print("Company ranking unavailable; retaining existing order: "+String(err));
+        return order;
+    }
+}
+
 export async function workForAllMegacorps(ns, megacorpFactionsInPreferredOrder, alsoWorkForCompanyFactions, oneCompanyFactionAtATime) {
     let player = await getPlayerInfo(ns);
     if (player.skills.hacking < 225)
@@ -2980,8 +3051,9 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
             job.reqCha.filter(c => (c === 0 ? 0 : c + statModifier) <= player.skills.charisma).length) - 1;
         // It's generally best to hop back-and-forth between it and software engineer career paths (rep gain is about the same, but better money from software)
         const qualifyingItTier = getTier(itJob), qualifyingSoftwareTier = getTier(softwareJob);
-        const bestJobTier = Math.max(qualifyingItTier, qualifyingSoftwareTier); // Go with whatever job promotes us higher
-        const bestRoleName = qualifyingItTier > qualifyingSoftwareTier ? "IT" : "Software"; // If tied for qualifying tier, go for software
+        const bestPromotion = companyPromotionCandidates(jobs,player.skills,currentReputation,statModifier,backdoored)[0];
+        const bestJobTier = bestPromotion?.tier ?? Math.max(qualifyingItTier,qualifyingSoftwareTier);
+        const bestRoleName = bestPromotion?.role ?? (qualifyingItTier > qualifyingSoftwareTier ? "IT" : "Software");
         if (currentJobTier < bestJobTier || currentRole != bestRoleName) { // We are ready for a promotion, ask for one!
             if (await tryApplyToCompany(ns, companyName, bestRoleName))
                 log(ns, `Successfully applied to "${companyName}" for a '${bestRoleName}' Job or Promotion`, false, 'success');
@@ -3006,7 +3078,7 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
         let currentWork = await getCurrentWorkInfo(ns);
         // We should only study at university if every other requirement is met but Charisma
         // (assume daemon is grinding hack XP as fast as it can, so no point in studying for that)
-        if (currentReputation >= requiredRep && player.skills.hacking >= requiredHack && player.skills.charisma < requiredCha && !options['no-studying']) {
+        if (requiredRep < repRequiredForFaction && currentReputation >= requiredRep && player.skills.hacking >= requiredHack && player.skills.charisma < requiredCha && !options['no-studying']) {
             // Check whether we can train stats in a "reasonable amount of time"
             const em = requiredCha / options['training-stat-per-multi-threshold'];
             const chaHeuristic = classHeuristic(player, 'charisma');
@@ -3097,7 +3169,7 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
                 promotion: { role: nextJobName, tier: nextJobTier,
                     rep: requiredRep, hack: requiredHack, cha: requiredCha }
             });
-            const eta = !isWorking ? "?" : formatDuration(1000 * ((requiredRep || repRequiredForFaction) - currentReputation) / repGainRate);
+            const eta = !isWorking || !(repGainRate > 0) ? "?" : formatDuration(1000 * Math.max(0, Math.min(requiredRep || repRequiredForFaction,repRequiredForFaction) - currentReputation) / repGainRate);
             player = await getPlayerInfo(ns);
             ns.print(`Currently a "${player.jobs[companyName]}" ('${currentRole}' #${currentJobTier}) for "${companyName}" earning ${formatNumberShort(repGainRate)} rep/sec. ` +
                 (hasFocusPenalty && !shouldFocus ? `(after 20% non-focus Penalty)` : '') + `\n` +
