@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { infiltrationCombatFloor, chooseCombatInvestment } from './progression-investment-policy.js';
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
@@ -12,7 +13,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-11-29-parallel-progression.1";
+const workForFactionsVersion = "2026-11-29-adaptive-combat.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -1671,9 +1672,15 @@ async function startBackgroundCombatTraining(ns, requirement, factionName = "unk
         chooseBackgroundTrainingGym(player, requirement, preferredCity, preferredCity) :
         bestGymByCity[player.city];
     const gymCity = getGymCity(gymName);
-    const statToTrain = deficientStats.sort((a, b) => player.skills[a] - player.skills[b])[0];
-    const expectedGymStat = gymStatBySkill[statToTrain];
     const currentWork = await getCurrentWorkInfo(ns);
+    if (await activeCompanyResetHold(ns, currentWork)) return true;
+    const investment = chooseCombatInvestment({ skills: player.skills, maxMs: Infinity,
+        candidates: deficientStats.map(stat => {
+            const target = Math.min(requirement, player.skills[stat] + 25);
+            return { stat, target, etaMs: 1.25 * estimateGymStatTrainingMs(player, stat, target, gymName) };
+        }) });
+    const statToTrain = investment?.stat ?? deficientStats.sort((a, b) => player.skills[a] - player.skills[b])[0];
+    const expectedGymStat = gymStatBySkill[statToTrain];
     const currentClassType = String(currentWork.classType || "").toLowerCase();
     if (!gymName) {
         if (["str", "def", "dex", "agi"].includes(currentClassType) && currentClassType !== expectedGymStat) {
@@ -1728,9 +1735,51 @@ async function stopBackgroundCombatTraining(ns, reason = "infiltration") {
     return true;
 }
 
+async function activeCompanyResetHold(ns, work) {
+    if (work?.type !== "COMPANY") return false;
+    try {
+        const state = JSON.parse(ns.read("/Temp/faction-manager-install-state.txt") || "{}");
+        const hold = state.companyResetHold;
+        if (!hold || hold.closed || Date.now() >= hold.deadline || hold.company !== work.companyName) return false;
+        return state.lastAugReset === (await getResetInfoRd(ns)).lastAugReset;
+    } catch { return false; }
+}
+
+async function tryAdaptiveCombatInvestment(ns, reason, preferredCity) {
+    const player = await getPlayerInfo(ns);
+    const work = await getCurrentWorkInfo(ns);
+    if (await activeCompanyResetHold(ns, work)) return true;
+    if (work.type === "GRAFTING" || await isValidInterruption(ns, work)) return false;
+    const gym = isCrossCityBackgroundTrainingEnabled() ?
+        chooseBackgroundTrainingGym(player, 100, preferredCity, preferredCity) : bestGymByCity[player.city];
+    if (!gym) return false;
+    const targets = { strength: 100, defense: 200, dexterity: 100, agility: 100 };
+    const candidates = Object.entries(targets).flatMap(([stat, target]) =>
+        [...new Set([Math.min(target, 50), Math.min(target, 100), target])]
+            .filter(level => level > player.skills[stat])
+            .map(level => ({ stat, target: level, etaMs: 1.25 * estimateGymStatTrainingMs(player, stat, level, gym) })));
+    const investment = chooseCombatInvestment({ skills: player.skills, candidates });
+    if (!investment) return false;
+    const stat = gymStatBySkill[investment.stat];
+    const goal = "Adaptive combat " + investment.stat + " ≥ " + investment.target;
+    if (work.type === "CLASS" && String(work.classType || "").toLowerCase() === stat && work.location === gym) {
+        recordFocusStop(ns, "CLASS", stat, goal);
+        return true;
+    }
+    if (!await ensureCashForAction(ns, player, getPaidTrainingRequiredMoney(player, gym, preferredCity), goal)) return false;
+    const started = await workOutAtGym(ns, false, stat, gym, goal);
+    if (started) benchmarkWork(ns, "adaptive_combat_training", { stat: investment.stat, target: investment.target,
+        etaMs: investment.etaMs, skills: player.skills, hp: player.hp, gym, reason,
+        previousWork: work.type, previousCompany: work.companyName ?? null });
+    return started;
+}
+
 /** @param {NS} ns */
 async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration", preferredCity = null) {
-    if (parallelProgressionEnabled() && await ensureParallelCompanyWork(ns)) return true;
+    if (parallelProgressionEnabled()) {
+        if (await tryAdaptiveCombatInvestment(ns, reason, preferredCity)) return true;
+        if (await ensureParallelCompanyWork(ns)) return true;
+    }
     if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
     const gymStatBySkill = { strength: "str", defense: "def", dexterity: "dex", agility: "agi" };
@@ -2383,16 +2432,13 @@ function getCurrentRepInfiltrationDifficultyCap(infiltration, currentCity, curre
 function getRequiredCombatStatForInfiltration(infiltration, player, targetDifficultyCap = repInfiltrationDifficultyCap) {
     const startingSecurityLevel = infiltration?.startingSecurityLevel;
     if (!Number.isFinite(startingSecurityLevel)) return 0;
-    const currentCharisma = player.skills.charisma || 0;
-    const intelligenceAdj = (player.skills.intelligence || 0) / 1600;
-    const requiredTotalStats = Math.max(0, Math.ceil(Math.pow(Math.max(0, (startingSecurityLevel - targetDifficultyCap - intelligenceAdj) * 250), 1 / 0.9)));
-    return Math.max(0, Math.ceil((requiredTotalStats - currentCharisma) / 4));
+    return infiltrationCombatFloor(player.skills, startingSecurityLevel, targetDifficultyCap) ?? 0;
 }
 
 function canHandleRepInfiltrationDifficulty(infiltration, player, targetDifficultyCap = repInfiltrationDifficultyCap) {
     if ((infiltration?.difficulty ?? Number.POSITIVE_INFINITY) < targetDifficultyCap) return true;
     const requiredCombatStat = getRequiredCombatStatForInfiltration(infiltration, player, targetDifficultyCap);
-    return ["strength", "defense", "dexterity", "agility"].every(stat => (player.skills[stat] || 0) >= requiredCombatStat);
+    return Number.isFinite(infiltration?.startingSecurityLevel) && requiredCombatStat === 0;
 }
 
 function getMinCombatStat(player) {
@@ -2409,13 +2455,9 @@ function estimateInfiltrationRunTimeMs(infiltration) {
 }
 
 function estimateCombatTrainingTimeMs(player, requiredCombatStat) {
-    const statOrder = ["strength", "defense", "dexterity", "agility"];
-    return statOrder.reduce((total, stat) => {
-        const deficit = Math.max(0, requiredCombatStat - (player.skills[stat] || 0));
-        if (deficit <= 0) return total;
-        const rate = Math.max(0.001, classHeuristic(player, stat));
-        return total + (deficit / rate) * 60_000;
-    }, 0);
+    const gym = chooseBackgroundTrainingGym(player, requiredCombatStat);
+    if (!gym) return Number.POSITIVE_INFINITY;
+    return 1.25 * getCombatTrainingPlan(player, requiredCombatStat, gym).sequentialEtaMs;
 }
 
 function estimateRepInfiltrationEtaMs(infiltration, remainingRep, travelNeeded, trainingTimeMs = 0) {
@@ -2463,8 +2505,8 @@ async function pickInfiltrationTrainingTarget(ns, currentMoney, remainingRep, cu
         });
     const trainingCandidates = allTrainingCandidates
         .filter(candidate => candidate.blendedEtaMs < currentBestEtaMs)
-        .sort((a, b) => b.location.reward.tradeRep - a.location.reward.tradeRep ||
-            a.blendedEtaMs - b.blendedEtaMs ||
+        .sort((a, b) => a.blendedEtaMs - b.blendedEtaMs ||
+            b.location.reward.tradeRep - a.location.reward.tradeRep ||
             a.requiredCombatStat - b.requiredCombatStat);
     const selectedTrainingTarget = trainingCandidates[0] ?? null;
     if (selectedTrainingTarget)

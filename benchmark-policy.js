@@ -10,6 +10,7 @@ export function benchmarkGate(r) {
         case "home_ram_evaluation": return {ms:180000,key:[r.currentRam,r.nextRam,r.affordableByBudget,r.adaptivePriority,r.priorityTarget]};
         case "infrastructure_roi_evaluation": return {ms:180000,key:[r.kind,r.currentRam,r.nextRam,r.allow,r.reason]};
         case "cloud_evaluation": return r.purchased?null:{ms:180000,key:[r.roi?.reason??normalizedReason(r.reason),r.roi?.allow,r.addedRam]};
+        case "adaptive_combat_training": return {ms:120000,key:[r.stat,r.target,r.gym,r.previousWork]};
         case "daedalus_eligibility_evaluation": return {ms:120000,key:[r.action,r.installed,r.required,r.skillReady,r.cashReady,r.worthReady]};
         case "daedalus_victory_evaluation": return {ms:120000,key:[r.ready,r.queued,r.targetRep]};
         case "company_reset_evaluation": return {ms:120000,key:[r.company,r.faction,r.decision,r.reason]};
