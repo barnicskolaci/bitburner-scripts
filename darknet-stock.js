@@ -18,6 +18,7 @@ export async function main(ns) {
 
     const interval = Math.max(1000, Number(options.interval) || 60000);
     let nextSymbolIndex=0,attempts=0,successes=0;
+    const threads=ns.getRunningScript()?.threads??1;
     const explicit=parseStockSymbols(options["promote-stock"]);
     while(true){
         let symbol=null,position=null,forecast=null,value=null,reason="no-aligned-holdings";
@@ -38,7 +39,7 @@ export async function main(ns) {
             }
         }catch(e){reason="error: "+formatError(e);}
         try{
-            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),symbol,position,forecast,value,reason,attempts,successes}),"w");
+            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),symbol,position,forecast,value,reason,attempts,successes,threads}),"w");
             if(ns.getHostname()!=="home")await ns.scp(darknetStockStatusFile,"home",ns.getHostname());
         }catch{}
         await ns.sleep(interval);

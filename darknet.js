@@ -136,10 +136,10 @@ async function launchOptionalHelpers(ns, options, host, migrationWorker, stockWo
             "--interval", options["stock-promotion-interval"],
             ...(options["promote-stock"] ? ["--promote-stock", String(options["promote-stock"])] : []),
             ...(options["verbose-terminal"] ? ["--verbose-terminal"] : []),
-        ], loggedStatus);
+        ], loggedStatus, true);
 }
 
-async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus) {
+async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false) {
     if (!script || !ns.fileExists(script, host) || isRunning(ns, host, script)) return;
     const requiredRam = ns.getScriptRam(script, host);
     const freeRam = ns.getServerMaxRam(host) - ns.getServerUsedRam(host);
@@ -151,7 +151,10 @@ async function launchHelperIfPossible(ns, options, host, script, args, loggedSta
         }
         return;
     }
-    const pid = ns.exec(script, host, { threads: 1, preventDuplicates: true }, ...args);
+    // Stock promotion is optional and launched after other helpers. Use only a bounded
+    // fraction of currently free RAM, leaving most capacity for phishing and other tasks.
+    const threads=stockPromotion?Math.max(1,Math.min(8,Math.floor(freeRam*.15/requiredRam))):1;
+    const pid = ns.exec(script, host, { threads, preventDuplicates: true }, ...args);
     if (pid > 0) {
         loggedStatus[key] = "started";
         terminalLog(ns, options, `INFO: Started ${script} on ${host} (pid ${pid}).`);

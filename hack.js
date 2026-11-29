@@ -107,6 +107,7 @@ export async function main(ns) {
     let moneyFocusInitialBatches = 1;
     let moneyFocusMaxTopUpBatchesPerTarget = 1;
     let stockPositions=[],homeCoreCount=1;
+    let stockBoosts=new Map(),stockDirections=new Map();
     let influenceScheduled={grow:0,hack:0,byTarget:{}},homeWeakThreadsSaved=0;
     let moneyFocusSpareXpUtilization = 0;
     let moneyFocusSpareXpEffectiveUtilization = 0;
@@ -561,6 +562,12 @@ export async function main(ns) {
                 const homeRam = homeServer.totalRam(true);
                 stockPositions=options['disable-stock-influence']||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
                     []:parseStockPositions(ns.read(stockPositionFile));
+                stockBoosts=new Map();stockDirections=new Map();
+                for(const p of stockPositions){
+                    if(!p.server)continue;
+                    stockBoosts.set(p.server,stockTargetBoost(stockPositions,p.server));
+                    stockDirections.set(p.server,{grow:stockDirection(stockPositions,p.server,"grow"),hack:stockDirection(stockPositions,p.server,"hack")});
+                }
                 let targetingOrder = await getAllServersByTargetOrder(homeRam); // Sort the targets in the order we should prioritize spending RAM on them
 
                 if (!(4 in dictSourceFiles) && homeRam < 64) {
@@ -832,7 +839,10 @@ export async function main(ns) {
                         });
                         const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
                         const usage=measureInfrastructureUsage(hosts,costs);
-                        try{homeCoreCount=Math.max(1,Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores'))||1);}catch{}
+                        try{
+                            const cores=Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores'));
+                            if(Number.isInteger(cores)&&cores>=1)homeCoreCount=cores;
+                        }catch{}
                         const pressure=usage.productiveUtilization>=0.85&&
                             (failed.length>0||preppedButNotTargeting.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled);
                         const sample=observeInfrastructure(previousInfrastructureSample,{
@@ -1470,7 +1480,7 @@ export async function main(ns) {
             // Must disable misfire alerts in BNs where hack income is disabled because the money gained will always return 0
             (toolName == "hack" && (bitNodeMults.ScriptHackMoneyGain * bitNodeMults.ScriptHackMoney == 0));
         if (["hack", "grow"].includes(toolName))
-            args.push(influence&&!xpOnly&&!loopingMode&&stockDirection(stockPositions,target,toolName)?1:0);
+            args.push(influence&&!xpOnly&&!loopingMode&&stockDirections.get(target)?.[toolName]?1:0);
         args.push(overrideSilentMisfires ?? (silentMisfires ? 1 : 0)); // Optional arg to disable toast warnings about e.g. a failed hack or early grow/weaken
         args.push(allowLooping && loopingMode ? 1 : 0); // Argument to indicate whether the cycle should loop perpetually
         return args;
@@ -1646,7 +1656,8 @@ export async function main(ns) {
         const scaled=canScale?homeWeakThreads(threads,homeCoreCount):threads;
         const homeCandidate=rootedServersByFreeRam.find(s=>s.name==="home");
         if(scaled<threads&&homeCandidate&&computeMaxThreads(homeCandidate)>=scaled){
-            const pid=await exec(ns,tool.name,"home",{threads:scaled,temporary:(tool.runOptions.temporary??true)},...(args||[]));
+            let pid=0;
+            try{pid=await exec(ns,tool.name,"home",{threads:scaled,temporary:(tool.runOptions.temporary??true)},...(args||[]));}catch{}
             if(pid){homeWeakThreadsSaved+=threads-scaled;return true;}
         }
         for (let i = 0; i < rootedServersByFreeRam.length && remainingThreads > 0; i++) {
@@ -2284,6 +2295,11 @@ export async function main(ns) {
                 if (targetIdxA != -1 || targetIdxB != -1) // If one or both are in the targetsByExp list, sort based on this
                     return targetIdxA == -1 ? 1 : targetIdxB == -1 ? -1 : targetIdxA < targetIdxB ? -1 : 1;
             }
+            // In BN8 stocks are the main income; prep held targets before unheld ones.
+            if(bitNodeN===8&&a.canHack()&&b.canHack()){
+                const aHeld=(stockBoosts.get(a.name)??1)>1,bHeld=(stockBoosts.get(b.name)??1)>1;
+                if(aHeld!==bHeld)return aHeld?-1:1;
+            }
             // Next, Sort already-prepped servers to the front (they can be hacked now)
             let aIsPrepped = (a.isPrepped() || dictIsTargeting[a.name]); // Assume that if we're targetting a server, it's prepped
             let bIsPrepped = (b.isPrepped() || dictIsTargeting[b.name]);
@@ -2296,10 +2312,11 @@ export async function main(ns) {
                 if (lowestSec != 0) return lowestSec;
             }
             // For ready-to-hack servers, the sort order is based on money, RAM cost, and cycle time
-            let bestGains = b.getMoneyPerRamSecond()*stockTargetBoost(stockPositions,b.name) -
-                a.getMoneyPerRamSecond()*stockTargetBoost(stockPositions,a.name);
+            const aBoost=stockBoosts.get(a.name)??1,bBoost=stockBoosts.get(b.name)??1;
+            let bestGains = bitNodeN===8&&aBoost!==bBoost?bBoost-aBoost:
+                b.getMoneyPerRamSecond()*bBoost-a.getMoneyPerRamSecond()*aBoost;
             if(bestGains===0&&stockPositions.length)
-                bestGains=stockTargetBoost(stockPositions,b.name)-stockTargetBoost(stockPositions,a.name); // Groups of prepped and un-prepped servers are sorted by most money/ram.second
+                bestGains=bBoost-aBoost; // Groups of prepped and un-prepped servers are sorted by most money/ram.second
             if (bestGains != 0) return bestGains;
             // In the unlikely event that two servers have the same gains, sort them alphabetically to ensure a stable sort
             return a.name.localeCompare(b.name)

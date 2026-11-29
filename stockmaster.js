@@ -174,6 +174,7 @@ export async function main(ns) {
             }
         }catch(e){ns.print("Stock coordination: "+String(e));}
     };
+    if(!mock)await clearStockPositions(ns);
     await ns.write("/Temp/stock-symbols.txt",JSON.stringify(allStockSymbols),"w");
 
     if (showMarketSummary) await launchSummaryTail(ns); // Opens a separate script / window to continuously display the Pre4S forecast

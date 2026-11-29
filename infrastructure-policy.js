@@ -189,7 +189,10 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         decision=evaluate();
         if(!decision.allow)return false;
         // Recheck live count and quote before buying; no extra cost beyond the approved amount.
-        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.singularity.upgradeHomeCores()',null,[cores,cost]);
+        const protectedCash=resetMode?Math.max(reserve,protectedCost):Math.max(protectedCost,progressionReserve({
+            existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
+            goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}));
+        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && ns.singularity.upgradeHomeCores()',null,[cores,cost,protectedCash]);
         if(!success){record("home_core_evaluation",{...decision,allow:false,reason:"purchase-failed"});return false;}
         await ns.write(corePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cores:cores+1,cost}),"w");
         record("home_core_upgrade",{...decision,previousCores:cores,cores:cores+1});

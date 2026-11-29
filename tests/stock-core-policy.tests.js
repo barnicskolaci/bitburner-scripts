@@ -1,5 +1,5 @@
 import {parseStockPositions,stockDirection,stockTargetBoost,choosePromotion} from "../stock-influence-policy.js";
-import {homeWeakThreads,evaluateHomeCore,measureInfrastructureUsage} from "../infrastructure-policy.js";
+import {homeWeakThreads,evaluateHomeCore,measureInfrastructureUsage,tryUpgradeHomeCore} from "../infrastructure-policy.js";
 let n=0;function ok(v,m){if(!v)throw Error(m);n++;}
 const raw={lastUpdate:1000,positions:{A:{server:"alpha",position:"long",shares:100,value:1000,forecast:.8},B:{server:"beta",position:"short",shares:100,value:2000,forecast:.2},C:{server:"gamma",position:"none",shares:0,value:0},D:{server:null,position:"long",shares:100,value:3000,forecast:.6}}};
 const p=parseStockPositions(raw,1001);
@@ -22,4 +22,18 @@ ok(evaluateHomeCore({...a,lastCore:{nodeStart:1,augStart:2,ts:1000}}).reason==="
 ok(evaluateHomeCore({...a,cost:1e11}).reason==="cash-fraction-limit","cap");
 const usage=measureInfrastructureUsage([{name:"home",capacity:100,used:90,processes:[{filename:"Remote/weak-target.js",threads:10,args:[0,0,0,"Batch 1"]},{filename:"Remote/weak-target.js",threads:20,args:[0,0,0,"weakenForXp"]},{filename:"Remote/grow-target.js",threads:10,args:[0,0,0,"prep"]}]}],{"weak-target.js":2,"grow-target.js":2});
 ok(usage.homeWeakenRam===20&&usage.homeGrowRam===20,"exclude XP");
+// Exercise real purchase helper with mock game state and shared lease.
+const now=Date.now(),files={"/Temp/infrastructure-roi.txt":JSON.stringify({...s,ts:now})},events=[];
+let cash=1e12,cores=1,purchases=0;
+const ns={pid:9,getResetInfo:()=>reset,getServerMoneyAvailable:()=>cash,read:f=>files[f]??"",
+    write:async(f,v)=>{files[f]=v;},rm:f=>{delete files[f];}};
+const query=async(ns,code,file,args)=>{
+    if(!args)return [cores,1e9];
+    if(cores!==args[0]||cash-args[2]<args[1])return false;
+    cores++;cash-=args[1];purchases++;return true;
+};
+ok(await tryUpgradeHomeCore(ns,query,{protectedCost:9e11,resetMode:true,record:(event,fields)=>events.push({event,...fields})}),"actual purchase path");
+ok(cores===2&&purchases===1&&events.some(e=>e.event==="home_core_upgrade"&&e.previousCores===1&&e.cores===2),"confirmed core log");
+ok(!await tryUpgradeHomeCore(ns,query,{resetMode:true}),"duplicate purchase prevented");
+ok(!files["/Temp/infrastructure-purchase-lease.txt"],"lease released");
 console.log(n+" stock/core assertions passed");
