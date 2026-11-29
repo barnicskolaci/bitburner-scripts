@@ -32,3 +32,25 @@ export function nearHarvestEta({gap,repGain,elapsedMs,remainingMs}) {
     const eta=gap*elapsedMs/repGain;
     return Number.isFinite(eta)&&eta<=20000&&eta+2000<=remainingMs?Math.ceil(eta):null;
 }
+
+// Optional gym work is a bounded investment, never an open-ended single-stat job.
+// Prefer a balanced floor; defense receives the higher long-term cap for HP.
+export function balancedCombatTargets(skills, requirement=null){
+    const stats=["strength","defense","dexterity","agility"];
+    const minimum=Math.min(...stats.map(k=>skills[k]??0));
+    return stats.flatMap(stat=>{
+        const current=skills[stat]??0;
+        const cap=requirement??(stat==="defense"?200:100);
+        const balanceCap=stat==="defense"&&minimum>=100?cap:Math.max(50,minimum+25);
+        const target=Math.min(cap,balanceCap,current+25);
+        return target>current?[{stat,target:Math.floor(target)}]:[];
+    }).filter(x=>x.target>(skills[x.stat]??0));
+}
+export function backgroundCombatStopReason(plan,{skills,work,now,augStart}){
+    if(!plan||plan.augStart!==augStart)return "stale-plan";
+    if(work?.type!=="CLASS"||work.classType!==plan.gymStat||work.location!==plan.gym)return "work-changed";
+    if(!Number.isFinite(plan.deadline)||!Number.isFinite(plan.target))return "invalid-plan";
+    if((skills[plan.stat]??0)>=plan.target)return "target-reached";
+    if(now>=plan.deadline)return "block-expired";
+    return null;
+}
