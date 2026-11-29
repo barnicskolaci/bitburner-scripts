@@ -1,3 +1,4 @@
+import { wireCutsFromLabels } from './soa-policy.js';
 // Bitburner 3.x infiltration farm: bounded keyboard shim and diagnostics.
 // This script is awesome and will autocomplete the infiltrate tasks in bitburner.
 // It does not always run properly, it could be a browser issue and works 95% with game running on edge browser.
@@ -393,13 +394,18 @@ const infiltrationGames = [
 				if (numberHack.includes(samples[i].innerText)) wireCount += 1;
 				else break;
 			}
-			let index = 0;
+			// Apollo dims incorrect wires; decode the actual repeated color labels.
+            const labelCuts=wireCutsFromLabels(instructions,
+                Array.from(samples).slice(0,wireCount).map(n=>n.textContent),
+                Array.from(samples).slice(wireCount).map(n=>n.textContent));
+            if(labelCuts!==null){state.game.data=labelCuts;return;}
+            let index = wireCount;
 			//get just the first 3 rows of wires.
 			for (let i = 0; i < 3; i++) {
 				//for each row
 				for (let j = 0; j < wireCount; j++) {
 					const node = samples[index];
-					const color = colors[node.style.color];
+					const color = colors[node?.style?.color];
 					if (!color) {
 						index += 1;
 						continue;
