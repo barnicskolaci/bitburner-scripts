@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { evaluateEarlyCycle } from './early-cycle-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
 import {
@@ -214,6 +215,7 @@ const argsSchema = [ // The set of all command line arguments
     ['purchase-mode', null], // Centralized purchase profile: cashroot-only, soa-only, no-neuroflux, any.
     ['purchase', false], // Set to true to pull the trigger on purchasing all desired augs in the order specified
     ['manage-installs', false], // Centralized autopilot purchase/install policy owner.
+    ['disable-early-cycle-policy', false],
     ['install-at-aug-count', 6],
     ['install-at-aug-plus-nf-count', 10],
     ['install-for-augs', ["The Red Pill"]],
@@ -1456,14 +1458,44 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             .filter(a => a !== strNF && !status.installed_augs.includes(a))
     );
 
-    const progressionForceDue = progressionOrdinary &&
+    // Keep specialist routes, gang batching, explicit priority installs and established economies unchanged.
+    const earlyInput = {
+        eligible: progressionOrdinary && usesDaedalusVictoryPriority(bitNode) &&
+            !options['disable-early-cycle-policy'] && !options['player-in-gang'] && !installTargetReady &&
+            !options['reserving-money-for-daedalus'] && !playerData.factions.includes("Daedalus"),
+        installedUnique: new Set(status.installed_augs.filter(a => a !== strNF)).size,
+        pendingUnique: progressionPending.size,
+        ageMs: Date.now() - resetInfo.lastAugReset
+    };
+    let earlyCycle = evaluateEarlyCycle(earlyInput);
+    if (earlyCycle.decision === "install" && earlyInput.ageMs < earlyCycle.graceUntilMs &&
+        !state.companyResetHold) {
+        const blocker = getShortRecentFactionRepTargetBlocker(ns, resetInfo);
+        // Only wait for a budget-plausible imminent target, not a new long grind.
+        const nearTarget = !!blocker && (blocker.status === "complete" ||
+            (Number(blocker.etaMs) > 0 && Number(blocker.etaMs) <= 5 * 60000));
+        earlyCycle = evaluateEarlyCycle({ ...earlyInput, nearTarget });
+        if (earlyCycle.decision === "wait") {
+            state.reservedPurchase = 0;
+            state.installCountdown = 0;
+            writeInstallState(ns, state);
+            return { status: "[EARLY CYCLE] Waiting briefly for " + blocker.factionName +
+                "; fixed grace expires in " + formatDuration(earlyCycle.graceUntilMs - earlyInput.ageMs) +
+                ". " + progressionPending.size + " unique augmentations ready." };
+        }
+    }
+    const legacyForceDue = progressionOrdinary &&
         Date.now() - resetInfo.lastAugReset >= 60 * 60000 &&
         progressionPending.size >= 4;
-    const earlyInstallReason = progressionForceDue
-        ? "[PROGRESSION] Timed reset safeguard: " +
-            progressionPending.size + " unique augmentations ready."
-        : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
-        getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary);
+    const forcedInstallMin = earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null;
+    const progressionForceDue = forcedInstallMin !== null;
+    const earlyInstallReason = earlyCycle.decision === "install"
+        ? "[EARLY CYCLE] " + progressionPending.size + " unique augmentations ready; timed minimum " +
+            forcedInstallMin + " after " + formatDuration(earlyInput.ageMs) + "."
+        : legacyForceDue
+            ? "[PROGRESSION] Timed reset safeguard: " + progressionPending.size + " unique augmentations ready."
+            : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
+                getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary);
     if (earlyInstallReason && (!shouldReset || progressionForceDue)) {
         shouldReset = true;
         installCountdown = 0;
@@ -1575,7 +1607,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     }
 
     const delayReason = await shouldDelayAutomatedInstall(ns, resetInfo, status,
-        progressionForceDue ? Math.min(augsNeeded, 4) : augsNeeded, augsNeededInclNf,
+        progressionForceDue ? Math.min(augsNeeded, forcedInstallMin) : augsNeeded, augsNeededInclNf,
         !!earlyInstallReason);
     if (delayReason) {
         state.reservedPurchase = 0;
@@ -1658,7 +1690,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         const actual = new Set(ownedAugmentations.filter(a =>
             a !== strNF && !installedAugmentations.includes(a)));
 
-        if (actual.size < 4) return {
+        if (actual.size < forcedInstallMin) return {
             status: "[PROGRESSION] Only " + actual.size +
                 " unique augmentations purchased; retrying later."
         };
