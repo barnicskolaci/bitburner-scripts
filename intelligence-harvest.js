@@ -9,13 +9,21 @@ export async function main(ns) {
     const deadline = Math.min(Number(ns.args[0]), Date.now()+(phase==="pre-pill"?45000:120000));
     const nodeStart = Number(ns.args[1]);
     const reset = ns.getResetInfo();
-    if (!Number.isFinite(deadline) || deadline <= Date.now() || reset.lastNodeReset !== nodeStart) return;
-    if (phase==="pre-pill") {
-        if (reset.lastAugReset!==Number(ns.args[3]) ||
-            !ns.singularity.getOwnedAugmentations(true).includes("The Red Pill") ||
-            ns.singularity.getOwnedAugmentations(false).includes("The Red Pill")) return;
-    } else if (!ns.serverExists("w0r1d_d43m0n") || !ns.hasRootAccess("w0r1d_d43m0n") ||
-        ns.getPlayer().skills.hacking < ns.getServerRequiredHackingLevel("w0r1d_d43m0n")) return;
+    const reject=async reason=>{
+        const result={event:"intelligence_harvest",phase,reason,completed:false,nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,bought:[],estimatedIntelligenceXp:0};
+        await ns.write("/Temp/intelligence-harvest-result.txt",JSON.stringify(result),"w");
+        writeBenchmark(ns,result,"intelligence-harvest",reset);
+    };
+    if(!Number.isFinite(deadline)||deadline<=Date.now())return reject("expired-deadline");
+    if(reset.lastNodeReset!==nodeStart)return reject("node-mismatch");
+    try{
+        if(phase==="pre-pill"){
+            if(reset.lastAugReset!==Number(ns.args[3]))return reject("augmentation-cycle-mismatch");
+            if(!ns.singularity.getOwnedAugmentations(true).includes("The Red Pill"))return reject("pill-not-purchased");
+            if(ns.singularity.getOwnedAugmentations(false).includes("The Red Pill"))return reject("pill-already-installed");
+        }else if(!ns.serverExists("w0r1d_d43m0n")||!ns.hasRootAccess("w0r1d_d43m0n")||
+            ns.getPlayer().skills.hacking<ns.getServerRequiredHackingLevel("w0r1d_d43m0n"))return reject("victory-not-confirmed");
+    }catch(e){return reject("eligibility-error: "+String(e));}
     const started = Date.now();
     let joined = [], bought = [], failures = [], nearWaitMs = 0, reason = "exhausted-ready-offers";
     const prereqs = new Map(), blocked = new Set();
@@ -88,11 +96,11 @@ export async function main(ns) {
         if (Date.now() >= deadline) reason = "deadline";
         else if (bought.length >= maxPurchases) reason = "purchase-cap";
     } catch (e) { reason = "error: " + String(e); }
-    const result = { event:"intelligence_harvest", phase, reason, durationMs:Date.now()-started, joined, bought, failures,
+    const result = { event:"intelligence_harvest", phase, reason, completed:!reason.startsWith("error:"), durationMs:Date.now()-started, joined, bought, failures,
         nearWaitMs, purchasedUnique:bought.filter(a=>a.name!==NF).length,
         purchasedNeuroFlux:bought.filter(a=>a.name===NF).length,
         estimatedIntelligenceXp:15*bought.length+7.5*joined.length };
+    await ns.write("/Temp/intelligence-harvest-result.txt",JSON.stringify({...result,nodeStart,augStart:reset.lastAugReset}),"w");
     writeBenchmark(ns,result,"intelligence-harvest",reset);
-    ns.write("/Temp/intelligence-harvest-result.txt",JSON.stringify({...result,nodeStart,augStart:reset.lastAugReset}),"w");
     ns.print("Intelligence harvest: "+bought.length+" augmentations, "+joined.length+" factions, estimated "+result.estimatedIntelligenceXp+" permanent XP.");
 }

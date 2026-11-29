@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { runHarvestPass } from './harvest-launch.js';
 import { soaNames, surplusSoaBudget } from './soa-policy.js';
 import { evaluateEarlyCycle } from './early-cycle-policy.js';
 import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
@@ -1256,57 +1257,49 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
 }
 
 async function runPrePillIntelligenceHarvest(ns, state, resetInfo) {
-    state.prePillHarvestAttempted = true;
-    await ns.write(installStateFile, JSON.stringify(state), "w");
-    const deadline = Date.now()+45000;
-    let pid = 0;
-    try {
-        if (stockValue>0) {
-            pid=ns.run(getFilePath("stockmaster.js"),1,"--liquidate","--kill-trader","--liquidation-pause-ms",60000);
-            const stopAt=Math.min(deadline,Date.now()+10000);
-            while(pid && ns.isRunning(pid) && Date.now()<stopAt) await ns.sleep(100);
-            if(pid && ns.isRunning(pid)) ns.kill(pid);
-        }
-        pid=0;
-        if(Date.now()<deadline)
-            pid=ns.run(getFilePath("intelligence-harvest.js"),1,deadline,resetInfo.lastNodeReset,"pre-pill",resetInfo.lastAugReset);
-        while(pid && ns.isRunning(pid) && Date.now()<deadline) await ns.sleep(100);
-        if(pid && ns.isRunning(pid)) ns.kill(pid);
-        let result=null;
-        try {result=JSON.parse(ns.read("/Temp/intelligence-harvest-result.txt")||"null");}catch{}
-        const completed=result?.nodeStart===resetInfo.lastNodeReset &&
-            result?.augStart===resetInfo.lastAugReset && result?.phase==="pre-pill";
-        benchmarkPurchase(ns,"intelligence_harvest_end",{phase:"pre-pill",workerStarted:!!pid,deadline,completed,
-            estimatedIntelligenceXp:completed?result.estimatedIntelligenceXp:null});
-    } finally {
-        if(pid && ns.isRunning(pid)) ns.kill(pid);
+    state.prePillHarvestAttempted=true;
+    await ns.write(installStateFile,JSON.stringify(state),"w");
+    const deadline=Date.now()+45000;
+    let stockPid=0,stockError=null;
+    if(stockValue>0){
+        try{
+            stockPid=ns.run(getFilePath("stockmaster.js"),1,"--liquidate","--kill-trader","--liquidation-pause-ms",60000);
+            const end=Math.min(deadline,Date.now()+10000);
+            while(stockPid&&ns.isRunning(stockPid)&&Date.now()<end)await ns.sleep(100);
+        }catch(e){stockError=String(e);}
+        finally{if(stockPid&&ns.isRunning(stockPid))ns.kill(stockPid);}
     }
+    const pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
+        dependencies:["benchmark-policy.js","progression-investment-policy.js"].map(getFilePath),
+        args:[deadline-1000,resetInfo.lastNodeReset,"pre-pill",resetInfo.lastAugReset],deadline,
+        resultFile:"/Temp/intelligence-harvest-result.txt",
+        expected:{nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,phase:"pre-pill"}});
+    const {result,...diagnostic}=pass;
+    benchmarkPurchase(ns,"intelligence_harvest_end",{phase:"pre-pill",deadline,stockWorkerStarted:!!stockPid,stockError,
+        ...diagnostic,estimatedIntelligenceXp:result?.estimatedIntelligenceXp??null,bought:result?.bought??[]});
+    if(!pass.completed)log(ns,"WARNING: Pre-Pill harvest incomplete: "+pass.reason+"; "+JSON.stringify(pass.launch??pass.error??null),true,"warning");
 }
 async function tryOpportunisticSoa(ns, resetInfo, ownedSourceFiles, trp, donationReserve) {
-    if (options['disable-opportunistic-soa'] || options['disable-intelligence-harvest'] ||
-        !(bitNode===5 || ownedSourceFiles[5]>0 || playerData.skills.intelligence>0) ||
-        !playerData.factions.includes(shadowsOfAnarchy) || !playerData.factions.includes("Daedalus") ||
-        !installedAugmentations.includes(soaWksHarmonizer) ||
-        soaNames.every(a=>ownedAugmentations.includes(a))) return 0;
+    const reject=reason=>{benchmarkPurchase(ns,"soa_surplus_evaluation",{reason});return 0;};
+    if(options['disable-opportunistic-soa']||options['disable-intelligence-harvest'])return reject("disabled");
+    if(!(bitNode===5||ownedSourceFiles[5]>0||playerData.skills.intelligence>0))return reject("intelligence-locked");
+    if(!playerData.factions.includes(shadowsOfAnarchy)||!playerData.factions.includes("Daedalus"))return reject("faction-not-joined");
+    if(!installedAugmentations.includes(soaWksHarmonizer))return reject("wks-not-installed");
+    if(soaNames.every(a=>ownedAugmentations.includes(a)))return reject("all-owned");
     const externalReserve=getReservedCash();
-    if (surplusSoaBudget({cash:playerData.money,pillPrice:trp.price,donationReserve,externalReserve,
-        initialBudget:playerData.money*0.10})<=0) return 0;
-    let pid=0;
+    const budget=surplusSoaBudget({cash:playerData.money,pillPrice:trp.price,donationReserve,externalReserve,initialBudget:playerData.money*.10});
+    if(budget<=0){benchmarkPurchase(ns,"soa_surplus_evaluation",{reason:"no-surplus-budget",cash:playerData.money,pillPrice:trp.price,donationReserve,externalReserve,budget});return 0;}
     const deadline=Date.now()+5000;
-    try {
-        await ns.write("/Temp/soa-surplus-result.txt","","w");
-        pid=ns.run(getFilePath("soa-surplus.js"),1,resetInfo.lastNodeReset,resetInfo.lastAugReset,donationReserve,externalReserve,deadline);
-        while(pid && ns.isRunning(pid) && Date.now()<deadline) await ns.sleep(100);
-        if(pid && ns.isRunning(pid)) ns.kill(pid);
-        const result=JSON.parse(ns.read("/Temp/soa-surplus-result.txt")||"null");
-        if(result?.nodeStart!==resetInfo.lastNodeReset||result?.augStart!==resetInfo.lastAugReset)return 0;
-        if(result.bought.length){
-            await refreshOwnedAfterAutomatedPurchase(ns);
-            log(ns,"INFO: Bought "+result.bought.length+" surplus SoA aug(s) for permanent Intelligence; preserving Red Pill progress.",true,"info");
-        }
-        return result.bought.length;
-    } catch(e){return 0;}
-    finally{if(pid && ns.isRunning(pid))ns.kill(pid);}
+    const pass=await runHarvestPass(ns,{script:getFilePath("soa-surplus.js"),
+        dependencies:["soa-policy.js","victory-policy.js","benchmark-policy.js"].map(getFilePath),
+        args:[resetInfo.lastNodeReset,resetInfo.lastAugReset,donationReserve,externalReserve,deadline-500],deadline,
+        resultFile:"/Temp/soa-surplus-result.txt",expected:{nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset}});
+    const {result,...diagnostic}=pass;
+    benchmarkPurchase(ns,"soa_surplus_evaluation",{...diagnostic,budget,bought:result?.bought??[],estimatedIntelligenceXp:result?.estimatedIntelligenceXp??null});
+    if(pass.workerStarted)try{await refreshOwnedAfterAutomatedPurchase(ns);}catch(e){benchmarkPurchase(ns,"soa_surplus_evaluation",{reason:"owned-refresh-failed",error:String(e)});}
+    const n=result?.bought?.length??0;
+    if(n)log(ns,"INFO: Bought "+n+" surplus SoA augmentation(s); preserving Red Pill progress.",true,"info");
+    return n;
 }
 function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
     const file = "/Temp/daedalus-favor-observation.txt";
