@@ -176,7 +176,8 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
     let locked=false;
     try{
         const reset=ns.getResetInfo(),now=Date.now(),s=readJson(ns,infrastructureSnapshotFile),lastCore=readJson(ns,corePurchaseFile);
-        const current=await query(ns,'[ns.getServer("home").cpuCores,ns.singularity.getUpgradeHomeCoresCost()]');
+        const current=await query(ns,'[ns.getServer("home").cpuCores,ns.singularity.getUpgradeHomeCoresCost()]',
+            '/Temp/home-core-upgrade-quote-v1.txt');
         const [cores,cost]=current;
         const evaluate=()=>evaluateHomeCore({cash:ns.getServerMoneyAvailable("home"),reserve:resetMode?reserve:progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
@@ -192,7 +193,7 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         const protectedCash=resetMode?Math.max(reserve,protectedCost):Math.max(protectedCost,progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
             goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}));
-        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && ns.singularity.upgradeHomeCores()',null,[cores,cost,protectedCash]);
+        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && ns.singularity.upgradeHomeCores()','/Temp/home-core-upgrade-purchase-v1.txt',[cores,cost,protectedCash]);
         if(!success){record("home_core_evaluation",{...decision,allow:false,reason:"purchase-failed"});return false;}
         await ns.write(corePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cores:cores+1,cost}),"w");
         record("home_core_upgrade",{...decision,previousCores:cores,cores:cores+1});

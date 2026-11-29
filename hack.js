@@ -840,7 +840,7 @@ export async function main(ns) {
                         const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
                         const usage=measureInfrastructureUsage(hosts,costs);
                         try{
-                            const cores=Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores'));
+                            const cores=Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores','/Temp/hack-home-core-count-v1.txt'));
                             if(Number.isInteger(cores)&&cores>=1)homeCoreCount=cores;
                         }catch{}
                         const pressure=usage.productiveUtilization>=0.85&&
