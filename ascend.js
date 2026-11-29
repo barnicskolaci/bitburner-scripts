@@ -103,6 +103,7 @@ export async function main(ns) {
     }
 
     const facmanArgs = ['--purchase', '--verbose'];
+    if (options.reset || options['install-augmentations']) facmanArgs.push('--reset-batch');
     if (options['cashroot-only']) facmanArgs.push('--purchase-mode', 'cashroot-only');
     if (options['skip-staneks-gift']) facmanArgs.push('--ignore-stanek');
     if (options['skip-faction-manager-purchase']) {

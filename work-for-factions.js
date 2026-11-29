@@ -4,6 +4,7 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { reputationForFavor } from './favor-policy.js';
+import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
 
 let options;
@@ -773,7 +774,7 @@ async function mainLoop(ns) {
 }
 
 async function getFinalNeuroFluxRepTopUp(ns, candidateFactions) {
-    if (currentBitnode == 8 || options['crime-focus'] || options['invites-only']) return null;
+    if (isNeuroFluxLeftoverPolicy(currentBitnode) || currentBitnode == 8 || options['crime-focus'] || options['invites-only']) return null;
     const nfRepReq = neuroFluxRepReq;
     if (!Number.isFinite(nfRepReq) || nfRepReq <= 0) return null;
     const candidates = [];

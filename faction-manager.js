@@ -7,6 +7,7 @@ import {
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureGoalFile } from './infrastructure-policy.js';
+import { inferNeuroFluxLevels, isNeuroFluxLeftoverPolicy, meetsInstallCount } from './neuroflux-policy.js';
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -63,6 +64,7 @@ const impracticalRepBlockedEarlyInstallMinRepGap = 10_000_000;
 const stockLiquidationPauseMs = 60 * 1000;
 // Various globals because this script does not do modularity well. Assigned values are all ignored, just used to get type hints
 let playerData = (/**@returns{Player}*/() => null)(), bitNode = 0, gangFaction = "", bladeburnerRank = null;
+let nfInstalledLevel = null;
 let numAugsAwaitingInstall = 0, nfLevelPurchased = 0, startingPlayerMoney = 0, stockValue = 0; // If the player holds stocks, their liquidation value will be determined
 let factionNames = [""], joinedFactions = [""], desiredAugs = [""], desiredStatsFilters = [""], purchaseFactionRepCosts = [];
 let ownedAugmentations = [""], installedAugmentations = [""], simulatedOwnedAugmentations = [""], allAugStats = [""], priorityAugs = [""];
@@ -206,6 +208,7 @@ const argsSchema = [ // The set of all command line arguments
     ['aug-desired', []], // These augs will be marked as "desired" whether or not they match desired-stats
     ['stat-desired', []], // Augs that give these will be starred (marked as desired and staged for purchase). If empty, defaults are picked based on your situation.
     ['neuroflux-disabled', false], // Set to true to skip including as many neuroflux upgrades as we can afford
+    ['reset-batch', false], // Ascend has independently chosen to reset; buy unique augs before leftover NF.
     ['purchase-mode', null], // Centralized purchase profile: cashroot-only, soa-only, no-neuroflux, any.
     ['purchase', false], // Set to true to pull the trigger on purchasing all desired augs in the order specified
     ['manage-installs', false], // Centralized autopilot purchase/install policy owner.
@@ -420,6 +423,10 @@ export async function main(ns) {
 
     // Determine the current bitnode multipliers
     bitNodeMults = await tryGetBitNodeMultipliers(ns);
+    const nfLevels = inferNeuroFluxLevels(augmentationData[strNF]?.reputation,
+        bitNodeMults?.AugmentationRepCost, installedAugmentations, ownedAugmentations);
+    nfInstalledLevel = nfLevels.installed;
+    nfLevelPurchased = nfInstalledLevel === null ? null : nfInstalledLevel + nfLevels.queued;
 
     // Create the table of all augmentations, and the breakdown of what we can afford
     await manageUnownedAugmentations(ns, omitAugs);
@@ -527,7 +534,8 @@ export async function main(ns) {
 
 function buildAugmentationStatus() {
     const augsAwaitingInstall = ownedAugmentations.slice(installedAugmentations.length); // Assumes augs are returned in purchased order
-    const nfInstalled = nfLevelPurchased - augsAwaitingInstall.filter(a => a == strNF).length;
+    const queuedNf = augsAwaitingInstall.filter(a => a == strNF).length;
+    const nfInstalled = nfInstalledLevel;
     return {
         installed_augs: installedAugmentations,
         installed_count: installedAugmentations.length,
@@ -535,7 +543,7 @@ function buildAugmentationStatus() {
         installed_count_ex_nf: installedAugmentations.filter(a => a != strNF).length,
         purchased_augs: ownedAugmentations,
         purchased_count: ownedAugmentations.length,
-        purchased_count_nf: nfLevelPurchased,
+        purchased_count_nf: nfInstalled === null ? null : nfInstalled + queuedNf,
         purchased_count_ex_nf: ownedAugmentations.filter(a => a != strNF).length,
         awaiting_install_augs: augsAwaitingInstall,
         awaiting_install_count: numAugsAwaitingInstall,
@@ -1011,7 +1019,7 @@ function appendAffordableNeuroFluxForInstallBatch(ns) {
     }
     let [purchaseCosts, totalRepCost, totalAugCost] = computeCosts(purchaseableAugs);
     let budget = Math.max(0, playerData.money + stockValue - getReservedCash());
-    nfLevelPurchased = Math.round(Math.log(augNf.price / (augCountMult ** numAugsAwaitingInstall * 750000 * bitNodeMults.AugmentationMoneyCost)) / Math.log(nfCountMult));
+    // Level inferred once from the reputation requirement, independent of cash price multipliers.
     let nfPurchased = purchaseableAugs.filter(a => a.name == strNF).length;
     let added = 0;
     while (added < 200) {
@@ -1362,8 +1370,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const installTargetReady = options['install-for-augs'].some(a =>
         !(a == augTRP && bn3DaedalusBlockers.length > 0) &&
         (status.affordable_augs.includes(a) || status.awaiting_install_augs.includes(a)));
-    let shouldReset = installTargetReady ||
-        summary.pendingAugCount >= augsNeeded || summary.pendingAugInclNfCount >= augsNeededInclNf;
+    const nfLeftoverOnly = isNeuroFluxLeftoverPolicy(bitNode);
+    let shouldReset = installTargetReady || meetsInstallCount({
+        leftoverOnly: nfLeftoverOnly, unique: summary.pendingAugCount, total: summary.pendingAugInclNfCount,
+        uniqueThreshold: augsNeeded, totalThreshold: augsNeededInclNf
+    });
     let installCountdown = Number(options['install-countdown']) || 0;
 
     const progressionOrdinary = ![3, 8, 10].includes(bitNode) &&
@@ -1431,7 +1442,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     // NeuroFlux-only resets while the economy is still rebuilding.
     if (!cashRootGateActive && !inFirstBn9Aug && !bn8FrequentInstall &&
         (Date.now() - resetInfo.lastAugReset) < 20 * 60 * 1000 &&
-        (progressionOrdinary ? progressionPending.size : summary.pendingAugInclNfCount) >= quickInstallThreshold) {
+        ((progressionOrdinary || nfLeftoverOnly) ? progressionPending.size : summary.pendingAugInclNfCount) >= quickInstallThreshold) {
         shouldReset = true;
         resetStatus = `We haven't been in this reset for long. We can do a quick reset immediately for a quick stat boost.\n${resetStatus}`;
         if (installCountdown > 30 * 1000 && !options['player-in-gang'])
@@ -1453,6 +1464,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.installCountdown = 0;
     }
 
+    // Do not make a repeatable-only reset just because many levels are available or queued.
+    if (nfLeftoverOnly && !installTargetReady && summary.pendingAugCount === 0) shouldReset = false;
     if (!shouldReset && bn8RedPillMode && !status.affordable_augs.includes(augTRP)) {
         state.reservedPurchase = 0;
         state.installCountdown = 0;
@@ -1521,7 +1534,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if (resetStatus.includes(baseResetStatus))
         resetStatus = resetStatus.replace(baseResetStatus, finalBaseResetStatus);
     baseResetStatus = finalBaseResetStatus;
-    const nfRepTopUpBlocker = (earlyInstallReason || progressionOrdinary) ? null : getInstallBatchNeuroFluxRepTopUpBlocker();
+    const nfRepTopUpBlocker = (nfLeftoverOnly || earlyInstallReason || progressionOrdinary) ? null : getInstallBatchNeuroFluxRepTopUpBlocker();
     if (nfRepTopUpBlocker) {
         state.reservedPurchase = finalTotalCost;
         state.installCountdown = 0;
@@ -2182,6 +2195,10 @@ async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
 
     // NEXT STEP: Add as many NeuroFlux levels to our purchase as we can (unless disabled)
     if (options['neuroflux-disabled']) return;
+    if (isNeuroFluxLeftoverPolicy(bitNode) && (options['manage-installs'] || options['reset-batch'])) {
+        outputRows.push("INFO: NeuroFlux reserved for the final, independently justified install batch.");
+        return;
+    }
     const remainingConcreteTargets = getConcreteTargetAugsNotInPurchaseOrder();
     const bn3FirstInstall = isBn3FirstAugReset() && installedAugmentations.filter(a => a != strNF).length == 0;
     const bn3FirstInstallNeedsNfFallback = bn3FirstInstall && !purchaseableAugs.some(aug => aug.name != strNF);
@@ -2198,7 +2215,7 @@ async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
     }
     const augNf = augmentationData[strNF];
     // We can reverse-engineer our current NeuroFlux level by looking at its current price, and knowing its cost scales at x1.14 per level.
-    nfLevelPurchased = Math.round(Math.log(augNf.price / (augCountMult ** numAugsAwaitingInstall * 750000 * bitNodeMults.AugmentationMoneyCost)) / Math.log(1.14));
+    // Level inferred once from the reputation requirement, independent of cash price multipliers.
     let nextNfLevel = nfLevelPurchased + 1;
     let getFrom = augNf.getFromJoined();
     // If No currently joined factions can provide us with the next level of Neuroflux, look for the best joined **or unjoined** faction to get NF from.
@@ -2285,8 +2302,23 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         !installedAugmentations.includes(augTRP) &&
         purchaseableAugs.length === 1 && purchaseableAugs[0].name === augTRP;
     if (!victoryOnly) {
+        const leftoverPolicy = isNeuroFluxLeftoverPolicy(bitNode) && (options['manage-installs'] || options['reset-batch']);
+        // Rebuild the NF tail after all concrete top-ups; never let planned NF consume their budget.
+        if (leftoverPolicy) purchaseableAugs = purchaseableAugs.filter(a => a.name !== strNF);
         appendAffordableConcreteAugsForInstallBatch(ns);
         appendAffordableNeuroFluxForInstallBatch(ns);
+        if (leftoverPolicy) {
+            const concrete = purchaseableAugs.filter(a => a.name !== strNF);
+            const [,repCost,uniqueCost] = computeCosts(concrete);
+            const [,totalRep,totalAug] = computeCosts(purchaseableAugs);
+            const nf = purchaseableAugs.length - concrete.length;
+            benchmarkPurchase(ns,"neuroflux_policy",{
+                phase:"final-purchase", reason:"leftover-after-concrete", unique:concrete.length,
+                neuroFlux:nf, uniqueCost:uniqueCost+repCost,
+                neuroFluxCost:Math.max(0,totalRep+totalAug-repCost-uniqueCost),
+                estimatedFactionRepMultiplier:Math.pow(augmentationData[strNF]?.stats?.faction_rep || 1,nf)
+            });
+        }
     }
     purchaseableAugs = normalizePurchaseOrderPrereqs(ns, purchaseableAugs, 'final purchase order', printToTerminal);
     let [purchaseCosts, totalRepCost, totalAugCost] = computeCosts(purchaseableAugs);
