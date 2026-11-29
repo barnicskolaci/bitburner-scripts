@@ -1,0 +1,21 @@
+// Daedalus invite gate and count-crossing policy; no game API side effects.
+export function evaluateDaedalusEligibility({installed, required, skills={}, cash, stocks=0}) {
+    const validCount=Number.isInteger(installed)&&installed>=0&&Number.isInteger(required)&&required>0;
+    const missing=validCount?Math.max(0,required-installed):null;
+    const skillReady=skills.hacking>=2500||["strength","defense","dexterity","agility"].every(k=>skills[k]>=1500);
+    const cashReady=Number.isFinite(cash)&&cash>=100e9;
+    const worthReady=Number.isFinite(cash)&&Number.isFinite(stocks)&&cash+Math.max(0,stocks)>=100.1e9;
+    const action=missing===null?"unknown-count":missing>0?"augmentations":skillReady?
+        cashReady?"join":worthReady?"liquidate":"money":
+        (cashReady||worthReady)&&skills.hacking>=1875?"hack-xp":"skills";
+    return {action,missing,skillReady,cashReady,worthReady};
+}
+
+export function daedalusCountCrossing({installedNames, pendingNames, required}) {
+    if(!Array.isArray(installedNames)||!Array.isArray(pendingNames)||!Number.isInteger(required)||required<1)return 0;
+    const installed=new Set(installedNames);
+    const missing=required-installed.size;
+    // Repeated NeuroFlux levels cannot open another count slot. Do not force a NeuroFlux-only reset.
+    const concrete=new Set(pendingNames.filter(n=>n!=="NeuroFlux Governor"&&!installed.has(n)));
+    return missing>0&&concrete.size>=missing?missing:0;
+}
