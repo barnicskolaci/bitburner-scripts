@@ -7,7 +7,7 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
-import { dismissIdleNotification, returnToTerminal } from './ui-idle.js';
+import { dismissIdleNotification, dismissSavedStoryNotification, returnToTerminal } from './ui-idle.js';
 
 const autopilotVersion = "2026-11-29-harvest-launch.1";
 const stockValueHelperRam = 3.6;
@@ -514,10 +514,12 @@ export async function main(ns) {
     /** Logic run periodically throughout the BN
      * @param {NS} ns */
     async function mainLoop(ns) {
-        // Autopilot already has a 2s loop. A single narrow notification check adds no helper process.
+        // Saved story alerts are safe to close even if UI automation is active or the solver timer is stale.
+        // Keep other notifications and terminal navigation behind the existing ownership guard.
         try {
+            const storyDismissed = dismissSavedStoryNotification();
             const uiBusy = ns.ps("home").some(p => /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|go)\.js$/.test(p.filename));
-            if (!uiBusy && !eval("window").tmrAutoInf) {
+            if (!storyDismissed && !uiBusy && !eval("window").tmrAutoInf) {
                 dismissIdleNotification();
                 if (startupTerminalPending) {
                     const doc = eval("document");

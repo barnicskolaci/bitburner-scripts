@@ -1,4 +1,4 @@
-import { returnToTerminal } from './ui-idle.js';
+import { returnToTerminal, dismissSavedStoryNotification } from './ui-idle.js';
 import { parseRewardQuote } from './infiltration-reward-policy.js';
 
 const argsSchema = [
@@ -102,6 +102,7 @@ export async function main(ns) {
         finally { clearInfiltrationActiveLock(ns); }
     }
     if (finalResult?.success) {
+        dismissSavedStoryNotification(getDocument());
         await dismissFactionInvitationModal(ns);
         // The reward is already claimed and the solver stopped. Leave the UI on Terminal
         // unless a completion handoff needs to own navigation (e.g. the casino bootstrap).
@@ -116,6 +117,7 @@ function log(ns, message) {
 }
 
 async function runInfiltrationAttempt(ns, options) {
+    dismissSavedStoryNotification(getDocument());
     if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout)) {
         log(ns, `WARNING: Previous infiltration UI did not fully clear before starting ${options.company}.`);
         return { success: false, reason: "previous-infiltration-active" };

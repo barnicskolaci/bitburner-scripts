@@ -12,6 +12,30 @@ function activeModals(doc) {
     return Array.from(doc.querySelectorAll(".MuiModal-root")).filter(visible);
 }
 
+function closeControl(button) {
+    return !!(button.querySelector('svg[data-testid="CloseIcon"]') ||
+        /closeButton/i.test(button.className || "") || button.getAttribute("aria-label") === "Close");
+}
+
+// Story alerts are informational, and the game saves the .msg separately.
+// Safe even while another automation worker owns navigation. Never dismiss a different modal.
+export function dismissSavedStoryNotification(doc = eval("document")) {
+    try {
+        const modal = activeModals(doc).at(-1);
+        if (!modal) return false;
+        const text = (modal.innerText || modal.textContent || "").replace(/\s+/g, " ").trim();
+        const buttons = Array.from(modal.querySelectorAll("button")).filter(b => visible(b) && !b.disabled);
+        const close = buttons.find(closeControl);
+        if (!close || !buttons.every(b => b === close || /^(?:OK|Close|Okay)$/i.test(textOf(b)))) return false;
+        // AlertManager can append an OK control; textContent also concatenates text across <br/>.
+        if (!/^Message received from unknown sender:/i.test(text) ||
+            !/This message was saved as\s+[\w.-]+\.msg\s+onto your home computer\.(?:\s*(?:OK|Close|Okay))?$/i.test(text))
+            return false;
+        close.click();
+        return true;
+    } catch { return false; }
+}
+
 // Only click known non-destructive controls, never Escape, a backdrop, or the last button.
 export function dismissIdleNotification(doc = eval("document")) {
     try {
@@ -24,19 +48,8 @@ export function dismissIdleNotification(doc = eval("document")) {
             if (later) { later.click(); return true; }
             return false;
         }
-        // MessageHelpers.tsx saves these .msg files on home independently of the popup.
-        // Match both the exact game-generated heading and saved-file footer, not arbitrary messages.
-        const savedStoryMessage = /^Message received from unknown sender:/i.test(text) &&
-            /This message was saved as\s+[\w.-]+\.msg\s+onto your home computer\.$/i.test(text);
-        if (savedStoryMessage) {
-            const close = buttons.find(b => b.querySelector('svg[data-testid="CloseIcon"]') ||
-                /closeButton/i.test(b.className || "") || b.getAttribute("aria-label") === "Close");
-            if (close && buttons.every(b => b === close || /^(?:OK|Close|Okay)$/i.test(textOf(b)))) {
-                close.click();
-                return true;
-            }
-            return false;
-        }
+        if (/^Message received from unknown sender:/i.test(text))
+            return dismissSavedStoryNotification(doc);
         // Only acknowledge a notification whose wording clearly identifies its purpose.
         // Do not dismiss prompts, errors, rewards, or choices.
         if (!/^(?:Soft Reset!$|(?:Congratulations[!.]?\s*)?(?:You (?:have |successfully )?(?:unlocked|joined|been invited to)\b[^?]*\bfaction\b|(?:A |New )?Faction\s+unlocked\b))/i.test(text) ||
