@@ -1,4 +1,4 @@
-import { evaluateDaedalusEligibility, daedalusCountCrossing } from "../daedalus-eligibility-policy.js";
+import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from "../daedalus-eligibility-policy.js";
 const eligibilityCases = [
   [
     {
@@ -263,4 +263,77 @@ const crossingCases = [
 ];
 for (const [input,expected] of eligibilityCases) if(evaluateDaedalusEligibility(input).action!==expected) throw Error(JSON.stringify(input));
 for (const [input,expected] of crossingCases) if(daedalusCountCrossing(input)!==expected) throw Error(JSON.stringify(input));
-console.log(`${eligibilityCases.length+crossingCases.length} Daedalus eligibility tests passed`);
+const xpCases = [
+  [
+    {
+      "now": 1000,
+      "action": "hack-xp",
+      "pendingUnique": 0
+    },
+    {
+      "deadline": 0,
+      "hold": false
+    }
+  ],
+  [
+    {
+      "now": 1000,
+      "action": "hack-xp",
+      "pendingUnique": 1
+    },
+    {
+      "deadline": 901000,
+      "hold": true
+    }
+  ],
+  [
+    {
+      "now": 900999,
+      "priorDeadline": 901000,
+      "action": "hack-xp",
+      "pendingUnique": 5
+    },
+    {
+      "deadline": 901000,
+      "hold": true
+    }
+  ],
+  [
+    {
+      "now": 901000,
+      "priorDeadline": 901000,
+      "action": "hack-xp",
+      "pendingUnique": 5
+    },
+    {
+      "deadline": 901000,
+      "hold": false
+    }
+  ],
+  [
+    {
+      "now": 150000,
+      "priorDeadline": 901000,
+      "action": "money",
+      "pendingUnique": 3
+    },
+    {
+      "deadline": 901000,
+      "hold": false
+    }
+  ],
+  [
+    {
+      "now": 1000000,
+      "priorDeadline": 901000,
+      "action": "hack-xp",
+      "pendingUnique": 3
+    },
+    {
+      "deadline": 901000,
+      "hold": false
+    }
+  ]
+];
+for (const [input,expected] of xpCases) if(JSON.stringify(evaluateDaedalusXpHold(input))!==JSON.stringify(expected)) throw Error(JSON.stringify(input));
+console.log(`${eligibilityCases.length+crossingCases.length+xpCases.length} Daedalus eligibility tests passed`);

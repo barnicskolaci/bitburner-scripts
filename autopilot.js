@@ -822,7 +822,11 @@ export async function main(ns) {
                 hacking: player.skills.hacking, combat: ["strength","defense","dexterity","agility"].map(k => player.skills[k]),
                 ...plan, singularityAvailable
             });
-            if (!singularityAvailable) return;
+            if (!singularityAvailable) {
+                if (["join", "liquidate"].includes(plan.action))
+                    log_once(ns, "Daedalus count and skills are ready; obtain $100b cash and accept the invitation manually.", true, "info");
+                return;
+            }
             if (plan.action === "liquidate") forceStockLiquidation = true;
             if (plan.action === "join" && Date.now() - lastDaedalusJoinAttempt >= 10000) {
                 lastDaedalusJoinAttempt = Date.now();

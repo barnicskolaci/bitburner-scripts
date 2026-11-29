@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { evaluateEarlyCycle } from './early-cycle-policy.js';
-import { evaluateDaedalusEligibility, daedalusCountCrossing } from './daedalus-eligibility-policy.js';
+import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
 import {
@@ -578,6 +578,7 @@ function readInstallState(ns, resetInfo) {
         installCountdownResets: Number(state.installCountdownResets) || 0,
         reservedPurchase: Number(state.reservedPurchase) || 0,
         lastBn8TrpPurchaseAttempt: Number(state.lastBn8TrpPurchaseAttempt) || 0,
+        daedalusXpHoldDeadline: Number(state.daedalusXpHoldDeadline) || 0,
         companyResetHold: state.companyResetHold && Number.isFinite(state.companyResetHold.deadline) &&
             Number.isFinite(state.companyResetHold.startedAt) ? state.companyResetHold : null,
     };
@@ -1475,6 +1476,22 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.installCountdown = 0;
         writeInstallState(ns, state);
         return { status: "[DAEDALUS ELIGIBILITY] Count and skills ready; preserving cycle for cash/invitation." };
+    }
+
+    if (countRoute) {
+        const xpHold = evaluateDaedalusXpHold({ now: Date.now(), priorDeadline: state.daedalusXpHoldDeadline,
+            action: eligibility.action, pendingUnique: progressionPending.size });
+        if (xpHold.deadline !== state.daedalusXpHoldDeadline) {
+            state.daedalusXpHoldDeadline = xpHold.deadline;
+            writeInstallState(ns, state);
+        }
+        if (xpHold.hold) {
+            state.reservedPurchase = 0;
+            state.installCountdown = 0;
+            writeInstallState(ns, state);
+            return { status: "[DAEDALUS ELIGIBILITY] Bounded XP rush: " + playerData.skills.hacking +
+                "/2500 hacking; reset protection expires in " + formatDuration(xpHold.deadline - Date.now()) + "." };
+        }
     }
 
     // Keep specialist routes, gang batching, explicit priority installs and established economies unchanged.

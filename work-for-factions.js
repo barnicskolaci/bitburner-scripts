@@ -950,8 +950,7 @@ async function earnFactionInvite(ns, factionName) {
                 " more installed augmentations needed; continuing other faction work.");
         if (plan.action === "join")
             return await waitForFactionInvite(ns, factionName);
-        if (plan.action === "money")
-            return deferFactionInvite(ns, factionName, "Daedalus: skills and augmentation count ready; waiting for cash.");
+        // The normal money gate below records the cash shortfall for existing money-infiltration fallback.
     }
 
     // Can't join certain factions for various reasons

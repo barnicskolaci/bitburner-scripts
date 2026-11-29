@@ -19,3 +19,9 @@ export function daedalusCountCrossing({installedNames, pendingNames, required}) 
     const concrete=new Set(pendingNames.filter(n=>n!=="NeuroFlux Governor"&&!installed.has(n)));
     return missing>0&&concrete.size>=missing?missing:0;
 }
+
+export function evaluateDaedalusXpHold({now, priorDeadline=0, action, pendingUnique}) {
+    // One fixed opportunity per augmentation cycle, even if cash/skills later fluctuate.
+    const deadline=priorDeadline>0?priorDeadline:action==="hack-xp"&&pendingUnique>0?now+15*60000:0;
+    return {deadline,hold:action==="hack-xp"&&pendingUnique>0&&now<deadline};
+}
