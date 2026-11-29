@@ -6,6 +6,21 @@ const TOPOLOGY_FILE = "/Temp/darknet-topology.txt";
 const STASIS_FILE = "stasis.js";
 const STORM_FILE = "darknet-storm.js";
 const PHISHING_FILE = "darknet-phishing.js";
+const SHARE_FILE = "share-home-worker.js";
+const REP_TARGET_FILE = "/Temp/work-for-factions-rep-target.txt";
+const RESOURCE_VERSION = "--resource-v1";
+let lastResourceSignature = "";
+let lastResourceCheck = 0;
+function hasDirectRepDemand(t,now) {
+    return t?.status==="active" && t.method==="direct-work" && Number.isFinite(t.updated) &&
+        now>=t.updated && now-t.updated<=20000 && Number.isFinite(t.etaMs) && t.etaMs>=60000 && t.remainingRep>0;
+}
+function allocateDarknetRam({available,reserve,phishingRam,shareRam,directRep}) {
+    const budget=Math.max(0,available-reserve);
+    const shareThreads=directRep&&shareRam>0?Math.floor(budget*0.5/shareRam):0;
+    const phishingThreads=phishingRam>0?Math.floor(Math.max(0,budget-shareThreads*shareRam)/phishingRam):0;
+    return {budget,shareThreads,phishingThreads};
+}
 const STORM_SEED_PROGRAM = "STORM_SEED.exe";
 const skippedSpreadForRam = new Set();
 
@@ -68,9 +83,9 @@ export async function main(ns) {
             await syncKnownPasswords(ns, String(options.origin));
             await syncDarknetCacheFile(ns, TOPOLOGY_FILE, String(options.origin));
             await freeLocalBlockedRam(ns);
-            const dedicatedPhishing = !options["disable-phishing"] && await launchLocalPhishingWorker(ns);
+            const dedicatedPhishing = !options["disable-phishing"] && await launchLocalPhishingWorker(ns, options["resource-v1"]);
             if (!options["disable-phishing"] && !dedicatedPhishing) await tryPhishing(ns);
-            await crawlNeighbors(ns, script, String(options.origin), interval, maxAttempts, options["verbose-terminal"]);
+            await crawlNeighbors(ns, script, String(options.origin), interval, maxAttempts, options["verbose-terminal"], options["resource-v1"]);
         } catch (error) {
             ns.print(`WARN: Darknet worker cycle failed on ${ns.getHostname()}: ${formatError(error)}`);
         }
@@ -85,6 +100,7 @@ function parseOptions(args) {
         "max-attempts-per-host": 160,
         "disable-phishing": false,
         "dedicated-phishing": false,
+        "resource-v1": false,
         "verbose-terminal": false,
         "self-test": false,
         help: false,
@@ -107,7 +123,7 @@ function parseOptions(args) {
     return options;
 }
 
-async function crawlNeighbors(ns, script, origin, interval, maxAttempts, verboseTerminal) {
+async function crawlNeighbors(ns, script, origin, interval, maxAttempts, verboseTerminal, managedResources = false) {
     const host = ns.getHostname();
     const knownPasswords = readKnownPasswords(ns);
     const neighbors = ns.dnet.probe(false).filter(server => server !== origin && server !== host);
@@ -138,7 +154,7 @@ async function crawlNeighbors(ns, script, origin, interval, maxAttempts, verbose
             if (writeKnownPasswords(ns, knownPasswords)) await syncKnownPasswords(ns, origin);
         }
 
-        await spreadToNeighbor(ns, script, target, password, interval, verboseTerminal);
+        await spreadToNeighbor(ns, script, target, password, interval, verboseTerminal, managedResources);
     }
 }
 
@@ -540,13 +556,17 @@ function getCharsetForPasswordFormat(format) {
     return null;
 }
 
-async function spreadToNeighbor(ns, script, target, password, interval, verboseTerminal) {
+async function spreadToNeighbor(ns, script, target, password, interval, verboseTerminal, managedResources = false) {
     try {
         const session = ns.dnet.connectToSession(target, password);
         if (!session.success) return;
+        const existing=ns.ps(target).filter(p=>p.filename===script||p.filename.endsWith("/"+script));
+        // preventDuplicates compares arguments as well as filenames; do not launch another crawler from a different parent.
+        if(existing.some(p=>!managedResources||p.args.includes(RESOURCE_VERSION)||!p.args.includes("--dedicated-phishing")))return;
         const requiredRam = ns.getScriptRam(script, ns.getHostname());
         const maxRam = ns.getServerMaxRam(target);
-        const freeRam = maxRam - ns.getServerUsedRam(target);
+        const reclaimable=existing.reduce((sum,p)=>sum+p.threads*ns.getScriptRam(p.filename,target),0);
+        const freeRam = maxRam - ns.getServerUsedRam(target)+reclaimable;
         if (requiredRam <= 0 || maxRam < requiredRam || freeRam < requiredRam) {
             const key = `${target}:${requiredRam}:${maxRam}`;
             if (!skippedSpreadForRam.has(key)) {
@@ -559,15 +579,15 @@ async function spreadToNeighbor(ns, script, target, password, interval, verboseT
         await ns.scp(script, target, ns.getHostname());
         if (ns.fileExists(PHISHING_FILE, ns.getHostname())) await ns.scp(PHISHING_FILE, target, ns.getHostname());
         if (ns.fileExists(STASIS_FILE, ns.getHostname())) await ns.scp(STASIS_FILE, target, ns.getHostname());
+        if(managedResources&&ns.fileExists(SHARE_FILE,ns.getHostname()))await ns.scp(SHARE_FILE,target,ns.getHostname());
         if (ns.fileExists(STORM_FILE, ns.getHostname())) await ns.scp(STORM_FILE, target, ns.getHostname());
         if (ns.fileExists(STATE_FILE, ns.getHostname())) await ns.scp(STATE_FILE, target, ns.getHostname());
         if (ns.fileExists(TOPOLOGY_FILE, ns.getHostname())) await ns.scp(TOPOLOGY_FILE, target, ns.getHostname());
         await launchStormHelperIfPossible(ns, target, verboseTerminal);
         const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing"];
+        if(managedResources)args.push(RESOURCE_VERSION);
         if (verboseTerminal) args.push("--verbose-terminal");
-        for (const process of ns.ps(target).filter(process =>
-            (process.filename === script || process.filename.endsWith(`/${script}`)) && !process.args.includes("--dedicated-phishing")))
-            ns.kill(process.pid);
+        for(const process of existing)ns.kill(process.pid);
         const pid = ns.exec(script, target, { threads: 1, preventDuplicates: true }, ...args);
         if (pid > 0) ns.print(`INFO: Spread ${script} to ${target} (pid ${pid}).`);
     } catch (error) {
@@ -575,7 +595,8 @@ async function spreadToNeighbor(ns, script, target, password, interval, verboseT
     }
 }
 
-async function launchLocalPhishingWorker(ns) {
+async function launchLocalPhishingWorker(ns, managedResources = false) {
+    if(managedResources)return await manageLocalResources(ns);
     const host = ns.getHostname();
     if (!ns.fileExists(PHISHING_FILE, host)) return false;
     if (isScriptRunning(ns, host, PHISHING_FILE)) return true;
@@ -590,6 +611,41 @@ async function launchLocalPhishingWorker(ns) {
         return true;
     }
     return false;
+}
+
+async function manageLocalResources(ns) {
+    const host=ns.getHostname(),now=Date.now(),procs=ns.ps(host);
+    const phishing=procs.filter(p=>p.filename===PHISHING_FILE && p.args.length===0);
+    const sharing=procs.filter(p=>p.filename===SHARE_FILE&&p.args.includes("--darknet-lease"));
+    if(now-lastResourceCheck<30000&&phishing.length&&!sharing.length)return true;
+    lastResourceCheck=now;
+    let target=null;
+    if(ns.fileExists(REP_TARGET_FILE,"home")){
+        try{if(await ns.scp(REP_TARGET_FILE,host,"home"))target=JSON.parse(ns.read(REP_TARGET_FILE));}catch{}
+    }
+    const phishingRam=ns.fileExists(PHISHING_FILE,host)?ns.getScriptRam(PHISHING_FILE,host):0;
+    const shareRam=ns.fileExists(SHARE_FILE,host)?ns.getScriptRam(SHARE_FILE,host):0;
+    const reserve=Math.max(16,...[STASIS_FILE,STORM_FILE,"darknet-migration.js","darknet-stock.js"]
+        .filter(f=>ns.fileExists(f,host)&&!procs.some(p=>p.filename===f))
+        .map(f=>ns.getScriptRam(f,host)).filter(Number.isFinite));
+    const oldPhish=phishing.reduce((n,p)=>n+p.threads,0),oldShare=sharing.reduce((n,p)=>n+p.threads,0);
+    const available=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)+oldPhish*phishingRam+oldShare*shareRam);
+    const directRep=hasDirectRepDemand(target,now);
+    const a=allocateDarknetRam({available,reserve,phishingRam,shareRam,directRep});
+    const significant=(old,next)=>Math.abs(old-next)>=Math.max(1,Math.ceil(old*0.15));
+    if(phishing.length>1||sharing.length>1||significant(oldPhish,a.phishingThreads)||significant(oldShare,a.shareThreads)){
+        for(const p of [...phishing,...sharing])ns.kill(p.pid);
+        if(a.shareThreads>0)ns.exec(SHARE_FILE,host,{threads:a.shareThreads,preventDuplicates:true},"--darknet-lease");
+        if(a.phishingThreads>0)ns.exec(PHISHING_FILE,host,{threads:a.phishingThreads,preventDuplicates:true});
+    }
+    const live=ns.ps(host),actualPhishing=live.filter(p=>p.filename===PHISHING_FILE).reduce((n,p)=>n+p.threads,0),
+        actualSharing=live.filter(p=>p.filename===SHARE_FILE&&p.args.includes("--darknet-lease")).reduce((n,p)=>n+p.threads,0);
+    const signature=[directRep,actualPhishing,actualSharing,reserve].join("|");
+    if(signature!==lastResourceSignature){
+        lastResourceSignature=signature;
+        ns.print("INFO: Darknet resource allocation "+JSON.stringify({host,directRep,available,reserve,actualPhishing,actualSharing}));
+    }
+    return actualPhishing>0||actualSharing>0;
 }
 
 async function launchStormHelperIfPossible(ns, target, verboseTerminal) {

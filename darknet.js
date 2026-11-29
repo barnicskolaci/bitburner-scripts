@@ -13,6 +13,7 @@ export async function main(ns) {
         ["promote-stock", ""],
         ["disable-migration", false],
         ["disable-stock-promotion", false],
+        ["legacy-resource-allocation", false],
         ["no-tail-windows", false],
         ["verbose-terminal", false],
         ["help", false],
@@ -71,15 +72,18 @@ export async function main(ns) {
             if (!options["disable-stock-promotion"] && ns.fileExists(stockWorker, "home")) await ns.scp(stockWorker, darkweb, "home");
             if (stormWorker && ns.fileExists(stormWorker, "home")) await ns.scp(stormWorker, darkweb, "home");
             if (stasis && ns.fileExists(stasis, "home")) await ns.scp(stasis, darkweb, "home");
+            if(!options["legacy-resource-allocation"]&&ns.fileExists("share-home-worker.js","home"))await ns.scp("share-home-worker.js",darkweb,"home");
             if (ns.fileExists("/Temp/stock-symbols.txt", "home")) await ns.scp("/Temp/stock-symbols.txt", darkweb, "home");
             const workerArgs = [
                 "--origin", "home",
                 "--dedicated-phishing",
             ];
+            if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
-                !runningWorker.args.includes("--dedicated-phishing")) {
+                (!runningWorker.args.includes("--dedicated-phishing") ||
+                    (!options["legacy-resource-allocation"] && !runningWorker.args.includes("--resource-v1")))) {
                 ns.kill(runningWorker.pid);
                 terminalLog(ns, options, `INFO: Restarting ${worker} on ${darkweb} to enable dedicated phishing.`);
                 await ns.sleep(100);
