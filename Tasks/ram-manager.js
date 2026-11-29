@@ -86,9 +86,10 @@ export async function main(ns) {
         }
 
         const nextRam = currentRam * 2;
-        if (options['roi-gate'] && currentRam >= 8192) {
-            ns.rm("/Temp/home-ram-priority.txt");
-            const roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam});
+        let roi=null;
+        if (options['roi-gate']) {
+            if(currentRam>=8192)ns.rm("/Temp/home-ram-priority.txt");
+            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam});
             record("infrastructure_roi_evaluation", {kind:"home",currentRam,nextRam,cost,...roi});
             if (!roi.allow) return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
         }
@@ -102,7 +103,6 @@ export async function main(ns) {
         const upgradeDesc = `home RAM from ${formatRam(currentRam)} to ${formatRam(nextRam)} (cost: ${formatMoney(cost)})`;
         if (spendable < cost)
             return log(ns, `Money we're allowed to spend (${formatMoney(spendable)}) is less than the cost (${formatMoney(cost)}) to upgrade ${upgradeDesc}`);
-        if (options['roi-gate'] && currentRam >= 8192) markInfrastructurePurchase(ns,"home",cost);
         if (!(await getNsDataThroughFile(ns, `ns.singularity.upgradeHomeRam()`)))
             return log(ns, `ERROR: Failed to upgrade ${upgradeDesc} thinking we could afford it ` +
                 `(cash: ${formatMoney(money)} budget: ${formatMoney(spendable)})`, true, 'error');
@@ -112,6 +112,7 @@ export async function main(ns) {
                 previousRam: currentRam, ram: nextRam, cost
             }, "Tasks/ram-manager", ns.getResetInfo());
         } catch {}
+        if(options['roi-gate']&&currentRam>=8192)await markInfrastructurePurchase(ns,"home",cost,roi);
         // Otherwise, we've successfully upgraded home ram.
         log(ns, `SUCCESS: Upgraded ${upgradeDesc}`, true, 'success');
         const newMaxRam = await getNsDataThroughFile(ns, `ns.getServerMaxRam(ns.args[0])`, null, ["home"]);

@@ -232,16 +232,28 @@ async function tryToBuyBestServerPossible(ns) {
         return setStatus(ns, `${prefix}the most RAM we can buy (${formatRam(maxRamPossibleToBuy)}) on our budget of ` +
             `${formatMoney(spendableMoney)} is less than our previously purchased server ${bestServerName} RAM ${formatRam(bestServerRam)}`);
 
-    // Evaluate incremental capacity and actual upgrade cost, not full server size.
-    if (options['roi-gate']) {
-        const upgrading = purchasedServers.length >= maxPurchasedServers;
-        const deltaRam = maxRamPossibleToBuy - (upgrading ? worstServerRam : 0);
-        const actualCost = cost - (upgrading ? costByRamExponent[Math.log2(worstServerRam)] : 0);
-        const roi = checkInfrastructure(ns,{kind:"cloud",cost:actualCost,addedRam:deltaRam,cash:cashMoney,
-            reserve:absReservedMoney,homeRam:ns.getServerMaxRam("home"),networkRam:totalMaxRam});
-        Object.assign(benchmarkHostDecision,{roi,candidateCost:actualCost,addedRam:deltaRam});
-        if (!roi.allow) return setStatus(ns, `INFO: Cloud ROI gate: ${roi.reason}`);
-        markInfrastructurePurchase(ns,"cloud",actualCost);
+    // Test smaller valid purchases too: the largest affordable server may fail the ROI cap.
+    let roi=null;
+    if(options['roi-gate']){
+        const upgrading=purchasedServers.length>=maxPurchasedServers;
+        const homeRam=ns.getServerMaxRam("home");
+        const minSize=Math.max(2**minRamExponent,upgrading?2*worstServerRam:0,
+            options['allow-worse-purchases']?0:bestServerRam);
+        let selected=false;
+        for(let exp=exponentLevel;exp>=minRamExponent;exp--){
+            const size=2**exp;
+            if(size<minSize)break;
+            if(exp<maxPurchasableServerRamExponent&&(size<homeRam*options['compare-to-home-threshold']||
+                size<totalMaxRam*options['compare-to-network-ram-threshold']))break;
+            const actualCost=upgrading?await getNsDataThroughFile(ns,'ns.cloud.getServerUpgradeCost(ns.args[0], ns.args[1])',null,[worstServerName,size]):costByRamExponent[exp];
+            const deltaRam=size-(upgrading?worstServerRam:0);
+            roi=checkInfrastructure(ns,{kind:"cloud",cost:actualCost,addedRam:deltaRam,cash:ns.getServerMoneyAvailable("home"),
+                reserve:absReservedMoney,homeRam,networkRam:totalMaxRam});
+            Object.assign(benchmarkHostDecision,{roi,candidateCost:actualCost,addedRam:deltaRam});
+            if(roi.allow&&actualCost<=spendableMoney){maxRamPossibleToBuy=size;cost=actualCost;selected=true;break;}
+            if(!["cash-fraction-limit","payback-too-long","reserved-cash"].includes(roi.reason))break;
+        }
+        if(!selected)return setStatus(ns,`INFO: Cloud ROI gate: ${roi?.reason??"no-valid-increment"}`);
     }
     let purchasedServer,
         isUpgrade = false
@@ -253,7 +265,7 @@ async function tryToBuyBestServerPossible(ns) {
                 `and all have the maximum possible RAM (${formatRam(maxPurchasableServerRam)}).`);
         }
 
-        cost -= costByRamExponent[Math.log2(worstServerRam)]
+        if(!options['roi-gate'])cost -= costByRamExponent[Math.log2(worstServerRam)]
         isUpgrade = true
         purchasedServer = (await getNsDataThroughFile(ns, `ns.cloud.upgradeServer(ns.args[0], ns.args[1])`, null,
             [worstServerName, maxRamPossibleToBuy])) ? worstServerName : "";
@@ -265,6 +277,7 @@ async function tryToBuyBestServerPossible(ns) {
         setStatus(ns, `${prefix}Could not ${isUpgrade ? 'upgrade' : 'purchase'} a server with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} with a budget of ${formatMoney(spendableMoney)}.`);
     else {
+        if(options['roi-gate'])await markInfrastructurePurchase(ns,"cloud",cost,roi);
         log(ns, `SUCCESS: ${isUpgrade ? 'Upgraded' : 'Purchased'} server ${purchasedServer} with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} (budget was ${formatMoney(spendableMoney)})`, true, 'success');
         try {

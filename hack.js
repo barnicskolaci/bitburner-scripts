@@ -7,7 +7,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage } from './infrastructure-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -817,19 +817,25 @@ export async function main(ns) {
                     lastEconomyBenchmark = Date.now();
                     try {
                         const mode = xpOnly ? "xp" : moneyFocus ? "money" : "normal";
-                        const pressure = network.totalMaxRam > 0 &&
-                            1 - network.totalFreeRam / network.totalMaxRam >= 0.85 &&
-                            (failed.length > 0 || preppedButNotTargeting.length > 0 ||
-                                moneyFocusTopUpRequested > moneyFocusTopUpScheduled);
-                        const sample = observeInfrastructure(previousInfrastructureSample, {
-                            ts:lastEconomyBenchmark, nodeStart:benchmarkResetInfo?.lastNodeReset,
-                            augStart:benchmarkResetInfo?.lastAugReset, pid:ns.pid, mode,
-                            networkRam:network.totalMaxRam, availableRam:network.totalFreeRam,
-                            homeRam:ns.getServerMaxRam("home"), pressure,
-                            hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking ?? 0
+                        // Sample only on the existing minute heartbeat. Ignore helper and XP RAM as investment demand.
+                        const hosts=getAllServers().filter(server=>server.hasRoot()).map(server=>{
+                            const used=server.usedRam();
+                            return {name:server.name,capacity:server.totalRam(),physical:server.totalRam(true),used,
+                                processes:used>0?processList(ns,server.name,false):[]};
+                        });
+                        const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
+                        const usage=measureInfrastructureUsage(hosts,costs);
+                        const pressure=usage.productiveUtilization>=0.85&&
+                            (failed.length>0||preppedButNotTargeting.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled);
+                        const sample=observeInfrastructure(previousInfrastructureSample,{
+                            ts:lastEconomyBenchmark,nodeStart:benchmarkResetInfo?.lastNodeReset,
+                            augStart:benchmarkResetInfo?.lastAugReset,pid:ns.pid,mode,
+                            ...usage,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||h.used>0).reduce((t,h)=>t+h.physical,0),
+                            availableRam:network.totalFreeRam,homeRam:ns.getServerMaxRam("home"),pressure,
+                            hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking??0
                         });
                         previousInfrastructureSample = sample;
-                        ns.write(infrastructureSnapshotFile,JSON.stringify(sample),"w");
+                        await ns.write(infrastructureSnapshotFile,JSON.stringify(sample),"w");
                         if (daemonHost !== "home") await ns.scp(infrastructureSnapshotFile,"home",daemonHost);
                     } catch {}
                     try {
@@ -845,6 +851,7 @@ export async function main(ns) {
                             loopMs: Date.now() - start, maxBatches, cycleTimingDelay,
                             queueDelay, loopInterval, maxStealPercentage, homeReservedRam,
                             availableRam: network.totalFreeRam,
+                            infrastructure: previousInfrastructureSample,
                             maxPossibleTargets, preppedButNotTargeting: preppedButNotTargeting.length,
                             cantHack: cantHack.length, prePrepping: cantHackButPrepping.length,
                             unrooted: notRooted.length, inefficientTargets: inefficientMoneyTargets.length,
