@@ -1,7 +1,7 @@
 import { writeBenchmark } from '../benchmark-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } from '../helpers.js'
-import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from '../infrastructure-policy.js';
+import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore, corePurchaseFile } from '../infrastructure-policy.js';
 
 const max_ram = 2 ** 30;
 const argsSchema = [
@@ -57,6 +57,11 @@ export async function main(ns) {
                 coreCost <= 0.1 * freeCash && coreCost <= spendable &&
                 await getNsDataThroughFile(ns, 'ns.singularity.upgradeHomeCores()')) {
                 spendable -= coreCost;
+                // Share the ROI path's cooldown so both purchase paths cannot double-buy.
+                try {
+                    const r = ns.getResetInfo();
+                    await ns.write(corePurchaseFile, JSON.stringify({ ts: Date.now(), nodeStart: r.lastNodeReset, augStart: r.lastAugReset, cost: coreCost }), "w");
+                } catch {}
                 try {
                     writeBenchmark(ns, {
                         schema: 1, event: "home_core_upgrade", ts: Date.now(), cost: coreCost
