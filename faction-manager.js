@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
 import {
     log, getConfiguration, instanceCount, formatNumberShort, formatMoney,
@@ -574,6 +575,8 @@ function readInstallState(ns, resetInfo) {
         installCountdownResets: Number(state.installCountdownResets) || 0,
         reservedPurchase: Number(state.reservedPurchase) || 0,
         lastBn8TrpPurchaseAttempt: Number(state.lastBn8TrpPurchaseAttempt) || 0,
+        companyResetHold: state.companyResetHold && Number.isFinite(state.companyResetHold.deadline) &&
+            Number.isFinite(state.companyResetHold.startedAt) ? state.companyResetHold : null,
     };
 }
 
@@ -913,6 +916,71 @@ async function checkIfGrafting(ns) {
     if (currentWork?.type != "GRAFTING") return false;
     log(ns, "Grafting in progress. faction-manager.js will not install augmentations or otherwise interrupt it.", printToTerminal);
     return true;
+}
+
+// Consult only when the ordinary policy is otherwise ready to actually install.
+async function getCompanyResetHoldReason(ns, state, resetInfo, status, summary, priorityReset) {
+    if (!usesDaedalusVictoryPriority(bitNode) || installedAugmentations.includes(augTRP)) return null;
+    const prior = state.companyResetHold;
+    if (prior?.closed) return null;
+    const now = Date.now();
+    const ownedCount = resetInfo.ownedAugs instanceof Map ? resetInfo.ownedAugs.size : status.installed_count;
+    const required = bitNodeMults?.DaedalusAugsRequirement;
+    const opensDaedalus = Number.isFinite(required) && ownedCount < required &&
+        ownedCount + summary.pendingAugCount + (summary.pendingNfCount>0 && !installedAugmentations.includes(strNF)?1:0) >= required;
+    const critical = priorityReset || opensDaedalus || playerData.factions.includes("Daedalus") ||
+        ownedAugmentations.includes(augTRP);
+    let data = null, exclusive = [];
+    const accessible = new Set(Object.values(factionData).filter(f=>f.joined).flatMap(f=>f.augmentations));
+    const useful = Object.fromEntries(Object.entries(corporateFactions).map(([company,faction])=>[company,
+        (factionData[faction]?.joined?[]:factionData[faction]?.unownedAugmentations()||[])
+            .filter(a=>!accessible.has(a)&&isPurchaseTargetAug(augmentationData[a]))]));
+    const alreadyJoined = !!prior && !!factionData[prior.faction]?.joined;
+    if (!critical && !alreadyJoined && (!prior || now<prior.deadline) && Object.values(useful).some(a=>a.length)) {
+        try {
+            // The game API supplies the real backdoor-adjusted reputation target and all extra invitation requirements.
+            // Formulas.exe is optional: unavailable rates fail open, except when rep is already sufficient.
+            data = await getNsDataThroughFile(ns, `(() => {
+                const p=ns.getPlayer(),w=ns.singularity.getCurrentWork(),map=JSON.parse(ns.args[0]),allowed=JSON.parse(ns.args[1]);
+                if(w?.type!=="COMPANY"||!allowed.includes(w.companyName))return null;
+                const company=w.companyName,faction=map[company],job=p.jobs[company];
+                if(!job||p.factions.includes(faction))return {company,faction,joined:p.factions.includes(faction),eligible:false};
+                const reqs=ns.singularity.getFactionInviteRequirements(faction);
+                const req=reqs.find(r=>r.type==="companyReputation"&&r.company===company);
+                const eligible=!!req&&reqs.every(r=>r===req||
+                    (r.type==="employedBy"&&r.company===company&&!!job)||
+                    (r.type==="backdoorInstalled"&&ns.getServer(r.server).backdoorInstalled));
+                const rep=ns.singularity.getCompanyRep(company),favor=ns.singularity.getCompanyFavor(company);
+                let repPerSec=null;
+                if(ns.fileExists("Formulas.exe","home")) {
+                    try {
+                        const focus=ns.singularity.isFocused()||ns.singularity.getOwnedAugmentations().includes("Neuroreceptor Management Implant")?1:0.8;
+                        repPerSec=5*focus*ns.formulas.work.companyGains(p,company,job,favor).reputation;
+                    } catch {}
+                }
+                return {company,faction,job,rep,favor,target:req?.reputation??null,eligible,repPerSec};
+            })()`, "/Temp/faction-manager-company-reset-input.txt",
+                [JSON.stringify(corporateFactions),JSON.stringify(Object.keys(useful).filter(c=>useful[c].length))],false,1,50,true);
+            exclusive=useful[data?.company]||[];
+        } catch {} // Never block installation on missing APIs or insufficient helper RAM.
+    }
+    const plan=evaluateCompanyReset({now,prior,...(data||{}),exclusive:exclusive.length,
+        joined:alreadyJoined||!!data?.joined,critical});
+    if (prior || plan.hold) {
+        state.companyResetHold=plan.hold;
+        writeInstallState(ns,state);
+    }
+    if (data || prior || critical) benchmarkPurchase(ns,"company_reset_evaluation",{
+        company:data?.company??prior?.company??null,faction:data?.faction??prior?.faction??null,
+        rep:data?.rep??null,target:data?.target??null,favor:data?.favor??null,repPerSec:data?.repPerSec??null,
+        exclusiveAugs:exclusive,pendingUnique:summary.pendingAugCount,opensDaedalus,
+        ...plan,heldMs:plan.hold?now-plan.hold.startedAt:0
+    });
+    if(plan.decision!=="hold")return null;
+    return "Company unlock reset hold: "+data.company+" ("+formatNumberShort(data.rep)+"/"+
+        formatNumberShort(data.target)+" rep, estimated "+formatDuration(plan.etaMs)+
+        " to threshold). Preserving current work for "+exclusive.length+" exclusive desired augmentation(s); "+
+        "hard deadline in "+formatDuration(Math.max(0,plan.hold.deadline-now))+".";
 }
 
 async function shouldDelayAutomatedInstall(ns, resetInfo, status, augsNeeded, augsNeededInclNf, ignoreFactionProgressBlocker = false) {
@@ -1570,6 +1638,13 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         ns.toast(`Heads up: faction-manager plans to reset in ${formatDuration(state.installCountdown - Date.now())}`, 'info');
         writeInstallState(ns, state);
         return { status: resetStatus, install_countdown: state.installCountdown };
+    }
+    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady);
+    if (companyHoldReason) {
+        // Keep the selected augmentation budget reserved, but keep all normal progression running.
+        state.reservedPurchase = finalTotalCost;
+        writeInstallState(ns,state);
+        return { status: companyHoldReason + "\n" + resetStatus };
     }
     await ns.write("reserve.txt", 0, "w");
     if ((status.affordable_count_ex_nf + status.affordable_count_nf) > 0) {

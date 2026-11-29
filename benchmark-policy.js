@@ -11,6 +11,7 @@ export function benchmarkGate(r) {
         case "infrastructure_roi_evaluation": return {ms:180000,key:[r.kind,r.currentRam,r.nextRam,r.allow,r.reason]};
         case "cloud_evaluation": return r.purchased?null:{ms:180000,key:[r.roi?.reason??normalizedReason(r.reason),r.roi?.allow,r.addedRam]};
         case "daedalus_victory_evaluation": return {ms:120000,key:[r.ready,r.queued,r.targetRep]};
+        case "company_reset_evaluation": return {ms:120000,key:[r.company,r.faction,r.decision,r.reason]};
         case "favor_reset_evaluation": return {ms:120000,key:[r.decision,r.reason,r.threshold]};
         case "spending_snapshot": return {ms:120000,key:[r.have4sApi,r.haveTixApi,r.homePriorityTarget,r.hacknetEnabled,r.hackingInvestmentEnabled]};
         case "faction_idle": return {ms:120000,key:[r.reason,normalizedReason(r.detail)]};
