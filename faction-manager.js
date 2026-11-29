@@ -217,6 +217,7 @@ const argsSchema = [ // The set of all command line arguments
     ['purchase', false], // Set to true to pull the trigger on purchasing all desired augs in the order specified
     ['manage-installs', false], // Centralized autopilot purchase/install policy owner.
     ['disable-early-cycle-policy', false],
+    ['disable-intelligence-harvest', false],
     ['install-at-aug-count', 6],
     ['install-at-aug-plus-nf-count', 10],
     ['install-for-augs', ["The Red Pill"]],
@@ -579,6 +580,7 @@ function readInstallState(ns, resetInfo) {
         reservedPurchase: Number(state.reservedPurchase) || 0,
         lastBn8TrpPurchaseAttempt: Number(state.lastBn8TrpPurchaseAttempt) || 0,
         daedalusXpHoldDeadline: Number(state.daedalusXpHoldDeadline) || 0,
+        prePillHarvestAttempted: state.prePillHarvestAttempted === true,
         companyResetHold: state.companyResetHold && Number.isFinite(state.companyResetHold.deadline) &&
             Number.isFinite(state.companyResetHold.startedAt) ? state.companyResetHold : null,
     };
@@ -1251,6 +1253,33 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     }
 }
 
+async function runPrePillIntelligenceHarvest(ns, state, resetInfo) {
+    state.prePillHarvestAttempted = true;
+    await ns.write(installStateFile, JSON.stringify(state), "w");
+    const deadline = Date.now()+45000;
+    let pid = 0;
+    try {
+        if (stockValue>0) {
+            pid=ns.run(getFilePath("stockmaster.js"),1,"--liquidate","--kill-trader","--liquidation-pause-ms",60000);
+            const stopAt=Math.min(deadline,Date.now()+10000);
+            while(pid && ns.isRunning(pid) && Date.now()<stopAt) await ns.sleep(100);
+            if(pid && ns.isRunning(pid)) ns.kill(pid);
+        }
+        pid=0;
+        if(Date.now()<deadline)
+            pid=ns.run(getFilePath("intelligence-harvest.js"),1,deadline,resetInfo.lastNodeReset,"pre-pill",resetInfo.lastAugReset);
+        while(pid && ns.isRunning(pid) && Date.now()<deadline) await ns.sleep(100);
+        if(pid && ns.isRunning(pid)) ns.kill(pid);
+        let result=null;
+        try {result=JSON.parse(ns.read("/Temp/intelligence-harvest-result.txt")||"null");}catch{}
+        const completed=result?.nodeStart===resetInfo.lastNodeReset &&
+            result?.augStart===resetInfo.lastAugReset && result?.phase==="pre-pill";
+        benchmarkPurchase(ns,"intelligence_harvest_end",{phase:"pre-pill",workerStarted:!!pid,deadline,completed,
+            estimatedIntelligenceXp:completed?result.estimatedIntelligenceXp:null});
+    } finally {
+        if(pid && ns.isRunning(pid)) ns.kill(pid);
+    }
+}
 function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
     const file = "/Temp/daedalus-favor-observation.txt";
     const now = Date.now();
@@ -1334,6 +1363,13 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                 if (!(await purchaseManagedAugs(ns, state, "no-neuroflux", true)) ||
                     !ownedAugmentations.includes(augTRP))
                     return { status: "Daedalus priority: Red Pill purchase will be retried." };
+            }
+            if (!options['disable-intelligence-harvest'] &&
+                (bitNode===5 || ownedSourceFiles[5]>0 || playerData.skills.intelligence>0) && !state.prePillHarvestAttempted) {
+                // TRP is already secured. Use the old cycle's rep and remaining money, then install promptly.
+                try { await runPrePillIntelligenceHarvest(ns, state, resetInfo); }
+                catch(e) { log(ns, "Pre-Pill Intelligence harvest skipped: "+String(e), false, "info"); }
+                try { await refreshOwnedAfterAutomatedPurchase(ns); } catch {}
             }
             const ready = buildAugmentationStatus();
             return { status: launchAscendForManagedInstall(ns, ready,

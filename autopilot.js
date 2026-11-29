@@ -82,6 +82,7 @@ const moneyFocusBlockedScripts = [
 const argsSchema = [ // The set of all command line arguments
     ['next-bn', 0], // If we destroy the current BN, the next BN to start
     ['disable-auto-destroy-bn', false], // Set to true if you do not want to auto destroy this BN when done
+    ['disable-intelligence-harvest', false], // Skip both bounded intelligence purchase passes.
     ['disable-early-cycle-policy', false], // Restore the previous ordinary early-install policy.
     ['install-at-aug-count', 6], // Automatically install when we can afford this many new augmentations (with NF only counting as 1). Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
     ['install-at-aug-plus-nf-count', 10], // or... automatically install when we can afford this many augmentations including additional levels of Neuroflux.  Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
@@ -991,6 +992,9 @@ export async function main(ns) {
             return bnCompletionSuppressed = true;
         }
 
+        try { await runFinalIntelligenceHarvest(ns); }
+        catch (e) { log(ns, "Intelligence harvest skipped: "+String(e), false, "info"); }
+
         // Clean out our temp folder and flags so we don't have any stale data when the next BN starts.
         let pid = launchScriptHelper(ns, 'cleanup.js');
         if (pid) await waitForProcessToComplete(ns, pid);
@@ -1011,6 +1015,41 @@ export async function main(ns) {
         }
         persist_log(ns, log(ns, `ERROR: Tried destroy the bitnode (pid=${pid}), but we're still here...`, true, 'error'));
         //return bnCompletionSuppressed = true; // Don't suppress bn Completion, try again on our next loop.
+    }
+
+    async function runFinalIntelligenceHarvest(ns) {
+        if (options['disable-intelligence-harvest'] || !singularityAvailable ||
+            !usesDaedalusVictoryPriority(resetInfo.currentNode) ||
+            !(resetInfo.currentNode === 5 || dictOwnedSourceFiles[5] > 0)) return;
+        if (!Number.isFinite(wdHack) || !ns.hasRootAccess("w0r1d_d43m0n") ||
+            (await getPlayerInfo(ns)).skills.hacking < wdHack) return;
+        const file = "intelligence-harvest-state.txt"; // Survives cleanup.js if destruction fails.
+        const prior = parseJsonSafe(ns.read(file));
+        if (prior?.nodeStart === resetInfo.lastNodeReset) return;
+        const deadline = Date.now() + 120000;
+        await ns.write(file, JSON.stringify({nodeStart:resetInfo.lastNodeReset,deadline}), "w");
+        let pid = 0;
+        try {
+            if (cachedStocksValue > 0) {
+                pid = launchScriptHelper(ns, "stockmaster.js", ["--liquidate","--kill-trader","--liquidation-pause-ms",120000]);
+                const liquidationEnd = Math.min(deadline,Date.now()+15000);
+                while (pid && ns.isRunning(pid) && Date.now()<liquidationEnd) await ns.sleep(100);
+                if (pid && ns.isRunning(pid)) ns.kill(pid);
+            }
+            pid = 0;
+            if (Date.now()<deadline) pid = launchScriptHelper(ns,"intelligence-harvest.js",[deadline,resetInfo.lastNodeReset,"final"]);
+            while (pid && ns.isRunning(pid) && Date.now()<deadline) await ns.sleep(100);
+            if (pid && ns.isRunning(pid)) ns.kill(pid);
+            const result = parseJsonSafe(ns.read("/Temp/intelligence-harvest-result.txt"));
+            const completed = result?.nodeStart===resetInfo.lastNodeReset && result.phase==="final";
+            benchmarkAppend(ns,"intelligence_harvest_end",{
+                phase:"final",workerStarted:!!pid,deadline,completed,
+                estimatedIntelligenceXp:completed?result.estimatedIntelligenceXp:null
+            });
+        } catch (e) {
+            if (pid && ns.isRunning(pid)) ns.kill(pid);
+            log(ns,"INFO: Intelligence harvest unavailable; proceeding to BitNode destruction: "+String(e),false,"info");
+        }
     }
 
     /** In BN8 the final WD path depends on port crackers, but most cash may be invested in stocks.
@@ -1694,6 +1733,8 @@ export async function main(ns) {
             args.push("--purchase-mode", "soa-only", "--install-for-augs", augSoaWksHarmonizer);
         if (options['disable-early-cycle-policy'])
             args.push("--disable-early-cycle-policy");
+        if (options['disable-intelligence-harvest'])
+            args.push("--disable-intelligence-harvest");
         if (options['disable-wait-for-4s'])
             args.push("--disable-wait-for-4s");
         if (isMoneyFocusActive())
@@ -1718,6 +1759,9 @@ export async function main(ns) {
      * @param {NS} ns
      * @param {Player} player */
     async function maybeInstallAugmentations(ns, player) {
+        if (loggedBnCompletion && !bnCompletionSuppressed && usesDaedalusVictoryPriority(resetInfo.currentNode) &&
+            !options['disable-auto-destroy-bn'] && player.skills.hacking >= wdHack && ns.hasRootAccess("w0r1d_d43m0n"))
+            return setStatus(ns, "Victory achieved; retrying BitNode destruction instead of installing more augmentations.");
         if (!singularityAvailable)  // Cannot automate augmentations or installs without singularity
             return setStatus(ns, `No singularity access, so you're on your own. You should manually work for factions and install augmentations!`);
 
