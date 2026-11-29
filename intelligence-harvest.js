@@ -2,13 +2,19 @@ import { writeBenchmark } from './benchmark-policy.js';
 import { chooseHarvestCandidate, nearHarvestEta } from './progression-investment-policy.js';
 const NF = "NeuroFlux Governor";
 const maxPurchases = 100;
-// Only after actual hacking victory. No install, soft reset, or new faction grind.
+// Only after securing the Red Pill purchase or actual hacking victory. Never install, soft reset, or start a new grind.
 export async function main(ns) {
-    const deadline = Math.min(Number(ns.args[0]), Date.now()+120000);
+    const phase = String(ns.args[2] || "final");
+    if (!["pre-pill","final"].includes(phase)) return;
+    const deadline = Math.min(Number(ns.args[0]), Date.now()+(phase==="pre-pill"?45000:120000));
     const nodeStart = Number(ns.args[1]);
     const reset = ns.getResetInfo();
-    if (!Number.isFinite(deadline) || deadline <= Date.now() || reset.lastNodeReset !== nodeStart ||
-        !ns.serverExists("w0r1d_d43m0n") || !ns.hasRootAccess("w0r1d_d43m0n") ||
+    if (!Number.isFinite(deadline) || deadline <= Date.now() || reset.lastNodeReset !== nodeStart) return;
+    if (phase==="pre-pill") {
+        if (reset.lastAugReset!==Number(ns.args[3]) ||
+            !ns.singularity.getOwnedAugmentations(true).includes("The Red Pill") ||
+            ns.singularity.getOwnedAugmentations(false).includes("The Red Pill")) return;
+    } else if (!ns.serverExists("w0r1d_d43m0n") || !ns.hasRootAccess("w0r1d_d43m0n") ||
         ns.getPlayer().skills.hacking < ns.getServerRequiredHackingLevel("w0r1d_d43m0n")) return;
     const started = Date.now();
     let joined = [], bought = [], failures = [], nearWaitMs = 0, reason = "exhausted-ready-offers";
@@ -82,11 +88,11 @@ export async function main(ns) {
         if (Date.now() >= deadline) reason = "deadline";
         else if (bought.length >= maxPurchases) reason = "purchase-cap";
     } catch (e) { reason = "error: " + String(e); }
-    const result = { event:"intelligence_harvest", reason, durationMs:Date.now()-started, joined, bought, failures,
+    const result = { event:"intelligence_harvest", phase, reason, durationMs:Date.now()-started, joined, bought, failures,
         nearWaitMs, purchasedUnique:bought.filter(a=>a.name!==NF).length,
         purchasedNeuroFlux:bought.filter(a=>a.name===NF).length,
         estimatedIntelligenceXp:15*bought.length+7.5*joined.length };
     writeBenchmark(ns,result,"intelligence-harvest",reset);
-    ns.write("/Temp/intelligence-harvest-result.txt",JSON.stringify({...result,nodeStart}),"w");
+    ns.write("/Temp/intelligence-harvest-result.txt",JSON.stringify({...result,nodeStart,augStart:reset.lastAugReset}),"w");
     ns.print("Intelligence harvest: "+bought.length+" augmentations, "+joined.length+" factions, estimated "+result.estimatedIntelligenceXp+" permanent XP.");
 }
