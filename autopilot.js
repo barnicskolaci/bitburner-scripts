@@ -7,7 +7,7 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
-import { dismissIdleNotification, dismissSavedStoryNotification, returnToTerminal } from './ui-idle.js';
+import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 
 const autopilotVersion = "2026-11-29-harvest-launch.1";
 const stockValueHelperRam = 3.6;
@@ -514,12 +514,12 @@ export async function main(ns) {
     /** Logic run periodically throughout the BN
      * @param {NS} ns */
     async function mainLoop(ns) {
-        // Saved story alerts are safe to close even if UI automation is active or the solver timer is stale.
+        // Saved story alerts and Decide later are safe even while UI automation is active.
         // Keep other notifications and terminal navigation behind the existing ownership guard.
         try {
-            const storyDismissed = dismissSavedStoryNotification();
+            const safeDismissed = dismissSafeNotification();
             const uiBusy = ns.ps("home").some(p => /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|go)\.js$/.test(p.filename));
-            if (!storyDismissed && !uiBusy && !eval("window").tmrAutoInf) {
+            if (!safeDismissed && !uiBusy && !eval("window").tmrAutoInf) {
                 dismissIdleNotification();
                 if (startupTerminalPending) {
                     const doc = eval("document");
@@ -695,10 +695,7 @@ export async function main(ns) {
     async function dismissBlockingStartupModalsDirect(ns) {
         try {
             const doc = eval("document");
-            const inviteButton = Array.from(doc.querySelectorAll("button"))
-                .find(btn => btn.textContent?.trim() == "Decide later");
-            if (inviteButton) {
-                inviteButton.click();
+            if (deferFactionInvitation(doc)) {
                 log(ns, `INFO: Dismissed blocking faction invitation modal.`, false, 'info');
                 return true;
             }

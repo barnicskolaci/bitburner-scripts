@@ -1,4 +1,4 @@
-import { returnToTerminal, dismissSavedStoryNotification } from './ui-idle.js';
+import { returnToTerminal, dismissSafeNotification } from './ui-idle.js';
 import { parseRewardQuote } from './infiltration-reward-policy.js';
 
 const argsSchema = [
@@ -102,8 +102,7 @@ export async function main(ns) {
         finally { clearInfiltrationActiveLock(ns); }
     }
     if (finalResult?.success) {
-        dismissSavedStoryNotification(getDocument());
-        await dismissFactionInvitationModal(ns);
+        await dismissQueuedSafeNotifications(ns);
         // The reward is already claimed and the solver stopped. Leave the UI on Terminal
         // unless a completion handoff needs to own navigation (e.g. the casino bootstrap).
         if (!options['on-completion-script']) returnToTerminal();
@@ -117,7 +116,7 @@ function log(ns, message) {
 }
 
 async function runInfiltrationAttempt(ns, options) {
-    dismissSavedStoryNotification(getDocument());
+    await dismissQueuedSafeNotifications(ns);
     if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout)) {
         log(ns, `WARNING: Previous infiltration UI did not fully clear before starting ${options.company}.`);
         return { success: false, reason: "previous-infiltration-active" };
@@ -615,21 +614,11 @@ async function dismissHospitalizedDialog(ns) {
     return true;
 }
 
-async function dismissFactionInvitationModal(ns, timeout = 8000) {
-    const start = Date.now();
-    while (Date.now() - start < timeout) {
-        const button = Array.from(getDocument().querySelectorAll("button"))
-            .find(btn => btn.textContent?.trim() == "Decide later");
-        if (button) {
-            clickElement(button);
-            await ns.sleep(100);
-            continue;
-        }
-        if ((getDocument().body?.innerText || "").includes("You received a faction invitation"))
-            getDocument().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-        await ns.sleep(50);
-    }
-    return !(getDocument().body?.innerText || "").includes("You received a faction invitation");
+async function dismissQueuedSafeNotifications(ns, timeout = 1500) {
+    const end = Date.now() + timeout;
+    // No unconditional eight-second sleep and no global Escape.
+    while (Date.now() < end && dismissSafeNotification(getDocument()))
+        await ns.sleep(100);
 }
 
 async function getInfiltrationUiState(ns) {

@@ -36,6 +36,28 @@ export function dismissSavedStoryNotification(doc = eval("document")) {
     } catch { return false; }
 }
 
+// FactionInvitationManager's Decide later only removes the popup from its display queue.
+// The invitation itself remains available to faction-manager's Singularity policy.
+export function deferFactionInvitation(doc = eval("document")) {
+    try {
+        const modal = activeModals(doc).at(-1);
+        if (!modal) return false;
+        const text = (modal.innerText || modal.textContent || "").replace(/\s+/g, " ").trim();
+        if (!/^You received a faction invitation\./i.test(text)) return false;
+        const buttons = Array.from(modal.querySelectorAll("button")).filter(b => visible(b));
+        const later = buttons.find(b => !b.disabled && textOf(b) === "Decide later");
+        if (!later || !buttons.some(b => textOf(b) === "Join")) return false;
+        if (!buttons.every(b => b === later || textOf(b) === "Join" || closeControl(b))) return false;
+        later.click();
+        return true;
+    } catch { return false; }
+}
+
+// These two specific notifications are safe during other workers' UI ownership.
+export function dismissSafeNotification(doc = eval("document")) {
+    return dismissSavedStoryNotification(doc) || deferFactionInvitation(doc);
+}
+
 // Only click known non-destructive controls, never Escape, a backdrop, or the last button.
 export function dismissIdleNotification(doc = eval("document")) {
     try {
@@ -43,11 +65,8 @@ export function dismissIdleNotification(doc = eval("document")) {
         if (!modal) return false;
         const text = textOf(modal);
         const buttons = Array.from(modal.querySelectorAll("button")).filter(b => visible(b) && !b.disabled);
-        if (/^You received a faction invitation\./i.test(text)) {
-            const later = buttons.find(b => textOf(b) === "Decide later");
-            if (later) { later.click(); return true; }
-            return false;
-        }
+        if (/^You received a faction invitation\./i.test(text))
+            return deferFactionInvitation(doc);
         if (/^Message received from unknown sender:/i.test(text))
             return dismissSavedStoryNotification(doc);
         // Only acknowledge a notification whose wording clearly identifies its purpose.
