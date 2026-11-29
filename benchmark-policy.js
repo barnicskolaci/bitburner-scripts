@@ -5,7 +5,7 @@ export function benchmarkClock() {
     catch { return Date.now(); }
 }
 // Per-script state: short-lived managers still read persistent gates on their first call.
-const gateCache=new Map(), profiles=new Map();
+const gateCache=new Map(), profiles=new Map(), lastProfileAt=new Map();
 const cacheLimit=128, cacheRefreshMs=30000;
 function getProfile(source,pid) {
     const key=source+"|"+pid;
@@ -85,12 +85,18 @@ export function writeBenchmark(ns,fields,source,reset=null) {
             }
         }
         p.gateMs+=Math.max(0,benchmarkClock()-gateStart);
-        // Compact per-producer cumulative counters; no additional log records or worker.
-        r.benchmarkOverhead={...p};
+        // Report counters on the first accepted call after any prior work, then once per minute.
+        // Critical outcomes also report them, even near process exit.
+        const profileKey=source+"|"+pid, priorProfile=lastProfileAt.get(profileKey);
+        const critical=["node_complete","install_requested","daedalus_favor_reset_requested",
+            "intelligence_harvest_end","augmentation_purchase_batch"].includes(r.event);
+        const includeProfile=p.calls>0&&(critical||priorProfile==null||r.ts<priorProfile||r.ts-priorProfile>=60000);
+        if(includeProfile)r.benchmarkOverhead={...p};
         const line=JSON.stringify(r)+"\n",appendStart=benchmarkClock();
         try{ns.write("benchmark.txt",line,"a");}
         finally{p.appendMs+=Math.max(0,benchmarkClock()-appendStart);}
         p.appendWrites++;p.recordChars+=line.length;p.written++;accepted=true;
+        if(includeProfile)lastProfileAt.set(profileKey,r.ts);
         if(gate){
             const marker={revision:benchmarkRevision,nodeStart:r.nodeStart,augStart:r.augStart,ts:r.ts,key:JSON.stringify(gate.key)};
             try{ns.write(file,JSON.stringify(marker),"w");p.gateWrites++;storeGate(file,r,marker);}
