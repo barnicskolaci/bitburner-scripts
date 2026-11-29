@@ -1,4 +1,7 @@
 import { devConsole, formatMoney, getFilePath } from './helpers.js'
+import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
+import { infiltrationCombatFloor } from './progression-investment-policy.js';
+const observed={};
 
 const argsSchema = [
     ['max-infiltration-difficulty', 3.2],
@@ -45,9 +48,12 @@ async function runMoneyInfiltrationOnce(ns, options) {
     const target = pickBestCashInfiltration(ns, player, options);
     if (!target)
         return finish(ns, options, { success: false, reason: 'no-feasible-target' });
+    if(target.marketPlan?.waitMs>0)await ns.sleep(target.marketPlan.waitMs);
+    if(shouldStopFarming(ns,options))return finish(ns,options,{success:true,reason:"stop-money-reached"});
+    if(target.marketPlan?.nextReward===0)return finish(ns,options,{success:false,reason:"market-recovery"});
 
     moneyInfiltrationConsoleStatus(`target ${target.location.name}@${target.location.city} ${formatMoney(target.reward.sellCash)}`);
-    ns.print(`INFO: Money infiltration target ${target.location.name}@${target.location.city}, payout ~${formatMoney(target.reward.sellCash)}.`);
+    ns.print(`INFO: Money infiltration target ${target.location.name}@${target.location.city}, expected payout ~${formatMoney(target.marketPlan?.nextReward??target.reward.sellCash)}.`);
     if (!prepareCity(ns, target)) {
         moneyInfiltrationConsoleStatus(`travel-failed ${target.location.name}@${target.location.city}`, 'error');
         return finish(ns, options, { success: false, reason: 'travel-failed', target: summarizeTarget(target) });
@@ -57,6 +63,7 @@ async function runMoneyInfiltrationOnce(ns, options) {
     if (ns.read(resultFile))
         ns.rm(resultFile);
     const runner = getFilePath('infiltration-runner.js');
+    const started=Date.now();
     const pid = ns.run(runner, 1,
         '--city', target.location.city,
         '--company', target.location.name,
@@ -71,6 +78,9 @@ async function runMoneyInfiltrationOnce(ns, options) {
         await ns.sleep(1000);
 
     const result = parseJson(ns.read(resultFile)) || { success: false, reason: 'missing-result' };
+    const key=target.location.name,elapsed=Date.now()-started;
+    if(result.success)observed[key]=observed[key]?observed[key]*.6+elapsed*.4:elapsed;
+    result.marketObservation=await recordDemand(ns,ns.getResetInfo().lastNodeReset,target,result);
     await healIfNeeded(ns, target);
     return finish(ns, options, { ...result, target: summarizeTarget(target) });
 }
@@ -90,9 +100,10 @@ function pickBestCashInfiltration(ns, player, options) {
         .filter(infiltration => infiltration?.location && (infiltration.reward?.sellCash || 0) > 0)
         .filter(infiltration => canReach(infiltration, player, options))
         .filter(infiltration => canHandleDifficulty(infiltration, player, getDifficultyCap(infiltration, player, options)));
-    return details.sort((a, b) =>
-        (b.reward.sellCash || 0) - (a.reward.sellCash || 0) ||
-        (a.difficulty || 0) - (b.difficulty || 0))[0] || null;
+    const stop=Number(options["stop-at-money"]);
+    return chooseRewardLocation(details,{mode:"sellCash",remaining:stop>player.money?stop-player.money:Infinity,
+        currentCity:player.city,floors:readDemand(ns,ns.getResetInfo().lastNodeReset),
+        runtime:i=>(observed[i.location.name]??(4000*i.maxClearanceLevel+2000*i.difficulty))+Number(options.interval||1000)});
 }
 
 function prepareCity(ns, target) {
@@ -126,9 +137,7 @@ function getDifficultyCap(infiltration, player, options) {
 
 function canHandleDifficulty(infiltration, player, targetDifficultyCap) {
     if ((infiltration?.difficulty ?? Number.POSITIVE_INFINITY) < targetDifficultyCap) return true;
-    const requiredCombatStat = getRequiredCombatStatForInfiltration(infiltration, player, targetDifficultyCap);
-    return ['strength', 'defense', 'dexterity', 'agility']
-        .every(stat => (player.skills?.[stat] || 0) >= requiredCombatStat);
+    return infiltrationCombatFloor(player.skills,infiltration.startingSecurityLevel,targetDifficultyCap)===0;
 }
 
 function getRequiredCombatStatForInfiltration(infiltration, player, targetDifficultyCap) {
