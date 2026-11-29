@@ -1,3 +1,4 @@
+import { wireCutsFromLabels } from './soa-policy.js';
 // INFILTRATION-PERFORMANCE-V3
 // This script is awesome and will autocomplete the infiltrate tasks in BitBurner.
 // This was copied from https://github.com/5p0ng3b0b/bitburner-scripts/blob/main/autoinfiltrate.js and modified.
@@ -413,13 +414,18 @@ const infiltrationGames = [
 				if (numberHack.includes(samples[i].textContent)) wireCount += 1;
 				else break;
 			}
-			let index = wireCount;
+			// Apollo dims incorrect wires; decode the actual repeated color labels.
+            const labelCuts=wireCutsFromLabels(instructions,
+                Array.from(samples).slice(0,wireCount).map(n=>n.textContent),
+                Array.from(samples).slice(wireCount).map(n=>n.textContent));
+            if(labelCuts!==null){state.game.data=labelCuts;return;}
+            let index = wireCount;
 			//get just the first 3 rows of wires.
 			for (let i = 0; i < 3; i++) {
 				//for each row
 				for (let j = 0; j < wireCount; j++) {
 					const node = samples[index];
-					const color = colors[node.style.color];
+					const color = colors[node?.style?.color];
 					if (!color) {
 						index += 1;
 						continue;

@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { soaNames, surplusSoaBudget } from './soa-policy.js';
 import { evaluateEarlyCycle } from './early-cycle-policy.js';
 import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
@@ -218,6 +219,7 @@ const argsSchema = [ // The set of all command line arguments
     ['manage-installs', false], // Centralized autopilot purchase/install policy owner.
     ['disable-early-cycle-policy', false],
     ['disable-intelligence-harvest', false],
+    ['disable-opportunistic-soa', false],
     ['install-at-aug-count', 6],
     ['install-at-aug-plus-nf-count', 10],
     ['install-for-augs', ["The Red Pill"]],
@@ -1280,6 +1282,32 @@ async function runPrePillIntelligenceHarvest(ns, state, resetInfo) {
         if(pid && ns.isRunning(pid)) ns.kill(pid);
     }
 }
+async function tryOpportunisticSoa(ns, resetInfo, ownedSourceFiles, trp, donationReserve) {
+    if (options['disable-opportunistic-soa'] || options['disable-intelligence-harvest'] ||
+        !(bitNode===5 || ownedSourceFiles[5]>0 || playerData.skills.intelligence>0) ||
+        !playerData.factions.includes(shadowsOfAnarchy) || !playerData.factions.includes("Daedalus") ||
+        !installedAugmentations.includes(soaWksHarmonizer) ||
+        soaNames.every(a=>ownedAugmentations.includes(a))) return 0;
+    const externalReserve=getReservedCash();
+    if (surplusSoaBudget({cash:playerData.money,pillPrice:trp.price,donationReserve,externalReserve,
+        initialBudget:playerData.money*0.10})<=0) return 0;
+    let pid=0;
+    const deadline=Date.now()+5000;
+    try {
+        await ns.write("/Temp/soa-surplus-result.txt","","w");
+        pid=ns.run(getFilePath("soa-surplus.js"),1,resetInfo.lastNodeReset,resetInfo.lastAugReset,donationReserve,externalReserve,deadline);
+        while(pid && ns.isRunning(pid) && Date.now()<deadline) await ns.sleep(100);
+        if(pid && ns.isRunning(pid)) ns.kill(pid);
+        const result=JSON.parse(ns.read("/Temp/soa-surplus-result.txt")||"null");
+        if(result?.nodeStart!==resetInfo.lastNodeReset||result?.augStart!==resetInfo.lastAugReset)return 0;
+        if(result.bought.length){
+            await refreshOwnedAfterAutomatedPurchase(ns);
+            log(ns,"INFO: Bought "+result.bought.length+" surplus SoA aug(s) for permanent Intelligence; preserving Red Pill progress.",true,"info");
+        }
+        return result.bought.length;
+    } catch(e){return 0;}
+    finally{if(pid && ns.isRunning(pid))ns.kill(pid);}
+}
 function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
     const file = "/Temp/daedalus-favor-observation.txt";
     const now = Date.now();
@@ -1422,7 +1450,10 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.reservedPurchase = 0;
         state.installCountdown = 0;
         writeInstallState(ns, state);
-        return { status: `Daedalus priority: continuing current reset (${plan.reason}).` };
+        // Only on the continue-grinding branch, never when the Red Pill or favour reset is ready.
+        const soaBought=await tryOpportunisticSoa(ns,resetInfo,ownedSourceFiles,trp,trpDonation);
+        return { status: `Daedalus priority: continuing current reset (${plan.reason}).`+
+            (soaBought? ` Purchased ${soaBought} surplus SoA augmentation(s); no extra reset.`:"") };
     }
     const factionWorkIdleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     const inFirstBn9Aug = bitNode == 9 && Math.abs(resetInfo.lastNodeReset - resetInfo.lastAugReset) < 1000;
@@ -1865,6 +1896,7 @@ async function updateFactionData(ns, factionsToOmit) {
     // Need information about our gang to work around a TRP bug - gang faction appears to have it available, but it's not (outside of BN2)
     if (gangFaction && bitNode != 2)
         dictFactionAugs[gangFaction] = dictFactionAugs[gangFaction]?.filter(a => a != "The Red Pill");
+    // Non-WKS SoA offers use the separate live-price surplus/harvest paths, not the generic reset planner.
     if (dictFactionAugs[shadowsOfAnarchy])
         dictFactionAugs[shadowsOfAnarchy] = dictFactionAugs[shadowsOfAnarchy].filter(a => a == soaWksHarmonizer);
 
@@ -2370,9 +2402,11 @@ async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
     let nextUpAug = dropped.length == 0 ? null : `Next desired aug available at:`.padEnd(37) + ` ${dropped[0].costBefore}  ` +
         `for \"${dropped[0].aug.name}\" from "${dropped[0].aug.getFromJoined()}" (${dropped.length} dropped lower-priority aug${dropped.length == 1 ? '' : 's'})`
     if (nextUpAug && options['neuroflux-disabled']) outputRows.push(nextUpAug); // Output this now if we will be exiting early, otherwise save for after the last table.
-    if (numAugsAwaitingInstall > 0)
-        outputRows.push(`WARNING: Prices all have a x ${formatNumberShort(augCountMult ** numAugsAwaitingInstall)} cost penalty, because ` +
-            `${numAugsAwaitingInstall} Augmentations were previously purchased but are not yet installed.`);
+    const genericQueued=ownedAugmentations.filter(a=>!a.startsWith("SoA - ")).length-
+        installedAugmentations.filter(a=>!a.startsWith("SoA - ")).length;
+    if (genericQueued > 0)
+        outputRows.push(`WARNING: Ordinary augmentation prices have a x ${formatNumberShort(augCountMult ** genericQueued)} cost penalty, because `+
+            `${genericQueued} ordinary augmentations were previously purchased but are not yet installed.`);
     if (inaccessiblePriorityAugs.length > 0)
         outputRows.push(`INFO: ${inaccessiblePriorityAugs.length} 'priority' augs are not yet accessible: ${inaccessiblePriorityAugs.map(n => `"${n}"`).join(", ")}`);
     const additionalDroppedPri = droppedPriorityAugs.filter(n => !inaccessiblePriorityAugs.includes(n));

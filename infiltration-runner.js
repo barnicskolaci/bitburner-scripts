@@ -263,7 +263,7 @@ function getInfiltrationUiStateDirect() {
     // Includes countdown stages, which have no minigame title.
     if (Array.from(doc.querySelectorAll("button")).some(btn => getText(btn) === "Cancel Infiltration"))
         return "running";
-    if (bodyText.includes("Type it backward")) return "running";
+    if (h4Text.some(text => /^Type it(?: backward)?[!.]?$/i.test(text))) return "running";
     if (bodyText.includes("Enter the Code!")) return "running";
     if (bodyText.includes("Close the brackets.")) return "running";
     if (bodyText.includes("Slash when his guard is down!")) return "running";
