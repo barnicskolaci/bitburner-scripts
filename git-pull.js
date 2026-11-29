@@ -33,7 +33,7 @@ export async function main(ns) {
     const listed=options.download.length>0?options.download:await repositoryListing(ns);
     // Fallback listing otherwise silently omits newly added workers.
     const required=options.github==="barnicskolaci"&&options.repository==="bitburner-scripts"&&options.download.length===0?
-        ["harvest-launch.js","intelligence-harvest.js","soa-surplus.js","soa-policy.js","progression-investment-policy.js","victory-policy.js","benchmark-policy.js"]:[];
+        ["harvest-launch.js","intelligence-harvest.js","soa-surplus.js","soa-policy.js","progression-investment-policy.js","victory-policy.js","benchmark-policy.js","infiltration-reward-policy.js"]:[];
     const filesToDownload=[...new Set([...options['new-file'],...listed,...required])].filter(p=>!isOmittedPath(p));
     for (const localFilePath of filesToDownload) {
         let fullLocalFilePath = pathJoin(options.subfolder, localFilePath);

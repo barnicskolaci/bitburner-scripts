@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
 import { infiltrationCombatFloor, chooseCombatInvestment } from './progression-investment-policy.js';
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
@@ -181,6 +182,7 @@ let lastNoFactionInfiltrationTargetStatusUpdate = 0;
 let lastInfiltrationConsoleStatus = "";
 let lastMoneyInfiltrationConsoleStatus = "";
 let observedInfiltrationRunTimeByLocation = {};
+let observedInfiltrationReliability = {};
 let lastNothingToDoStatus = "";
 let lastNothingToDoStatusUpdate = 0;
 let loopHadDeferredInvite = false;
@@ -427,6 +429,7 @@ export async function main(ns) {
     lastNoFactionInfiltrationTargetStatusUpdate = 0;
     lastInfiltrationConsoleStatus = lastMoneyInfiltrationConsoleStatus = "";
     observedInfiltrationRunTimeByLocation = {};
+    observedInfiltrationReliability = {};
     // Process configuration options
     firstFactions = (options['first'] || []).map(f => f.replaceAll('_', ' ')); // Factions that end up in this list will be prioritized and joined regardless of their augmentations available.
     options.skip = (options.skip || []).map(f => f.replaceAll('_', ' '));
@@ -1609,7 +1612,7 @@ async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement)
             combatBefore:Object.fromEntries(["strength","defense","dexterity","agility"].map(k=>[k,before[k]])),
             combatAfter:Object.fromEntries(["strength","defense","dexterity","agility"].map(k=>[k,after.skills[k]])),
             factionRepGain:takeCash?null:afterRep-target.currentRep});
-        if (!result.success) {
+        if (!result.success && result.reason!=="market-recovery") {
             noteFailedInfiltration(location,result.reason);
             nextParallelTrainingAttempt=Date.now()+30000;
         }
@@ -2192,8 +2195,8 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                 cashFloor - currentMoney);
             if (fundingGap > 0) {
                 lastAdaptiveCashAttempt = Date.now();
-                const cashLocation = await pickBestMoneyInfiltrationLocation(ns, currentMoney);
-                const payout = cashLocation?.reward?.sellCash || 0;
+                const cashLocation = await pickBestMoneyInfiltrationLocation(ns, currentMoney, {fundingGap});
+                const payout = cashLocation?.marketPlan?.nextReward ?? cashLocation?.reward?.sellCash ?? 0;
                 if (payout > 0 && (payout >= Math.min(fundingGap, 100e6) || currentMoney < 200e6)) {
                     ns.print(`INFO: Adaptive infiltration: funding gap ${formatMoney(fundingGap)}, expected cash payout ${formatMoney(payout)}.`);
                     await runMoneyInfiltration(ns, cashLocation, currentMoney, currentMoney + fundingGap);
@@ -2239,8 +2242,8 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         }
         const playerBeforeTravel = await getPlayerInfo(ns);
         const travelNeeded = playerBeforeTravel.city != bestLocation.location.city;
-        const repPerRun = Math.max(1, bestLocation?.reward?.tradeRep || 0);
-        const remainingRuns = Math.max(1, Math.ceil(remainingRep / repPerRun));
+        const repPerRun=Math.max(1,bestLocation.marketPlan?.nextReward??bestLocation.reward.tradeRep);
+        const remainingRuns=bestLocation.marketPlan?.runs??Math.max(1,Math.ceil(remainingRep/repPerRun));
         const etaMs = estimateRepInfiltrationEtaMs(bestLocation, remainingRep, travelNeeded);
         writeFactionRepTargetStatus(ns, {
             status: "active",
@@ -2285,6 +2288,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, factionName, false, false, bestLocation);
         recordObservedInfiltrationRunTime(bestLocation, infiltrationResult);
         await healAfterInfiltrationIfNeeded(ns, `${bestLocation.location.name} -> ${factionName}`);
+        if (infiltrationResult.reason==="market-recovery"){stickyInfiltrationTarget="";continue;}
         if (!infiltrationResult.success) {
             if (infiltrationResult.reason == 'hospitalized')
                 noteHospitalizedInfiltration(bestLocation);
@@ -2384,17 +2388,10 @@ async function pickBestInfiltrationLocation(ns, remainingRep = Number.POSITIVE_I
     const reachableLocations = allLocations
         .filter(infiltration => canReachInfiltrationLocation(infiltration, player.city, currentMoney) &&
             canHandleRepInfiltrationDifficulty(infiltration, player, getCurrentRepInfiltrationDifficultyCap(infiltration, player.city, currentMoney)));
-    const candidateLocations = reachableLocations;
-    if (candidateLocations.length == 0) return null;
-    if (preferredLocationKey) {
-        const preferredLocation = candidateLocations.find(infiltration => getInfiltrationLocationKey(infiltration) == preferredLocationKey);
-        if (preferredLocation) return preferredLocation;
-    }
-    const selectedLocation = Number.isFinite(remainingRep) ?
-        ([...candidateLocations].sort((a, b) => compareRepInfiltrationTargets(a, b, remainingRep, player.city))[0] ?? null) :
-        (candidateLocations
-            .sort((a, b) => b.reward.tradeRep - a.reward.tradeRep || a.difficulty - b.difficulty)[0] ?? null);
-    return selectedLocation;
+    return chooseRewardLocation(reachableLocations.filter(i=>!isLocationCoolingDown(i.location?.name)),{
+        mode:"tradeRep",remaining:remainingRep,currentCity:player.city,floors:readDemand(ns,currentLastNodeReset),
+        runtime:i=>estimateInfiltrationRunTimeMs(i)+loopSleepInterval,
+        successRate:i=>observedInfiltrationReliability[getInfiltrationLocationKey(i)]??1});
 }
 
 function getInfiltrationLocationKey(infiltration) {
@@ -2403,8 +2400,11 @@ function getInfiltrationLocationKey(infiltration) {
 }
 
 function recordObservedInfiltrationRunTime(infiltration, result) {
-    if (!result?.success || !Number.isFinite(result.durationMs) || result.durationMs <= 0) return;
-    const key = getInfiltrationLocationKey(infiltration);
+    if(!result||!Number.isFinite(result.durationMs)||result.durationMs<=0)return;
+    const key=getInfiltrationLocationKey(infiltration);
+    if(result.success||["hospitalized","timeout","reward-click-failed"].includes(result.reason))
+        observedInfiltrationReliability[key]=(observedInfiltrationReliability[key]??1)*.75+(result.success?.25:0);
+    if(!result.success)return;
     const previousMs = observedInfiltrationRunTimeByLocation[key];
     observedInfiltrationRunTimeByLocation[key] = Number.isFinite(previousMs) && previousMs > 0 ?
         previousMs * 0.6 + result.durationMs * 0.4 :
@@ -2461,6 +2461,7 @@ function estimateCombatTrainingTimeMs(player, requiredCombatStat) {
 }
 
 function estimateRepInfiltrationEtaMs(infiltration, remainingRep, travelNeeded, trainingTimeMs = 0) {
+    if(!trainingTimeMs&&Number.isFinite(infiltration?.marketPlan?.etaMs))return infiltration.marketPlan.etaMs;
     const repPerRun = Math.max(1, infiltration?.reward?.tradeRep || 0);
     const runsNeeded = Math.max(1, Math.ceil(remainingRep / repPerRun));
     const travelTimeMs = travelNeeded ? 30_000 : 0;
@@ -2469,7 +2470,7 @@ function estimateRepInfiltrationEtaMs(infiltration, remainingRep, travelNeeded, 
 
 function estimateBlendedTrainingInfiltrationEtaMs(currentBestLocation, trainingCandidate, remainingRep, playerCity) {
     const currentRunTimeMs = estimateInfiltrationRunTimeMs(currentBestLocation);
-    const currentRepPerRun = Math.max(1, currentBestLocation?.reward?.tradeRep || 0);
+    const currentRepPerRun = Math.max(1,currentBestLocation?.marketPlan?.nextReward??currentBestLocation?.reward?.tradeRep??0);
     const runsDuringTraining = Math.max(0, Math.floor(trainingCandidate.trainingTimeMs / currentRunTimeMs));
     const repEarnedDuringTraining = runsDuringTraining * currentRepPerRun;
     const remainingAfterTraining = Math.max(0, remainingRep - repEarnedDuringTraining);
@@ -2605,8 +2606,9 @@ async function pickBestMoneyInfiltrationLocation(ns, currentMoney = Number.POSIT
             return scanResult.bestLocalMoneyTarget;
         return null;
     }
-    const selectedLocation = reachableLocations
-        .sort((a, b) => b.reward.sellCash - a.reward.sellCash || a.difficulty - b.difficulty)[0] ?? null;
+    const selectedLocation=chooseRewardLocation(reachableLocations,{mode:"sellCash",remaining:scanResult?.fundingGap??Infinity,
+        currentCity:player.city,floors:readDemand(ns,currentLastNodeReset),runtime:i=>estimateInfiltrationRunTimeMs(i)+loopSleepInterval,
+        successRate:i=>observedInfiltrationReliability[getInfiltrationLocationKey(i)]??1});
     if (selectedLocation)
         devConsoleLog(`Money infiltration target "${selectedLocation.location?.name}"@${selectedLocation.location?.city} ` +
             `(payout ~${formatMoney(selectedLocation.reward.sellCash || 0)}).`);
@@ -2640,7 +2642,8 @@ function isLocationCoolingDown(locationName) {
 
 function noteHospitalizedInfiltration(location) {
     const locationName = location?.location?.name;
-    devConsoleLog(`Infiltration location "${locationName}" hospitalized us. Retrying the same target; not switching companies.`);
+    if(locationName&&(observedInfiltrationReliability[getInfiltrationLocationKey(location)]??1)<.65)noteFailedInfiltration(location,"repeated-hospitalization");
+    else devConsoleLog(`Infiltration location "${locationName}" hospitalized us. Allowing a retry.`);
 }
 
 function noteTravelFailedInfiltration(location) {
@@ -2712,7 +2715,7 @@ async function workForInfiltrationMoney(ns, moneyTarget) {
         await ns.sleep(loopSleepInterval);
         return false;
     }
-    const moneyInfiltrationScan = {};
+    const moneyInfiltrationScan = {fundingGap:Math.max(0,moneyTarget-currentMoney)};
     const bestLocation = await pickBestMoneyInfiltrationLocation(ns, currentMoney, moneyInfiltrationScan);
     if (!bestLocation) {
         if (moneyInfiltrationScan.hasLocalMoneyTarget)
@@ -2749,6 +2752,7 @@ async function runMoneyInfiltration(ns, bestLocation, currentMoney, moneyTarget)
     const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, null, true, false, bestLocation);
     recordObservedInfiltrationRunTime(bestLocation, infiltrationResult);
     await healAfterInfiltrationIfNeeded(ns, `${bestLocation.location.name} -> cash`);
+    if(infiltrationResult.reason==="market-recovery")return false;
     if (!infiltrationResult.success) {
         if (infiltrationResult.reason == 'hospitalized')
             noteHospitalizedInfiltration(bestLocation);
@@ -2867,8 +2871,8 @@ function moneyInfiltrationConsoleStatus(message, method = 'log') {
 }
 
 function formatFactionInfiltrationSelection(bestLocation, factionName, remainingRep, travelRoute = "") {
-    const repPerRun = Math.max(0, bestLocation?.reward?.tradeRep || 0);
-    const runsNeeded = repPerRun > 0 ? Math.max(1, Math.ceil(remainingRep / repPerRun)) : "?";
+    const repPerRun = Math.max(0, bestLocation?.marketPlan?.nextReward ?? bestLocation?.reward?.tradeRep ?? 0);
+    const runsNeeded = bestLocation?.marketPlan?.runs ?? (repPerRun > 0 ? Math.max(1, Math.ceil(remainingRep / repPerRun)) : "?");
     const etaMs = estimateRepInfiltrationEtaMs(bestLocation, remainingRep, !!travelRoute);
     return `target ${bestLocation.location.name}@${bestLocation.location.city} -> ${factionName} ` +
         `(need ${Math.round(remainingRep).toLocaleString('en')} rep, ` +
@@ -2880,6 +2884,12 @@ function formatFactionInfiltrationSelection(bestLocation, factionName, remaining
 /** @param {NS} ns */
 async function runInfiltrationRunner(ns, city, company, factionName = null, takeCash = false, allowTravel = true, expected = null) {
     // BENCHMARK-V1: record attempts without adding a monitor or API calls.
+    const marketPlan=expected?.marketPlan;
+    if(marketPlan?.waitMs>0){
+        benchmarkWork(ns,"infiltration_reward_wait",{company,faction:factionName,takeCash,waitMs:marketPlan.waitMs,plan:marketPlan});
+        await ns.sleep(marketPlan.waitMs);
+        if(marketPlan.nextReward<=0)return {success:false,reason:"market-recovery"};
+    }
     const attemptStarted = Date.now();
     const recordAttempt = (result, launched = false) => {
         try {
@@ -2896,6 +2906,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
                 solverPerformance: result.solverPerformance ?? null,
                 expectedCash: expected?.reward?.sellCash ?? null,
                 expectedRep: expected?.reward?.tradeRep ?? null,
+                quotedRep:result.quotedRep??null,quotedCash:result.quotedCash??null,marketPlan:expected?.marketPlan??null,marketObservation:result.marketObservation??null,
                 difficulty: expected?.difficulty ?? null,
                 clearance: expected?.maxClearanceLevel ?? null,
                 security: expected?.startingSecurityLevel ?? null
@@ -2939,6 +2950,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     try { parsedResult = result ? JSON.parse(result) : { success: false, reason: 'missing-result' }; }
     catch { parsedResult = { success: false, reason: 'invalid-result' }; }
     parsedResult.durationMs = Date.now() - startedAt;
+    parsedResult.marketObservation=await recordDemand(ns,currentLastNodeReset,expected,parsedResult);
     if (backgroundCompany) {
         try {
             const after = await getCurrentWorkInfo(ns);

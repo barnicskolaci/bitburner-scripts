@@ -1,4 +1,5 @@
 import { returnToTerminal } from './ui-idle.js';
+import { parseRewardQuote } from './infiltration-reward-policy.js';
 
 const argsSchema = [
     ['company', ''],
@@ -141,10 +142,15 @@ async function runInfiltrationAttempt(ns, options) {
         return { success: false, reason: 'start-failed' };
     }
     const watchdog = newInfiltrationWatchdog(Date.now());
+    let marketStart=null;
     while (true) {
         const state = await getInfiltrationUiState(ns);
+        if(state==="running"&&marketStart===null)marketStart=Date.now();
         if (state == "success") {
             const solverPerformance = readSolverPerformance();
+            // Quote capture is optional; a DOM/parser error must never prevent reward collection.
+            let quoted={quotedRep:null,quotedCash:null};
+            try{quoted=readVictoryQuotes();}catch{}
             const clicked = await clickInfiltrationRewardButton(ns, options.faction, options.cash, 5000, options.debug);
             clearInfiltrationActiveLock(ns);
             if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
@@ -152,7 +158,7 @@ async function runInfiltrationAttempt(ns, options) {
             log(ns, clicked ?
                 `SUCCESS: Claimed infiltration reward from ${options.company} for ${options.cash ? 'cash' : `faction rep with "${options.faction}"`}.` :
                 `WARNING: Failed to claim infiltration reward from ${options.company} for ${options.cash ? 'cash' : `faction rep with "${options.faction}"`}.`);
-            return { success: clicked, reason: clicked ? 'success' : 'reward-click-failed', solverPerformance };
+            return { success: clicked, reason: clicked ? 'success' : 'reward-click-failed', solverPerformance, marketStart, ...quoted };
         }
         if (state == "hospitalized") {
             clearInfiltrationActiveLock(ns);
@@ -548,6 +554,12 @@ async function clickInfiltrationStartButton(ns) {
     return true;
 }
 
+function readVictoryQuotes(){
+    const texts=Array.from(getDocument().querySelectorAll("button")).map(getText);
+    const rep=texts.find(t=>t.startsWith("Trade for "))?.match(/^Trade for\s+(.+?)\s+reputation$/i);
+    const cash=texts.find(t=>t.startsWith("Sell for "))?.match(/^Sell for\s+(.+)$/i);
+    return {quotedRep:parseRewardQuote(rep?.[1]),quotedCash:parseRewardQuote(cash?.[1])};
+}
 async function clickInfiltrationRewardButton(ns, factionName, takeCash = false, timeout = 5000, debug = false) {
     const start = Date.now();
     while (Date.now() - start < timeout) {

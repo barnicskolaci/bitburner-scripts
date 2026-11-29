@@ -1,3 +1,4 @@
+import { allowSpareXp, recoverSpareCeiling } from './infiltration-reward-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
 import {
     formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort,
@@ -195,6 +196,7 @@ export async function main(ns) {
     let nextMoneyFocusSpareXpEnd = 0;
     let moneyFocusSpareXpWorkersMayExist = true; // Also detect workers left behind by a previous hack.js instance.
     let moneyFocusSpareXpResumeAfter = 0;
+    let lastSpareCeilingRecovery = 0;
     let lastEconomyBenchmark = 0;
     let previousInfrastructureSample = null;
     let lastObservedHackingIncome = null, lastObservedHackingIncomeTime = 0;
@@ -791,14 +793,27 @@ export async function main(ns) {
                     targeting.length === maxPossibleTargets && prepping.length === 0 && cantHackButPrepping.length === 0 &&
                     moneyFocusTopUpScheduled === moneyFocusTopUpRequested) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
-                } else if (!moneyFocus && !hackOnly && failed.length === 0 &&
-                    lowUtilizationIterations > 10 && prepping.length === 0 &&
-                    cantHackButPrepping.length === 0) {
+                } else if (!moneyFocus && !isWorkCapped() &&
+                    allowSpareXp({xpOnly,hackOnly,failed:failed.length,idleIterations:lowUtilizationIterations,
+                    utilization:utilizationPercent,ceiling:moneyFocusSpareXpEffectiveUtilization})) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
                 }
+                // A ceiling reduced during a conflict must recover even when it is too low to launch another XP cycle.
+                if(failed.length>0 || workCapped)lastSpareCeilingRecovery=Date.now();
+                if(!moneyFocus&&!xpOnly&&!hackOnly&&!workCapped&&failed.length===0&&lowUtilizationIterations>=10){
+                    const now=Date.now();
+                    const quietMs=now-Math.max(lastSpareCeilingRecovery,moneyFocusSpareXpResumeAfter);
+                    const next=recoverSpareCeiling({current:moneyFocusSpareXpSafeCeiling,requested:moneyFocusSpareXpUtilization,quietMs});
+                    if(next>moneyFocusSpareXpSafeCeiling){
+                        moneyFocusSpareXpSafeCeiling=moneyFocusSpareXpEffectiveUtilization=next;
+                        lastSpareCeilingRecovery=now;
+                    }
+                }
 
-                // Low-frequency scheduler telemetry, using data already collected by this loop.
+                // Refresh after XP scheduling only when sampling telemetry, not on every loop.
                 if (Date.now() - lastEconomyBenchmark >= 60000) {
+                    network=getNetworkStats();
+                    utilizationPercent=network.totalMaxRam>0?network.totalUsedRam/network.totalMaxRam:0;
                     lastEconomyBenchmark = Date.now();
                     try {
                         const mode = xpOnly ? "xp" : moneyFocus ? "money" : "normal";
@@ -1800,6 +1815,7 @@ export async function main(ns) {
             Math.max(utilizationAfterRelease + 0.02, moneyFocusSpareXpEffectiveUtilization - 0.02));
         moneyFocusSpareXpEffectiveUtilization = moneyFocusSpareXpSafeCeiling;
         moneyFocusSpareXpResumeAfter = Date.now() + Math.max(10000, queueDelay * 2);
+        lastSpareCeilingRecovery=Date.now();
         log(ns, `INFO: Released ${processIds.length} spare weaken-XP worker(s): ${reason}. ` +
             `Backing off the safe XP RAM ceiling to ${formatNumber(moneyFocusSpareXpSafeCeiling * 100)}%.`);
         return true;
