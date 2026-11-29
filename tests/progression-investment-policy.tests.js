@@ -24,7 +24,7 @@ eq("long grind",nearHarvestEta({gap:1000,repGain:50,elapsedMs:3000,remainingMs:1
 eq("deadline",nearHarvestEta({gap:100,repGain:50,elapsedMs:3000,remainingMs:7000}),null);
 const screenshot={strength:38,defense:39,dexterity:43,agility:210};
 eq("neglected screenshot stats only",balancedCombatTargets(screenshot).map(x=>x.stat),["strength","defense","dexterity"]);
-eq("balanced bounded steps",balancedCombatTargets(screenshot).map(x=>x.target),[63,63,63]);
+eq("balanced bounded steps",balancedCombatTargets(screenshot).map(x=>x.target),[50,50,50]);
 eq("defense HP cap",balancedCombatTargets({strength:100,defense:100,dexterity:100,agility:100}),[{stat:"defense",target:125}]);
 eq("no optional work above caps",balancedCombatTargets({strength:100,defense:200,dexterity:100,agility:100}),[]);
 eq("specific target bounded",balancedCombatTargets(screenshot,50).map(x=>x.target),[50,50,50]);

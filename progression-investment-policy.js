@@ -42,7 +42,9 @@ export function balancedCombatTargets(skills, requirement=null){
         const current=skills[stat]??0;
         const cap=requirement??(stat==="defense"?200:100);
         const balanceCap=stat==="defense"&&minimum>=100?cap:Math.max(50,minimum+25);
-        const target=Math.min(cap,balanceCap,current+25);
+        // Reach the shared early milestones before progressing much further.
+        const milestone=current<50?50:current<100?100:Infinity;
+        const target=Math.min(cap,balanceCap,current+25,milestone);
         return target>current?[{stat,target:Math.floor(target)}]:[];
     }).filter(x=>x.target>(skills[x.stat]??0));
 }
