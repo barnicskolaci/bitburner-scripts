@@ -76,8 +76,8 @@ export async function main(ns) {
     }
 
     // If we do not have tix api access, we cannot automate checking on or selling stocks, so skip this
-    const hasTixApiAccess = await getNsDataThroughFile(ns, `ns.stock.hasTixApiAccess()`);
-    if (hasTixApiAccess && !managed) {
+    const hasTixApiAccess = !managed && await getNsDataThroughFile(ns, `ns.stock.hasTixApiAccess()`);
+    if (hasTixApiAccess) {
         const stkSymbols = await getStockSymbols(ns);
         const countOwnedStocks = async () => await getNsDataThroughFile(ns, `ns.args.map(sym => ns.stock.getPosition(sym))` +
             `.reduce((t, stk) => t + (stk[0] + stk[2] > 0 ? 1 : 0), 0)`, '/Temp/owned-stocks.txt', stkSymbols);
@@ -128,6 +128,7 @@ export async function main(ns) {
     if (options['cashroot-only']) facmanArgs.push('--purchase-mode', 'cashroot-only');
     if (options['skip-staneks-gift']) facmanArgs.push('--ignore-stanek');
     if(managed){
+        facmanArgs.push("--defer-reset-topups");
         try{
             const exclusions=JSON.parse(options['sweep-exclusions']);
             for(const a of exclusions.augs??[])facmanArgs.push("--omit-aug",a.replaceAll(" ","_"));

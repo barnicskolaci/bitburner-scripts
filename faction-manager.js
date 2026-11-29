@@ -217,6 +217,7 @@ const argsSchema = [ // The set of all command line arguments
     ['stat-desired', []], // Augs that give these will be starred (marked as desired and staged for purchase). If empty, defaults are picked based on your situation.
     ['neuroflux-disabled', false], // Set to true to skip including as many neuroflux upgrades as we can afford
     ['reset-batch', false], // Ascend has independently chosen to reset; buy unique augs before leftover NF.
+    ['defer-reset-topups', false], // Managed ascend will perform its own live-price sweep.
     ['purchase-mode', null], // Centralized purchase profile: cashroot-only, soa-only, no-neuroflux, any.
     ['purchase', false], // Set to true to pull the trigger on purchasing all desired augs in the order specified
     ['manage-installs', false], // Centralized autopilot purchase/install policy owner.
@@ -2498,7 +2499,7 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
             return log(ns, `INFO: ${factionProgressBlocker}`, printToTerminal, 'info');
     }
     const ordinary=usesDaedalusVictoryPriority(bitNode);
-    const deferTopUps=ordinary&&(options['manage-installs']||options['reset-batch'])&&
+    const deferTopUps=ordinary&&(options['manage-installs']||options['defer-reset-topups'])&&
         !["cashroot-only","soa-only"].includes(options['purchase-mode']);
     let settled=false;
     if(ordinary&&purchaseableAugs.length>0){
@@ -2515,7 +2516,7 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         // Preserve every selected concrete augmentation and its prerequisites. NF is residual spending.
         if(purchaseableAugs.some(a=>a.name!==strNF)||numAugsAwaitingInstall>0)
             purchaseableAugs=purchaseableAugs.filter(a=>a.name!==strNF);
-        if(purchaseableAugs.length>0&&options['manage-installs']){
+        if(!victoryOnly&&purchaseableAugs.length>0&&options['manage-installs']){
             try{
                 const [,repCost,augCost]=computeCosts(purchaseableAugs);
                 const homeRam=ns.getServerMaxRam("home");

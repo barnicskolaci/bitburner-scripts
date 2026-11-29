@@ -1045,7 +1045,9 @@ export async function liquidateAugmentationStocks(ns, deadline=Date.now()+30000,
         await ns.write(pause,String(Math.max(Number(ns.read(pause))||0,deadline+60000)),"w");
         result.before=await count();
         if(!Number.isInteger(result.before)||result.before<0){result.reason="positions-unverified";return result;}
-        if(result.before===0){result.after=0;result.ok=true;result.reason="no-positions";return result;}
+        if(result.before===0){
+            result.after=0;result.ok=Date.now()<deadline;result.reason=result.ok?"no-positions":"deadline";return result;
+        }
         if(Date.now()>=deadline){result.reason="deadline";return result;}
         result.pid=ns.run(getFilePath("stockmaster.js"),1,"--liquidate","--kill-trader","--liquidation-pause-ms",60000);
         if(!result.pid){result.reason="liquidator-launch-failed";return result;}
