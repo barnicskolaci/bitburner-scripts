@@ -76,7 +76,7 @@ export async function main(ns) {
     const pauseLink = control("Pause", el => {
         paused = !paused;
         el.textContent = paused ? "Resume" : "Pause";
-        status.textContent = paused ? "Paused: text stays still." : "Live: refresh every 10s.";
+        status.textContent = paused ? "Paused: text stays still." : "Live: refresh every 30s.";
         if (!paused) render();
     });
     control("Copy", () => copy(summary || body.textContent));
@@ -149,9 +149,9 @@ export async function main(ns) {
     readFile("benchmark-backup.txt");
     readFile("benchmark.txt");
     render();
-    status.textContent = "Live: refresh every 10s.";
+    status.textContent = "Live: refresh every 30s.";
     while (!closed && root.isConnected) {
-        await ns.sleep(10000);
+        await ns.sleep(30000);
         if (!paused && !closed && root.isConnected && readFile("benchmark.txt")) render();
     }
 }
