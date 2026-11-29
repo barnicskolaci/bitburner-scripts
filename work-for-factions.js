@@ -7,9 +7,10 @@ import { reputationForFavor } from './favor-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
 import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks } from './company-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
+import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-11-28-safe-notification.1";
+const workForFactionsVersion = "2026-11-29-parallel-progression.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -30,7 +31,8 @@ const argsSchema = [
     ['training-stat-per-multi-threshold', 100], // Heuristic: Estimate that we can train this many levels for every mult / exp_mult we have in a reasonable amount of time.
     ['no-coding-contracts', false], // Disable purchasing coding contracts for reputation
     ['no-crime', false], // Disable doing crimes at all. (Also disabled with --no-focus)
-    ['no-company-work', false], // Disable working for companies / megacorps to earn company faction invites
+    ['no-company-work', false], // Disable standalone company grinds
+    ['parallel-progression', false], // Explicit opt-in by ordinary-node autopilot: background company work and infiltration during gym training.
     ['crime-focus', false], // Useful in crime-focused BNs when you want to focus on crime related factions
     ['fast-crimes-only', false], // Assasination and Heist are so slow, I can see people wanting to disable them just so they can interrupt at will.
     ['min-homicide-chance-for-kills', 0.25], // Below this Homicide success chance, use safer crimes to build stats/karma instead of wasting cycles on low-probability kills.
@@ -158,6 +160,10 @@ let firstFactions, skipFactions, completedFactions, softCompletedFactions, mostE
 let neuroFluxRepReq = 0;
 let companyDesiredAugs = {};
 let companyRankingCache = null;
+let parallelAugRepReqs = {};
+let parallelCompanyFaction = null;
+let lastParallelCompanyCheck = 0;
+let nextParallelTrainingAttempt = 0;
 let scriptPid = "?";
 let recentHospitalizedLocations = {};
 let recentFactionInviteDeferrals = {};
@@ -491,6 +497,7 @@ async function loadStartupData(ns) {
     const dictAugRepReqs = await getNsDataThroughFile(ns, dictCommand('ns.singularity.getAugmentationRepReq(o)'), '/Temp/getAugmentationRepReqs.txt', augmentationNames);
     const dictAugPrices = await getNsDataThroughFile(ns, dictCommand('ns.singularity.getAugmentationPrice(o)'), '/Temp/getAugmentationPrices.txt', augmentationNames);
     const dictAugStats = await getNsDataThroughFile(ns, dictCommand('ns.singularity.getAugmentationStats(o)'), '/Temp/getAugmentationStats.txt', augmentationNames);
+    parallelAugRepReqs = dictAugRepReqs;
     neuroFluxRepReq = Number(dictAugRepReqs[strNF]) || 0;
     redPillRepRequirement = Number(dictAugRepReqs["The Red Pill"]) || null;
     const installedAugmentations = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations()`, '/Temp/player-augs-installed.txt');
@@ -529,6 +536,8 @@ async function loadStartupData(ns) {
 
     companyDesiredAugs = Object.fromEntries(allKnownFactions.map(f => [f,dictFactionAugs[f].filter(a=>isDesiredAug(a)&&!purchasedAugmentations.includes(a))]));
     companyRankingCache = null;
+    parallelCompanyFaction = null;
+    lastParallelCompanyCheck = 0;
     mostExpensiveAugByFaction = Object.fromEntries(allKnownFactions.map(f => [f,
         dictFactionAugs[f].filter(isRelevantAug)
             .reduce((max, aug) => Math.max(max, dictAugRepReqs[aug]), -1)]));
@@ -1459,6 +1468,7 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
     const gymCity = Object.entries(bestGymByCity).find(([, gym]) => gym == gymName)?.[0] || "Sector-12";
     let lastStatusUpdateTime = 0;
     let statToTrain = null;
+    const parallel = parallelProgressionEnabled();
     while (!breakToMainLoop()) {
         let player = await getPlayerInfo(ns);
         const trainingPlan = getCombatTrainingPlan(player, requirement, gymName);
@@ -1475,7 +1485,7 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
             if (await isValidInterruption(ns, currentWork)) return;
             if (player.city != gymCity)
                 devConsoleLog(`Departure from "${player.city}" to "${gymCity}" for combat training at "${gymName}" before "${factionName}".`);
-            if (!await workOutAtGym(ns, shouldFocus, expectedGymStat, gymName, "Combat ≥ " + requirement)) return false;
+            if (!await workOutAtGym(ns, parallel ? false : shouldFocus, expectedGymStat, gymName, "Combat ≥ " + requirement)) return false;
             const playerAfterGymTravel = await getPlayerInfo(ns);
             if (player.city != playerAfterGymTravel.city)
                 devConsoleLog(`Arrived from "${player.city}" to "${playerAfterGymTravel.city}" for combat training at "${gymName}" before "${factionName}".`);
@@ -1489,11 +1499,105 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
                 `hypothetical all-at-once ETA ${formatDuration(trainingPlan.hypotheticalParallelEtaMs)} is not available via gymWorkout. ` +
                 `Current stat ETA ${formatDuration(statPlan?.etaMs || 0)}. By stat: ${formatCombatTrainingPlan(trainingPlan)}.`, false);
         }
+        if (parallel && !breakToMainLoop() && Date.now() >= nextParallelTrainingAttempt) {
+            // No recursive faction worker or money helper: either could replace the gym job.
+            await tryParallelTrainingInfiltration(ns, factionName, requirement);
+        }
         await ns.sleep(loopSleepInterval);
     }
 }
 
 /** @param {NS} ns */
+
+function parallelProgressionEnabled() {
+    return !!options?.['parallel-progression'] && usesDaedalusVictoryPriority(currentBitnode) &&
+        !options['crime-focus'] && !options['invites-only'] && !options['prioritize-invites'] &&
+        !options['get-invited-to-every-faction'];
+}
+
+async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement) {
+    try {
+        const player = await getPlayerInfo(ns);
+        const work = await getCurrentWorkInfo(ns);
+        if (work.type !== "CLASS" || !["str","def","dex","agi"].includes(String(work.classType||"").toLowerCase()) ||
+            await isValidInterruption(ns,work)) return false;
+        if (getMinCombatStat(player) >= requirement) return false;
+        await closeTransientGameWindows(ns);
+        const invites = await checkFactionInvites(ns);
+        // Join only the specifically targeted training faction, then re-evaluate priorities.
+        if (invites.includes(trainingFaction) && await tryJoinFaction(ns,trainingFaction)) {
+            mainLoopStart = 0;
+            return false;
+        }
+        const candidates = player.factions.filter(f=>!skipFactions.includes(f)&&!passiveInfiltrationFactions.includes(f)&&
+            !cannotWorkForFactions.includes(f)&&f!==playerGang&&(companyDesiredAugs[f]||[]).length>0);
+        const state = candidates.length ? await getNsDataThroughFile(ns,
+            '({owned:ns.singularity.getOwnedAugmentations(true),rep:Object.fromEntries(ns.args.map(f=>[f,ns.singularity.getFactionRep(f)]))})',
+            '/Temp/parallel-rep-inputs.txt',candidates) : {owned:[],rep:{}};
+        const owned = new Set(state.owned);
+        const rows = candidates.flatMap((f,order)=>{
+            const currentRep = state.rep[f];
+            const favor = dictFactionFavors[f]||0;
+            const favorThreshold = Math.floor(150*(bitNodeMults?.FavorToDonateToFaction??1));
+            const victory = f==="Daedalus"&&!hasRedPillPurchased;
+            const goals = (companyDesiredAugs[f]||[]).filter(a=>!owned.has(a))
+                .map(a=>parallelAugRepReqs[a]).filter(v=>Number.isFinite(v)&&v>currentRep);
+            if (!goals.length) return [];
+            if (!victory && favor>=favorThreshold) return []; // Leave unlocked donations to the purchase manager.
+            const next = Math.min(...goals);
+            const milestone = reputationForFavor(favor,favorThreshold);
+            const targetRep = victory ? redPillRepRequirement : Math.min(next,milestone>currentRep?milestone:next);
+            return [{faction:f,currentRep,targetRep,victory,order}];
+        });
+        const target = chooseParallelRepTarget(rows);
+        let location = target ? await pickBestInfiltrationLocation(ns,target.targetRep-target.currentRep,player.money) : null;
+        if (location && (!(location.reward?.tradeRep>0)||isLocationCoolingDown(location.location.name))) location=null;
+        let takeCash = false;
+        if (!location && (bitNodeMults?.InfiltrationMoney||0)>0) {
+            location = await pickBestMoneyInfiltrationLocation(ns,player.money);
+            if (location && location.reward?.sellCash>0 && !isLocationCoolingDown(location.location.name)) takeCash=true;
+            else location=null;
+        }
+        if (!location) {
+            nextParallelTrainingAttempt=Date.now()+30000;
+            benchmarkWork(ns,"parallel_progression",{phase:"no-infiltration",reason:"no-safe-reward-target",trainingFaction,requirement});
+            return false;
+        }
+        if (breakToMainLoop()) return false;
+        if (!takeCash) writeFactionRepTargetStatus(ns,{status:"active",method:"infiltration",
+            factionName:target.faction,currentRep:target.currentRep,targetRep:target.targetRep,
+            remainingRep:target.targetRep-target.currentRep,infiltrationCity:location.location.city,
+            infiltrationLocation:location.location.name,etaMs:estimateRepInfiltrationEtaMs(location,target.targetRep-target.currentRep,
+                player.city!==location.location.city)});
+        else ns.rm(factionRepHashTargetFile);
+        const start=Date.now(),before=player.skills;
+        const result=await runInfiltrationRunner(ns,location.location.city,location.location.name,
+            takeCash?null:target.faction,takeCash,true,location);
+        recordObservedInfiltrationRunTime(location,result);
+        await healAfterInfiltrationIfNeeded(ns,"parallel gym infiltration");
+        const after=await getPlayerInfo(ns),afterWork=await getCurrentWorkInfo(ns);
+        const afterRep=takeCash?null:await getFactionReputation(ns,target.faction);
+        if (!takeCash) writeFactionRepTargetStatus(ns,{status:afterRep>=target.targetRep?"complete":"active",method:"infiltration",
+            factionName:target.faction,currentRep:afterRep,targetRep:target.targetRep,
+            remainingRep:Math.max(0,target.targetRep-afterRep)});
+        benchmarkWork(ns,"parallel_progression",{phase:"gym-infiltration",trainingFaction,requirement,
+            faction:takeCash?null:target.faction,takeCash,company:location.location.name,
+            durationMs:Date.now()-start,success:result.success,reason:result.reason,
+            workBefore:work.classType,workAfter:afterWork.classType??null,
+            combatBefore:Object.fromEntries(["strength","defense","dexterity","agility"].map(k=>[k,before[k]])),
+            combatAfter:Object.fromEntries(["strength","defense","dexterity","agility"].map(k=>[k,after.skills[k]])),
+            factionRepGain:takeCash?null:afterRep-target.currentRep});
+        if (!result.success) {
+            noteFailedInfiltration(location,result.reason);
+            nextParallelTrainingAttempt=Date.now()+30000;
+        }
+        return result.success;
+    } catch(err) {
+        nextParallelTrainingAttempt=Date.now()+30000;
+        benchmarkWork(ns,"parallel_progression",{phase:"no-infiltration",trainingFaction,reason:"parallel-error",detail:String(err)});
+        return false; // Gym progression continues if infiltration cannot be scheduled.
+    }
+}
 
 // INFILTRATION-CHARISMA-V1
 async function trainInfiltrationCharisma(ns, preferredCity) {
@@ -1536,7 +1640,7 @@ async function trainInfiltrationCharisma(ns, preferredCity) {
 }
 
 async function startBackgroundCombatTraining(ns, requirement, factionName = "unknown faction", preferredCity = null) {
-    if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
+    if (!parallelProgressionEnabled() && await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
     const gymStatBySkill = { strength: "str", defense: "def", dexterity: "dex", agility: "agi" };
     const player = await getPlayerInfo(ns);
@@ -1605,6 +1709,7 @@ async function stopBackgroundCombatTraining(ns, reason = "infiltration") {
 
 /** @param {NS} ns */
 async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration", preferredCity = null) {
+    if (parallelProgressionEnabled() && await ensureParallelCompanyWork(ns)) return true;
     if (await trainInfiltrationCharisma(ns, preferredCity)) return true;
     const statOrder = ["strength", "defense", "dexterity", "agility"];
     const gymStatBySkill = { strength: "str", defense: "def", dexterity: "dex", agility: "agi" };
@@ -2756,6 +2861,8 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     }
     args.push('--location-ready');
     const startedAt = Date.now();
+    const backgroundCompany = parallelProgressionEnabled() && locationPrep.afterWork?.type === 'COMPANY' ? locationPrep.afterWork.companyName : null;
+    const backgroundRepBefore = backgroundCompany ? await getCompanyReputation(ns,backgroundCompany) : null;
     const pid = await getNsDataThroughFile(ns, 'ns.run(ns.args[0], 1, ...JSON.parse(ns.args[1]))', null,
         [getFilePath('infiltration-runner.js'), JSON.stringify(args)]);
     if (!pid) {
@@ -2769,6 +2876,16 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     try { parsedResult = result ? JSON.parse(result) : { success: false, reason: 'missing-result' }; }
     catch { parsedResult = { success: false, reason: 'invalid-result' }; }
     parsedResult.durationMs = Date.now() - startedAt;
+    if (backgroundCompany) {
+        try {
+            const after = await getCurrentWorkInfo(ns);
+            const rep = await getCompanyReputation(ns,backgroundCompany);
+            benchmarkWork(ns,"parallel_progression",{phase:"company-infiltration",company:backgroundCompany,faction:factionName,takeCash,
+                durationMs:parsedResult.durationMs,repBefore:backgroundRepBefore,repAfter:rep,
+                repGain:rep-backgroundRepBefore,stillWorking:after.type==="COMPANY"&&after.companyName===backgroundCompany,
+                success:parsedResult.success});
+        } catch {}
+    }
     infiltrationConsoleStatus(`${parsedResult.success ? 'done' : 'failed'} ${company}@${city}: ${parsedResult.reason}`,
         parsedResult.success ? 'log' : 'error');
     return recordAttempt(parsedResult, true);
@@ -2797,7 +2914,8 @@ async function prepareInfiltrationLocation(ns, city, company, allowGraftingBackg
         };
         if (beforeWork?.type == "GRAFTING" && !allowGraftingBackground)
             return { ...result, blocked: "grafting" };
-        if (beforeWork?.type && beforeWork.type != "CLASS" && beforeWork.type != "GRAFTING") {
+        if (beforeWork?.type && beforeWork.type != "CLASS" && beforeWork.type != "GRAFTING" &&
+            !(beforeWork.type === "COMPANY" && ns.args[3])) {
             result.stopped = ns.singularity.stopAction();
         }
         if (ns.getPlayer().city != city) {
@@ -2810,7 +2928,7 @@ async function prepareInfiltrationLocation(ns, city, company, allowGraftingBackg
         result.afterCity = ns.getPlayer().city;
         result.afterWork = ns.singularity.getCurrentWork();
         return result;
-    })()`, `/Temp/infiltration-location-prep-${ns.pid}.txt`, [city, company, allowGraftingBackground]);
+    })()`, `/Temp/infiltration-location-prep-${ns.pid}.txt`, [city, company, allowGraftingBackground, parallelProgressionEnabled()]);
     if (!result?.opened)
         devConsoleLog(`Direct infiltration location prep failed: ${JSON.stringify(result || {})}.`);
     return result || { opened: false, error: "missing-result" };
@@ -2907,11 +3025,11 @@ function useCompanyUnlockRanking() {
         !options['get-invited-to-every-faction'] && !options['prioritize-invites'] && !options['crime-focus'];
 }
 
-async function orderCompanyUnlocks(ns, player, order) {
+async function orderCompanyUnlocks(ns, player, order, background = false) {
     const candidates = order.filter(f=>preferredCompanyFactionOrder.includes(f)&&!player.factions.includes(f));
     if(!candidates.length)return order;
     const now=Date.now();
-    const key=order.join("|")+"|"+player.factions.join("|");
+    const key=order.join("|")+"|"+player.factions.join("|")+"|"+background;
     if(companyRankingCache?.key===key && now-companyRankingCache.ts<60000)return companyRankingCache.order;
     try {
         const names=candidates.map(f=>companySpecificConfigs.find(c=>c.name===f)?.companyName||f);
@@ -2929,7 +3047,7 @@ async function orderCompanyUnlocks(ns, player, order) {
             const exclusive=useful.filter(a=>!accessible.has(a)).length;
             const estimate=estimateCompanyUnlock({jobs,skills:player.skills,rep:state.rep,favor:state.favor,
                 offset:config?.statModifier||0,backdoored,companyRepMult:player.mults.company_rep,
-                nodeRepMult:bitNodeMults?.CompanyWorkRepGain??1,focusMult:hasFocusPenalty&&!shouldFocus?0.8:1});
+                nodeRepMult:bitNodeMults?.CompanyWorkRepGain??1,focusMult:hasFocusPenalty&&(background||!shouldFocus)?0.8:1});
             return {faction:f,company:name,rep:state.rep,favor:state.favor,backdoored,exclusive,
                 shared:useful.length-exclusive,order:orderIndex,etaMs:estimate?.etaMs??null,
                 initialRate:estimate?.initialRate??null,target:estimate?.target??null,
@@ -2947,6 +3065,56 @@ async function orderCompanyUnlocks(ns, player, order) {
     } catch(err) {
         ns.print("Company ranking unavailable; retaining existing order: "+String(err));
         return order;
+    }
+}
+
+// Do not start company work inside the solver. One bounded scheduling decision between runs.
+async function ensureParallelCompanyWork(ns) {
+    try {
+        let player=await getPlayerInfo(ns),work=await getCurrentWorkInfo(ns);
+        if (!parallelWorkCompatible(work.type) || await isValidInterruption(ns,work)) return false;
+        if (shouldPrioritizeDaedalus(currentBitnode,player.factions,hasRedPillPurchased)) return false;
+        const now=Date.now();
+        const activeConfig=companySpecificConfigs.find(c=>c.name===parallelCompanyFaction);
+        const activeCompany=activeConfig?.companyName||parallelCompanyFaction;
+        if (parallelCompanyFaction && !player.factions.includes(parallelCompanyFaction) &&
+            work.type==="COMPANY" && work.companyName===activeCompany && now-lastParallelCompanyCheck<30000) return true;
+        if (now-lastParallelCompanyCheck<30000 && !parallelCompanyFaction) return false;
+        lastParallelCompanyCheck=now;
+        const invites=await checkFactionInvites(ns);
+        for (const f of preferredCompanyFactionOrder.filter(f=>invites.includes(f)&&!skipFactions.includes(f)&&
+            (companyDesiredAugs[f]||[]).length>0)) {
+            if (await tryJoinFaction(ns,f)) benchmarkWork(ns,"parallel_progression",{phase:"company-unlocked",faction:f});
+        }
+        player=await getPlayerInfo(ns);
+        const candidates=preferredCompanyFactionOrder.filter(f=>!player.factions.includes(f)&&!skipFactions.includes(f)&&
+            (companyDesiredAugs[f]||[]).length>0&&player.skills.hacking>=getCompanyInviteHackRequirement(f)&&
+            (f!=="Fulcrum Secret Technologies"||player.skills.hacking>=fulcrumHackReq));
+        const ranked=prioritizeCompanyContinuity(await orderCompanyUnlocks(ns,player,candidates,true),parallelCompanyFaction);
+        for (const f of ranked) {
+            const config=companySpecificConfigs.find(c=>c.name===f),company=config?.companyName||f;
+            const rep=await getCompanyReputation(ns,company),backdoored=await checkForBackdoor(ns,company);
+            const threshold=backdoored?300000:400000;
+            const role=companyPromotionCandidates(jobs,player.skills,rep,config?.statModifier||0,backdoored)[0]?.role;
+            if (!role) continue;
+            // Applying is also how we promote; false may simply mean already in the best job.
+            await tryApplyToCompany(ns,company,role);
+            player=await getPlayerInfo(ns);
+            if (!player.jobs[company]) continue;
+            if (work.type!=="COMPANY"||work.companyName!==company) {
+                if (!await getNsDataThroughFile(ns,'ns.singularity.workForCompany(ns.args[0],false)',null,[company])) continue;
+            }
+            if (parallelCompanyFaction!==f) benchmarkWork(ns,"parallel_progression",
+                {phase:"company-selected",faction:f,company,rep,targetRep:threshold,job:player.jobs[company]});
+            parallelCompanyFaction=f;
+            recordFocusStop(ns,"COMPANY",company,"Rep ≥ "+formatNumberShort(threshold));
+            return true;
+        }
+        parallelCompanyFaction=null;
+        return false;
+    } catch(err) {
+        ns.print("INFO: Background company work unavailable: "+String(err));
+        return false;
     }
 }
 
