@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js'
-import { checkInfrastructure, markInfrastructurePurchase } from './infrastructure-policy.js';
+import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase } from './infrastructure-policy.js';
 
 // The purpose of the host manager is to buy the best servers it can
 // until it thinks RAM is underutilized enough that you don't need to anymore.
@@ -257,6 +257,19 @@ async function tryToBuyBestServerPossible(ns) {
     }
     let purchasedServer,
         isUpgrade = false
+    let locked=false;
+    if(options['roi-gate']){
+        locked=await claimInfrastructurePurchase(ns);
+        if(!locked)return setStatus(ns,"INFO: Another infrastructure purchase is in progress.");
+    }
+    try{
+        if(locked){
+            const currentNetwork=rootedServers.reduce((t,s)=>t+ns.getServerMaxRam(s),0);
+            roi=checkInfrastructure(ns,{kind:"cloud",cost,addedRam:maxRamPossibleToBuy-
+                (purchasedServers.length>=maxPurchasedServers?worstServerRam:0),cash:ns.getServerMoneyAvailable("home"),
+                reserve:absReservedMoney,homeRam:ns.getServerMaxRam("home"),networkRam:currentNetwork});
+            if(!roi.allow)return setStatus(ns,`INFO: Cloud ROI recheck: ${roi.reason}`);
+        }
     // if we're at capacity, check to see if we can improve the current worst purchased server. If so, upgrade it.
     if (purchasedServers.length >= maxPurchasedServers) {
         if (worstServerRam == maxPurchasableServerRam) {
@@ -273,11 +286,12 @@ async function tryToBuyBestServerPossible(ns) {
         purchasedServer = await getNsDataThroughFile(ns, `ns.cloud.purchaseServer(ns.args[0], ns.args[1])`, null,
             [purchasedServerName, maxRamPossibleToBuy]);
     }
+    if(purchasedServer&&locked)await markInfrastructurePurchase(ns,"cloud",cost,roi);
+    }finally{if(locked)releaseInfrastructurePurchase(ns);}
     if (!purchasedServer)
         setStatus(ns, `${prefix}Could not ${isUpgrade ? 'upgrade' : 'purchase'} a server with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} with a budget of ${formatMoney(spendableMoney)}.`);
     else {
-        if(options['roi-gate'])await markInfrastructurePurchase(ns,"cloud",cost,roi);
         log(ns, `SUCCESS: ${isUpgrade ? 'Upgraded' : 'Purchased'} server ${purchasedServer} with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} (budget was ${formatMoney(spendableMoney)})`, true, 'success');
         try {

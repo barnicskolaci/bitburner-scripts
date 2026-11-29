@@ -1,4 +1,6 @@
 import { getConfiguration, disableLogs, formatDuration, formatMoney, } from './helpers.js'
+import { hacknetProduction, chooseHacknetInvestment, progressionReserve, infrastructureGoalFile } from './infrastructure-policy.js';
+import { writeBenchmark } from './benchmark-policy.js';
 
 let haveHacknetServers = true; // Cached flag after detecting whether we do (or don't) have hacknet servers
 const argsSchema = [
@@ -8,6 +10,9 @@ const argsSchema = [
     ['max-spend', Number.MAX_VALUE], // The maximum amount of money to spend on upgrades
     ['toast', false], // Set to true to toast purchases
     ['reserve', null], // Reserve this much cash (defaults to contents of reserve.txt if not specified)
+    ['calibrated-roi', false], // Enabled by daemon for ordinary routes only.
+    ['hash-servers', false],
+    ['node-money-multiplier', 1],
 
 ];
 
@@ -63,6 +68,7 @@ function setStatus(ns, logMessage) {
 // Will buy the most effective hacknet upgrade, so long as it will pay for itself in the next {payoffTimeSeconds} seconds.
 /** @param {NS} ns **/
 export function upgradeHacknet(ns, maxSpend, maxPayoffTimeSeconds = 3600 /* 3600 sec == 1 hour */, options) {
+    if(options['calibrated-roi'])return upgradeCalibratedHacknet(ns,maxSpend,maxPayoffTimeSeconds,options);
     const currentHacknetMult = ns.getPlayer().mults.hacknet_node_money;
     // Get the lowest cache level, we do not consider upgrading the cache level of servers above this until all have the same cache level
     const minCacheLevel = [...Array(ns.hacknet.numNodes()).keys()].reduce((min, i) => Math.min(min, ns.hacknet.getNodeStats(i).cache), Number.MAX_VALUE);
@@ -145,4 +151,36 @@ export function upgradeHacknet(ns, maxSpend, maxPayoffTimeSeconds = 3600 /* 3600
     if (success && options.toast) ns.toast(`Purchased ${strPurchase}`, 'success');
     setStatus(ns, success ? `Purchased ${strPurchase} with ${strPayoff}` : `Insufficient funds to purchase the next best upgrade: ${strPurchase}`);
     return success ? cost : 0;
+}
+
+function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
+    const player=ns.getPlayer(),reset=ns.getResetInfo();
+    const read=p=>{try{return JSON.parse(ns.read(p)||"null");}catch{return null;}};
+    const reserve=progressionReserve({existing:Math.max(Number(options.reserve)||0,Number(ns.read("reserve.txt"))||0),
+        install:read("/Temp/faction-manager-install-state.txt"),goal:read(infrastructureGoalFile),reset,now:Date.now()});
+    const hashServers=ns.hacknet.numNodes()>0?ns.hacknet.hashCapacity()>0:options['hash-servers'];
+    const mult=player.mults.hacknet_node_money*Number(options['node-money-multiplier']);
+    const rate=s=>hacknetProduction(s,hashServers,mult);
+    const offers=[];
+    for(let i=0;i<ns.hacknet.numNodes();i++){
+        const s=ns.hacknet.getNodeStats(i),current=rate(s);
+        const variants=[["level",ns.hacknet.getLevelUpgradeCost(i,1),{...s,level:s.level+1}],
+            ["ram",ns.hacknet.getRamUpgradeCost(i,1),{...s,ram:s.ram*2}],
+            ["cores",ns.hacknet.getCoreUpgradeCost(i,1),{...s,cores:s.cores+1}]];
+        for(const [kind,cost,next] of variants)offers.push({kind,i,cost,production:rate(next)-current});
+    }
+    if(ns.hacknet.numNodes()<ns.hacknet.maxNumNodes())offers.push({kind:"new",i:-1,cost:ns.hacknet.getPurchaseNodeCost(),
+        production:rate({level:1,ram:1,cores:1,ramUsed:0})});
+    const choice=chooseHacknetInvestment({offers,cash:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon});
+    if(!choice){setStatus(ns,"No affordable Hacknet investment meets calibrated payback.");return false;}
+    const {kind,i,cost}=choice;
+    const success=kind==="new"?ns.hacknet.purchaseNode()!==-1:
+        kind==="level"?ns.hacknet.upgradeLevel(i,1):kind==="ram"?ns.hacknet.upgradeRam(i,1):ns.hacknet.upgradeCore(i,1);
+    if(success){
+        writeBenchmark(ns,{event:"hacknet_roi_purchase",...choice,hashServers,reserve,horizonSeconds:horizon},"hacknet-upgrade-manager",reset);
+        if(options.toast)ns.toast("Purchased Hacknet "+kind,"success");
+    }
+    setStatus(ns,(success?"Purchased ":"Failed to purchase ")+kind+" for "+formatMoney(cost)+
+        " (estimated cash payback "+formatDuration(choice.payoffSeconds*1000)+").");
+    return success?cost:0;
 }

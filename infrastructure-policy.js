@@ -98,3 +98,30 @@ export async function markInfrastructurePurchase(ns,kind,cost,roi=null) {
     await ns.write(infrastructurePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,kind,cost,
         baselineIncome:roi?.incomeRate??null,estimatedExtraIncome:roi?.estimatedExtraIncome??null,networkRam:s?.networkRam??null}),"w");
 }
+
+const infrastructureLeaseFile="/Temp/infrastructure-purchase-lease.txt";
+export async function claimInfrastructurePurchase(ns) {
+    const reset=ns.getResetInfo(), now=Date.now(), prior=readJson(ns,infrastructureLeaseFile);
+    if(prior?.augStart===reset.lastAugReset&&prior.nodeStart===reset.lastNodeReset&&prior.until>now)return false;
+    const lease={pid:ns.pid,nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,until:now+120000};
+    await ns.write(infrastructureLeaseFile,JSON.stringify(lease),"w");
+    return readJson(ns,infrastructureLeaseFile)?.pid===ns.pid;
+}
+export function releaseInfrastructurePurchase(ns){
+    if(readJson(ns,infrastructureLeaseFile)?.pid===ns.pid)ns.rm(infrastructureLeaseFile);
+}
+// Bitburner 3.0.1 production formulas. Cash valuation excludes speculative hash uses.
+export function hacknetProduction({level,ram,cores,ramUsed=0},hashServers,multiplier){
+    if(![level,ram,cores,ramUsed,multiplier].every(Number.isFinite)||level<1||ram<1||cores<1||multiplier<=0)return 0;
+    return hashServers?
+        .001*level*1.07**Math.log2(ram)*(1+(cores-1)/5)*Math.max(0,1-ramUsed/ram)*multiplier:
+        1.5*level*1.035**(ram-1)*(cores+5)/6*multiplier;
+}
+export function chooseHacknetInvestment({offers,cash,cap,hashServers,horizonSeconds}){
+    if(!Number.isFinite(cash)||cash<=0||!(cap>0)||!(horizonSeconds>0))return null;
+    return offers.flatMap(o=>{
+        if(!Number.isFinite(o.cost)||o.cost<=0||o.cost>Math.min(cash,cap)||!Number.isFinite(o.production)||o.production<=0)return [];
+        const income=o.production*(hashServers?250000:1),payoffSeconds=o.cost/income;
+        return payoffSeconds<=horizonSeconds?[{...o,income,payoffSeconds}]:[];
+    }).sort((a,b)=>a.payoffSeconds-b.payoffSeconds||a.cost-b.cost)[0]??null;
+}

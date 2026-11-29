@@ -830,7 +830,8 @@ export async function main(ns) {
                         const sample=observeInfrastructure(previousInfrastructureSample,{
                             ts:lastEconomyBenchmark,nodeStart:benchmarkResetInfo?.lastNodeReset,
                             augStart:benchmarkResetInfo?.lastAugReset,pid:ns.pid,mode,
-                            ...usage,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||h.used>0).reduce((t,h)=>t+h.physical,0),
+                            ...usage,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||
+                                hosts.some(x=>/^hacknet-(node|server)-/.test(x.name)&&x.used>0)).reduce((t,h)=>t+h.physical,0),
                             availableRam:network.totalFreeRam,homeRam:ns.getServerMaxRam("home"),pressure,
                             hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking??0
                         });
