@@ -640,7 +640,7 @@ export async function main(ns) {
             const args = ["--fast-crimes-only"];
             if (hasSingularityAccess()) args.push("--singularity-confirmed");
             if (!options['late-company-work']) args.push("--no-company-work");
-            if (![3,6,7,8,10].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression");
+            if (![3,6,7,8,10].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
             if (!options['late-netburners']) args.push("--skip", "Netburners");
             if (options['cashroot-priority'] || options['bn3-first-install']) args.push("--first", "Sector-12");
             if (options['disable-bladeburner']) args.push("--no-bladeburner-check");

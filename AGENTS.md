@@ -148,3 +148,5 @@ The command will output an object in the format `{ total, passed, failures }`. I
 - Keep stock influence tied to fresh actual holdings: long grow, short hack, no opposing or XP manipulation. Darknet promotion is volatility only; automatically promote aligned owned exposure, never random unowned symbols. Evaluate home cores separately from RAM, credit only measured workloads and preserve essential augmentation cash.
 
 - Ordinary optional background gym training must use bounded balanced steps with a recorded target and deadline, stop only the matching gym class at target/deadline, and re-evaluate between infiltrations. No unbounded fallback after an adaptive investment is rejected. Do not change city or start a new gym job during an active solver.
+
+- Keep bounded optional combat independent of BN2 gang-rush/company-parallel restrictions. Darknet promotion must remain aligned with actual fresh holdings (unless explicit manual symbol override); record launch failures and worker outcomes at the home launcher, not just a best-effort remote status file.

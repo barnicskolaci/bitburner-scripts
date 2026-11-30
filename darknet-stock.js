@@ -1,9 +1,10 @@
-import {stockPositionFile,darknetStockStatusFile,parseStockPositions,choosePromotion} from './stock-influence-policy.js';
+import {stockPositionFile,darknetStockStatusFile,inspectPromotionInputs,choosePromotion} from './stock-influence-policy.js';
 
 /** @param {NS} ns */
 export async function main(ns) {
     const options = ns.flags([
         ["origin", "home"],
+        ["promotion-v2", false],
         ["interval", 60000],
         ["promote-stock", ""],
         ["verbose-terminal", false],
@@ -21,13 +22,14 @@ export async function main(ns) {
     const threads=ns.getRunningScript()?.threads??1;
     const explicit=parseStockSymbols(options["promote-stock"]);
     while(true){
-        let symbol=null,position=null,forecast=null,value=null,reason="no-aligned-holdings";
+        let symbol=null,position=null,forecast=null,value=null,reason="no-aligned-holdings",heldCount=0;
         try{
             let positions=[];
             if(explicit.length)symbol=explicit[nextSymbolIndex++%explicit.length];
             else{
                 const copied=ns.getHostname()==="home"||await ns.scp(stockPositionFile,ns.getHostname(),"home");
-                if(copied)positions=parseStockPositions(ns.read(stockPositionFile));
+                const input=copied?inspectPromotionInputs(ns.read(stockPositionFile)):{reason:"positions-copy-failed",positions:[]};
+                positions=input.positions;reason=input.reason;heldCount=positions.length;
                 const selected=choosePromotion(positions);
                 if(selected){({symbol,position,forecast,value}=selected);}
             }
@@ -39,9 +41,9 @@ export async function main(ns) {
             }
         }catch(e){reason="error: "+formatError(e);}
         try{
-            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),symbol,position,forecast,value,reason,attempts,successes,threads}),"w");
+            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),symbol,position,forecast,value,reason,attempts,successes,threads,heldCount}),"w");
             if(ns.getHostname()!=="home")await ns.scp(darknetStockStatusFile,"home",ns.getHostname());
-        }catch{}
+        }catch(e){ns.print("WARN: Promotion status publication failed: "+formatError(e));}
         await ns.sleep(interval);
     }
 }

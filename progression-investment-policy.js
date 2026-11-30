@@ -56,3 +56,11 @@ export function backgroundCombatStopReason(plan,{skills,work,now,augStart}){
     if(now>=plan.deadline)return "block-expired";
     return null;
 }
+
+ // Explicit opt-in is independent of the company/crime priority mode. Keep manual
+ // legacy modes and specialised nodes unchanged.
+export function boundedBackgroundCombatEnabled(options,ordinary){
+    return !!ordinary && (!!options?.["bounded-background-combat"] ||
+        (!!options?.["parallel-progression"]&&!options["crime-focus"]&&!options["invites-only"]&&
+         !options["prioritize-invites"]&&!options["get-invited-to-every-faction"]));
+}

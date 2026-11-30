@@ -1,3 +1,6 @@
+import {darknetStockStatusFile,darknetStockLauncherFile,freshPromotionStatus} from './stock-influence-policy.js';
+import {writeBenchmark} from './benchmark-policy.js';
+
 /** @param {NS} ns */
 export async function main(ns) {
     const options = ns.flags([
@@ -51,6 +54,26 @@ export async function main(ns) {
     let loggedWorkerAlreadyRunning = false;
     let loggedWorkerLaunchFailed = false;
     const loggedHelperStatus = {};
+    let lastPromotionSignature="",lastPromotionLog=0;
+    async function reportPromotion(launch){
+        const now=Date.now();
+        let worker=null,transfer=null;
+        try{
+            if(launch.pid>0){
+                // Pull as well as relying on the worker's push. Reject stale or previous-worker status.
+                transfer=await ns.scp(darknetStockStatusFile,"home",darkweb);
+                worker=freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid,Date.now(),
+                    Math.max(180000,3*Number(options["stock-promotion-interval"]||60000)));
+            }
+        }catch(e){transfer="error: "+formatError(e);}
+        const record={ts:now,...launch,transfer,workerStatus:launch.pid>0?(worker?"fresh":"missing-or-stale"):"not-running",worker};
+        try{await ns.write(darknetStockLauncherFile,JSON.stringify(record),"w");}catch{}
+        const signature=JSON.stringify([launch.reason,launch.pid,worker?.reason,worker?.attempts,worker?.successes,transfer]);
+        if(signature!==lastPromotionSignature||now-lastPromotionLog>=60000){
+            lastPromotionSignature=signature;lastPromotionLog=now;
+            writeBenchmark(ns,{event:"darknet_stock_promotion",...record},"darknet",ns.getResetInfo());
+        }
+    }
 
     while (true) {
         try {
@@ -62,6 +85,7 @@ export async function main(ns) {
             const auth = await ns.dnet.authenticate(darkweb, "", 0);
             if (!auth.success) {
                 ns.print(`WARN: Could not authenticate to darkweb: ${auth.message} (${auth.code})`);
+                await reportPromotion({reason:"authentication-failed",pid:0,detail:auth.message??null});
                 await ns.sleep(interval);
                 continue;
             }
@@ -69,8 +93,9 @@ export async function main(ns) {
             await ns.scp(worker, darkweb, "home");
             if (phishingWorker && ns.fileExists(phishingWorker, "home")) await ns.scp(phishingWorker, darkweb, "home");
             if (!options["disable-migration"] && ns.fileExists(migrationWorker, "home")) await ns.scp(migrationWorker, darkweb, "home");
+            let stockCopy=null;
             if (!options["disable-stock-promotion"] && ns.fileExists(stockWorker, "home"))
-                await ns.scp([stockWorker,"stock-influence-policy.js"], darkweb, "home");
+                stockCopy=await ns.scp([stockWorker,"stock-influence-policy.js"], darkweb, "home");
             if (stormWorker && ns.fileExists(stormWorker, "home")) await ns.scp(stormWorker, darkweb, "home");
             if (stasis && ns.fileExists(stasis, "home")) await ns.scp(stasis, darkweb, "home");
             if(!options["legacy-resource-allocation"]&&ns.fileExists("share-home-worker.js","home"))await ns.scp("share-home-worker.js",darkweb,"home");
@@ -81,6 +106,10 @@ export async function main(ns) {
             ];
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
+            // Launch stock helper before the crawler/phishing can occupy the available RAM.
+            const crawlerReserve=findRunningProcess(ns,darkweb,worker)?0:ns.getScriptRam(worker,darkweb);
+            const stockLaunch=await launchStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
+            await reportPromotion(stockLaunch);
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
                 (!runningWorker.args.includes("--dedicated-phishing") ||
@@ -110,6 +139,7 @@ export async function main(ns) {
             }
         } catch (error) {
             ns.print(`WARN: Darknet launcher failed: ${formatError(error)}`);
+            try{await reportPromotion({reason:"launcher-error",pid:0,detail:formatError(error)});}catch{}
         }
         await ns.sleep(interval);
     }
@@ -130,26 +160,37 @@ async function launchOptionalHelpers(ns, options, host, migrationWorker, stockWo
             "--interval", options["migration-interval"],
             ...(options["verbose-terminal"] ? ["--verbose-terminal"] : []),
         ], loggedStatus);
-    if (!options["disable-stock-promotion"])
-        await launchHelperIfPossible(ns, options, host, stockWorker, [
-            "--origin", "home",
-            "--interval", options["stock-promotion-interval"],
-            ...(options["promote-stock"] ? ["--promote-stock", String(options["promote-stock"])] : []),
-            ...(options["verbose-terminal"] ? ["--verbose-terminal"] : []),
-        ], loggedStatus, true);
+
 }
 
-async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false) {
-    if (!script || !ns.fileExists(script, host) || isRunning(ns, host, script)) return;
+export async function launchStockHelper(ns,options,host,script,copied,loggedStatus,reserve=0){
+    if(options["disable-stock-promotion"])return {reason:"disabled",pid:0};
+    if(!ns.fileExists(script,"home")||!ns.fileExists("stock-influence-policy.js","home"))
+        return {reason:"missing-home-file",pid:0};
+    if(!copied||!ns.fileExists(script,host)||!ns.fileExists("stock-influence-policy.js",host))
+        return {reason:"copy-failed",pid:0};
+    const old=findRunningProcess(ns,host,script);
+    if(old?.args.includes("--promotion-v2"))return {reason:"running",pid:old.pid,threads:old.threads};
+    if(old)ns.kill(old.pid); // Refresh old remote code after sync/restart.
+    const args=["--origin","home","--promotion-v2","--interval",options["stock-promotion-interval"],
+        ...(options["promote-stock"]?["--promote-stock",String(options["promote-stock"])]:[]),
+        ...(options["verbose-terminal"]?["--verbose-terminal"]:[])];
+    return await launchHelperIfPossible(ns,options,host,script,args,loggedStatus,true,reserve);
+}
+
+async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false,reserve=0) {
+    if (!script || !ns.fileExists(script, host)) return {reason:"missing-remote-file",pid:0};
+    const existing=findRunningProcess(ns,host,script);
+    if(existing)return {reason:"running",pid:existing.pid,threads:existing.threads};
     const requiredRam = ns.getScriptRam(script, host);
-    const freeRam = ns.getServerMaxRam(host) - ns.getServerUsedRam(host);
+    const freeRam = Math.max(0,ns.getServerMaxRam(host) - ns.getServerUsedRam(host)-Math.max(0,Number(reserve)||0));
     const key = `${host}:${script}`;
     if (requiredRam <= 0 || freeRam < requiredRam) {
         if (!loggedStatus[key]) {
             ns.print(`INFO: Skipping ${script} on ${host}; needs ${formatRam(requiredRam)}, free ${formatRam(freeRam)}.`);
             loggedStatus[key] = "skipped";
         }
-        return;
+        return {reason:requiredRam>0?"insufficient-ram":"invalid-script-ram",pid:0,requiredRam,freeRam};
     }
     // Stock promotion is optional and launched after other helpers. Use only a bounded
     // fraction of currently free RAM, leaving most capacity for phishing and other tasks.
@@ -159,6 +200,7 @@ async function launchHelperIfPossible(ns, options, host, script, args, loggedSta
         loggedStatus[key] = "started";
         terminalLog(ns, options, `INFO: Started ${script} on ${host} (pid ${pid}).`);
     }
+    return {reason:pid>0?"started":"exec-rejected",pid:pid||0,threads,requiredRam,freeRam};
 }
 
 function isRunning(ns, host, script) {

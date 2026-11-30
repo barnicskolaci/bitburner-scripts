@@ -8,7 +8,7 @@ import {
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
-import { stockPositionFile, darknetStockStatusFile, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
+import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -873,7 +873,8 @@ export async function main(ns) {
                             availableRam: network.totalFreeRam,
                             infrastructure: previousInfrastructureSample,
                             stockInfluence:{held:stockPositions.map(p=>({symbol:p.symbol,server:p.server,position:p.position,value:p.value,forecast:p.forecast})),
-                                submittedThreads:influenceScheduled,darknet:(()=>{try{return JSON.parse(ns.read(darknetStockStatusFile)||"null");}catch{return null;}})()},
+                                submittedThreads:influenceScheduled,darknet:(()=>{try{const launch=JSON.parse(ns.read(darknetStockLauncherFile)||"null");
+                                     return launch&&Date.now()-launch.ts<=180000?freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid):null;}catch{return null;}})()},
                             homeWeakThreadsSaved,
                             maxPossibleTargets, preppedButNotTargeting: preppedButNotTargeting.length,
                             cantHack: cantHack.length, prePrepping: cantHackButPrepping.length,
