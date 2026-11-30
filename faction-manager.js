@@ -186,21 +186,6 @@ function shouldOnlyBuyTrpInBn8() {
             playerData.skills.hacking >= (2500 * 0.9));
 }
 
-/** @param {NS} ns @param {{[bitNode: number]: number}} ownedSourceFiles */
-async function shouldDisableNeuroFluxForBn10Sleeves(ns, ownedSourceFiles) {
-    if (bitNode != 10) return false;
-    try {
-        const targetSleeveCount = Math.min(8, 6 + (ownedSourceFiles[10] || 0));
-        const numSleeves = await getNsDataThroughFile(ns, `ns.sleeve.getNumSleeves()`);
-        if (numSleeves < targetSleeveCount) return true;
-        const sleeveInfo = await getNsDataThroughFile(ns, `ns.args.map(i => ns.sleeve.getSleeve(i))`,
-            '/Temp/facman-sleeve-getSleeve-all.txt', [...Array(numSleeves).keys()]);
-        return sleeveInfo.some(sleeve => sleeve.memory < 100);
-    } catch {
-        return false;
-    }
-}
-
 let options = null; // A copy of the options used at construction time
 const argsSchema = [ // The set of all command line arguments
     ['all', false], // Display all factions (spoilers), not just accessible factions
@@ -373,10 +358,10 @@ export async function main(ns) {
         log(ns, `INFO: Disabling ${strNF} purchases in BN8.`, printToTerminal);
     } else if (options['neuroflux-disabled']) {
         if (!omitAugs.includes(strNF)) omitAugs.push(strNF);
-    } else if (await shouldDisableNeuroFluxForBn10Sleeves(ns, ownedSourceFiles)) {
+    } else if (bitNode == 10 && options['bn10-sleeves-incomplete']) {
         options['neuroflux-disabled'] = true;
         if (!omitAugs.includes(strNF)) omitAugs.push(strNF);
-        log(ns, `INFO: Disabling ${strNF} purchases because BN10 Covenant sleeves/memory are not complete yet.`, printToTerminal);
+        log(ns, `INFO: Disabling ${strNF} purchases because BN10 victory is complete and Covenant sleeves/memory are not complete yet.`, printToTerminal);
     }
     simulatedOwnedAugmentations = ignorePlayerData ? [] : ownedAugmentations.filter(a => a != strNF);
     // Clear "priority" / "desired" lists of any augs we already own
@@ -2402,13 +2387,17 @@ async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
     const remainingConcreteTargets = getConcreteTargetAugsNotInPurchaseOrder();
     const bn3FirstInstall = isBn3FirstAugReset() && installedAugmentations.filter(a => a != strNF).length == 0;
     const bn3FirstInstallNeedsNfFallback = bn3FirstInstall && !purchaseableAugs.some(aug => aug.name != strNF);
-    if (remainingConcreteTargets.length > 0 && !bn3FirstInstallNeedsNfFallback) {
+    // BN10 needs affordable repeatable stat gains to reach victory; inaccessible or unaffordable
+    // unique targets must not prevent planning NF. The post-victory sleeve reserve still blocks installs.
+    if (remainingConcreteTargets.length > 0 && !bn3FirstInstallNeedsNfFallback && bitNode != 10) {
         outputRows.push(`INFO: Not buying ${strNF} yet. ${remainingConcreteTargets.length} concrete target augmentation(s) remain, ` +
             `so ${strNF} is reserved for leftover cash after goals are complete: ` +
             remainingConcreteTargets.slice(0, 8).map(aug => `"${aug.name}"`).join(", ") +
             (remainingConcreteTargets.length > 8 ? `, ...` : ''));
         if (nextUpAug) outputRows.push(nextUpAug);
         return;
+    } else if (bitNode == 10 && remainingConcreteTargets.length > 0) {
+        outputRows.push(`INFO: BN10 progression: considering ${strNF} after affordable concrete augmentations despite ${remainingConcreteTargets.length} outstanding targets.`);
     } else if (bn3FirstInstallNeedsNfFallback && remainingConcreteTargets.length > 0) {
         outputRows.push(`INFO: BN3 first-install mode: no non-${strNF} augmentation is immediately purchasable, ` +
             `so ${strNF} is allowed as the fast first-reset fallback.`);
@@ -2502,7 +2491,7 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
     const deferTopUps=ordinary&&(options['manage-installs']||options['defer-reset-topups'])&&
         !["cashroot-only","soa-only"].includes(options['purchase-mode']);
     let settled=false;
-    if(ordinary&&purchaseableAugs.length>0){
+    if((ordinary||bitNode==10)&&purchaseableAugs.length>0){
         const liquidation=await liquidateAugmentationStocks(ns);
         benchmarkPurchase(ns,"augmentation_stock_liquidation",liquidation);
         if(!liquidation.ok)return log(ns,"WARNING: Augmentation purchase deferred: "+liquidation.reason,true,"warning");
