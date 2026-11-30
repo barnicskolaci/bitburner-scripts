@@ -29,4 +29,10 @@ const f=fixture({old,free:1000});let v=await launchStockHelper(f.ns,options,"dar
 ok(f.killed()===1&&v.threads===8&&f.launched[0].includes("--promotion-v2"),"upgrade remote worker, cap threads");
 const g=fixture({old:{...old,args:["--promotion-v2"]}});v=await launchStockHelper(g.ns,options,"darkweb","darknet-stock.js",true,{});
 ok(v.reason==="running"&&!g.killed()&&!g.launched.length,"retain current worker");
+const reserved=fixture({free:8,ram:4});
+v=await launchStockHelper(reserved.ns,options,"darkweb","darknet-stock.js",true,{},6);
+ok(v.reason==="insufficient-ram"&&!reserved.launched.length,"preserve crawler launch RAM");
+const disabled=fixture();
+v=await launchStockHelper(disabled.ns,{"disable-stock-promotion":true},"darkweb","darknet-stock.js",true,{});
+ok(v.reason==="disabled"&&!disabled.launched.length,"disabled option");
 console.log(n+" Darknet promotion diagnostic checks passed");

@@ -62,11 +62,11 @@ export async function main(ns) {
             if(launch.pid>0){
                 // Pull as well as relying on the worker's push. Reject stale or previous-worker status.
                 transfer=await ns.scp(darknetStockStatusFile,"home",darkweb);
-                worker=freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid,now,
+                worker=freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid,Date.now(),
                     Math.max(180000,3*Number(options["stock-promotion-interval"]||60000)));
             }
         }catch(e){transfer="error: "+formatError(e);}
-        const record={ts:now,...launch,transfer,worker};
+        const record={ts:now,...launch,transfer,workerStatus:launch.pid>0?(worker?"fresh":"missing-or-stale"):"not-running",worker};
         try{await ns.write(darknetStockLauncherFile,JSON.stringify(record),"w");}catch{}
         const signature=JSON.stringify([launch.reason,launch.pid,worker?.reason,worker?.attempts,worker?.successes,transfer]);
         if(signature!==lastPromotionSignature||now-lastPromotionLog>=60000){
@@ -107,7 +107,8 @@ export async function main(ns) {
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
             // Launch stock helper before the crawler/phishing can occupy the available RAM.
-            const stockLaunch=await launchStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus);
+            const crawlerReserve=findRunningProcess(ns,darkweb,worker)?0:ns.getScriptRam(worker,darkweb);
+            const stockLaunch=await launchStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
             await reportPromotion(stockLaunch);
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
@@ -162,7 +163,7 @@ async function launchOptionalHelpers(ns, options, host, migrationWorker, stockWo
 
 }
 
-export async function launchStockHelper(ns,options,host,script,copied,loggedStatus){
+export async function launchStockHelper(ns,options,host,script,copied,loggedStatus,reserve=0){
     if(options["disable-stock-promotion"])return {reason:"disabled",pid:0};
     if(!ns.fileExists(script,"home")||!ns.fileExists("stock-influence-policy.js","home"))
         return {reason:"missing-home-file",pid:0};
@@ -174,15 +175,15 @@ export async function launchStockHelper(ns,options,host,script,copied,loggedStat
     const args=["--origin","home","--promotion-v2","--interval",options["stock-promotion-interval"],
         ...(options["promote-stock"]?["--promote-stock",String(options["promote-stock"])]:[]),
         ...(options["verbose-terminal"]?["--verbose-terminal"]:[])];
-    return await launchHelperIfPossible(ns,options,host,script,args,loggedStatus,true);
+    return await launchHelperIfPossible(ns,options,host,script,args,loggedStatus,true,reserve);
 }
 
-async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false) {
+async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false,reserve=0) {
     if (!script || !ns.fileExists(script, host)) return {reason:"missing-remote-file",pid:0};
     const existing=findRunningProcess(ns,host,script);
     if(existing)return {reason:"running",pid:existing.pid,threads:existing.threads};
     const requiredRam = ns.getScriptRam(script, host);
-    const freeRam = ns.getServerMaxRam(host) - ns.getServerUsedRam(host);
+    const freeRam = Math.max(0,ns.getServerMaxRam(host) - ns.getServerUsedRam(host)-Math.max(0,Number(reserve)||0));
     const key = `${host}:${script}`;
     if (requiredRam <= 0 || freeRam < requiredRam) {
         if (!loggedStatus[key]) {
