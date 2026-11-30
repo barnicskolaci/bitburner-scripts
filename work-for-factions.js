@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
-import { infiltrationCombatFloor, chooseCombatInvestment, balancedCombatTargets, backgroundCombatStopReason } from './progression-investment-policy.js';
+import { infiltrationCombatFloor, chooseCombatInvestment, balancedCombatTargets, backgroundCombatStopReason, boundedBackgroundCombatEnabled } from './progression-investment-policy.js';
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
@@ -14,7 +14,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-11-29-adaptive-combat.2";
+const workForFactionsVersion = "2026-11-30-adaptive-combat.3";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -36,6 +36,7 @@ const argsSchema = [
     ['no-coding-contracts', false], // Disable purchasing coding contracts for reputation
     ['no-crime', false], // Disable doing crimes at all. (Also disabled with --no-focus)
     ['no-company-work', false], // Disable standalone company grinds
+    ['bounded-background-combat', false], // Independent of parallel company work and gang-rush mode.
     ['parallel-progression', false], // Explicit opt-in by ordinary-node autopilot: background company work and infiltration during gym training.
     ['crime-focus', false], // Useful in crime-focused BNs when you want to focus on crime related factions
     ['fast-crimes-only', false], // Assasination and Heist are so slow, I can see people wanting to disable them just so they can interrupt at will.
@@ -607,7 +608,7 @@ async function mainLoop(ns) {
     await enforceBackgroundCombatPlan(ns, player);
     // A restarted worker clears the HUD marker. Recover any orphaned gym work in
     // ordinary automated progression before selecting a new explicit activity.
-    if(parallelProgressionEnabled()&&!readBackgroundCombatPlan(ns)&&!ns.read("/Temp/focus-stop.txt")){
+    if(adaptiveBackgroundCombatEnabled()&&!readBackgroundCombatPlan(ns)&&!ns.read("/Temp/focus-stop.txt")){
         const orphan=await getCurrentWorkInfo(ns);
         if(orphan.type==="CLASS"&&Object.values(gymStatBySkill).includes(orphan.classType)){
             if(await stopMatchingBackgroundGym(ns,orphan.classType,orphan.location))
@@ -1555,6 +1556,10 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
 
 /** @param {NS} ns */
 
+function adaptiveBackgroundCombatEnabled(){
+    return boundedBackgroundCombatEnabled(options,usesDaedalusVictoryPriority(currentBitnode));
+}
+
 function parallelProgressionEnabled() {
     return !!options?.['parallel-progression'] && usesDaedalusVictoryPriority(currentBitnode) &&
         !options['crime-focus'] && !options['invites-only'] && !options['prioritize-invites'] &&
@@ -1686,7 +1691,7 @@ async function trainInfiltrationCharisma(ns, preferredCity) {
 }
 
 async function startBackgroundCombatTraining(ns, requirement, factionName = "unknown faction", preferredCity = null) {
-    if (parallelProgressionEnabled()) {
+    if (adaptiveBackgroundCombatEnabled()) {
         if(await tryAdaptiveCombatInvestment(ns,factionName,preferredCity,requirement))return true;
         return await ensureBackgroundWeakestCombatTraining(ns,factionName,preferredCity);
     }
@@ -1857,9 +1862,9 @@ async function tryAdaptiveCombatInvestment(ns, reason, preferredCity, requiremen
 
 /** @param {NS} ns */
 async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration", preferredCity = null) {
-    if (parallelProgressionEnabled()) {
+    if (adaptiveBackgroundCombatEnabled()) {
         if (await tryAdaptiveCombatInvestment(ns, reason, preferredCity)) return true;
-        if (await ensureParallelCompanyWork(ns)) return true;
+        if (parallelProgressionEnabled() && await ensureParallelCompanyWork(ns)) return true;
         // No eligible bounded combat investment: do not fall through to unlimited weakest-stat work.
         await enforceBackgroundCombatPlan(ns,null,true);
         return false;

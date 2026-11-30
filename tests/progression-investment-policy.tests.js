@@ -1,4 +1,4 @@
-import { infiltrationCombatFloor, chooseCombatInvestment, chooseHarvestCandidate, nearHarvestEta, balancedCombatTargets, backgroundCombatStopReason } from "../progression-investment-policy.js";
+import { infiltrationCombatFloor, chooseCombatInvestment, chooseHarvestCandidate, nearHarvestEta, balancedCombatTargets, backgroundCombatStopReason, boundedBackgroundCombatEnabled } from "../progression-investment-policy.js";
 const tests=[];
 const eq=(name,actual,expected)=>{if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error(name+": "+JSON.stringify(actual)+" != "+JSON.stringify(expected));tests.push(name);};
 eq("uneven stats qualify",infiltrationCombatFloor({strength:1,defense:1,dexterity:1,agility:1000,charisma:1000},3,1),0);
@@ -35,4 +35,9 @@ eq("stop at deadline",backgroundCombatStopReason(plan,{...observation,now:60000}
 eq("stop at target",backgroundCombatStopReason(plan,{...observation,skills:{...screenshot,strength:50}}),"target-reached");
 eq("never stop replaced company",backgroundCombatStopReason(plan,{...observation,work:{type:"COMPANY"}}),"work-changed");
 eq("ignore prior reset",backgroundCombatStopReason(plan,{...observation,augStart:2}),"stale-plan");
+eq("ordinary opt-in independent of gang rush",boundedBackgroundCombatEnabled({"bounded-background-combat":true,"crime-focus":true,"prioritize-invites":true},true),true);
+eq("legacy parallel normal",boundedBackgroundCombatEnabled({"parallel-progression":true},true),true);
+eq("manual crime focus unchanged",boundedBackgroundCombatEnabled({"parallel-progression":true,"crime-focus":true},true),false);
+eq("specialized route unchanged",boundedBackgroundCombatEnabled({"bounded-background-combat":true},false),false);
+eq("no opt-in",boundedBackgroundCombatEnabled({},true),false);
 console.log(tests.length+" progression investment tests passed");

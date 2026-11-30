@@ -29,3 +29,21 @@ export function choosePromotion(positions){
         .map(p=>({...p,score:p.value*Math.abs(p.forecast-.5)}))
         .sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol))[0]??null;
 }
+
+export const darknetStockLauncherFile="/Temp/darknet-stock-launcher.txt";
+export function inspectPromotionInputs(raw,now=Date.now()){
+    if(!raw)return {reason:"positions-missing",positions:[]};
+    let data;
+    try{data=typeof raw==="string"?JSON.parse(raw):raw;}catch{return {reason:"positions-invalid",positions:[]};}
+    if(!data||!Number.isFinite(data.lastUpdate))return {reason:"positions-invalid",positions:[]};
+    if(data.lastUpdate>now||now-data.lastUpdate>30000)return {reason:"positions-stale",positions:[]};
+    if(data.paused)return {reason:"positions-paused",positions:[]};
+    const positions=parseStockPositions(data,now);
+    return {reason:positions.length?"no-aligned-holdings":"no-held-positions",positions};
+}
+export function freshPromotionStatus(raw,pid,now=Date.now(),maxAge=180000){
+    try{
+        const v=typeof raw==="string"?JSON.parse(raw):raw;
+        return v&&v.pid===pid&&Number.isFinite(v.ts)&&v.ts<=now&&now-v.ts<=maxAge?v:null;
+    }catch{return null;}
+}
