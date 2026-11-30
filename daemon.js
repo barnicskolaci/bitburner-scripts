@@ -658,6 +658,9 @@ export async function main(ns) {
         function getAutopilotGraftArgs() {
             let graftReserve = Math.max(Number(options['bn10-sleeve-reserve']) || 0, Number(ns.read("reserve.txt") || 0));
             const args = ['--reserve', graftReserve];
+            // In BN10, grafting can unlock stats before high-level factions become accessible.
+            // Retain live affordability, entropy, duration and non-interruption checks.
+            if (bitNodeN == 10) args.push('--min-net-worth', 0);
             if (bitNodeN == 8) {
                 graftReserve = Math.max(graftReserve, 100e9);
                 args[1] = graftReserve;
@@ -779,17 +782,23 @@ export async function main(ns) {
             }, // Always have this running to make sure hashes aren't wasted
             {
                 name: "sleeve.js",
-                shouldRun: () => !isMoneyFocusSpendingLocked() && (options['autopilot-mode'] ? options['casino-complete'] && reqRam(64) && 10 in dictSourceFiles && 2 in dictSourceFiles : reqRam(64) && 10 in dictSourceFiles),
+                shouldRun: () => !isMoneyFocusSpendingLocked() && reqRam(64) && 10 in dictSourceFiles &&
+                    (!options['autopilot-mode'] || options['casino-complete']),
                 args: () => options['autopilot-mode'] ? getAutopilotSleeveArgs() : [],
                 restartOnArgsChange: true,
+                relaunchIfExited: true,
+                cooldownMs: 60 * 1000,
                 ignoreReservedRam: false,
             }, // Script to create manage our sleeves for us
             {
                 name: "gangs.js",
                 shouldRun: async () => !isMoneyFocusSpendingLocked() && !(await isWorkForFactionsPending()) &&
-                    (options['autopilot-mode'] ? options['casino-complete'] && reqRam(64) && 2 in dictSourceFiles && await isPlayerInGang(ns) : reqRam(64) && 2 in dictSourceFiles),
+                    (options['autopilot-mode'] ? options['casino-complete'] && reqRam(64) && 2 in dictSourceFiles &&
+                        (bitNodeN == 2 || await isPlayerInGang(ns) || ns.heart.break() <= -54000) : reqRam(64) && 2 in dictSourceFiles),
                 args: () => options['autopilot-mode'] ? getAutopilotGangArgs() : [],
                 restartOnArgsChange: true,
+                relaunchIfExited: true,
+                cooldownMs: 60 * 1000,
                 shouldTail: false,
                 ignoreReservedRam: false,
             }, // Script to create manage our gang for us
@@ -837,6 +846,7 @@ export async function main(ns) {
                     shouldRun: async () => !isMoneyFocusSpendingLocked() && options['casino-complete'] && !options['disable-grafting'] &&
                         (bitNodeN == 10 || 10 in dictSourceFiles) && await shouldRunAutopilotGrafting(ns),
                     restartOnArgsChange: true,
+                    relaunchIfExited: true,
                     cooldownMs: 60 * 1000,
                     ignoreReservedRam: false,
                 },
