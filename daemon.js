@@ -481,11 +481,11 @@ export async function main(ns) {
         // Helper to determine whether we meed a given home RAM requirement (To avoid wasting precious early-BN RAM, many scripts don't launch unless we have more than a certain amount)
         const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
         // Helper to decide whether we should launch one of the hacknet upgrade manager scripts.
-        const ordinaryHacknetRoiArgs=()=>[3,6,7,8,10].includes(bitNodeN)||options['money-focus']?[]:
+        const ordinaryHacknetRoiArgs=()=>options['money-focus']?[]:
             ["--calibrated-roi","--hash-servers",bitNodeN===9||9 in dictSourceFiles,
                 "--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
         const shouldUpgradeHacknet = () =>
-            options['enable-hacknet-upgrade-manager'] &&
+            options['enable-hacknet-upgrade-manager'] && !options['money-focus'] &&
             bitNodeMults.HacknetNodeMoney > 0 && // Ensure hacknet is not disabled in this BN
             reqRam(Math.min(64, homeReservedRam + 6.1)) && // These scripts consume 6.1 GB and keep running a long time, so we want to ensure we have more than the home reservered RAM amount available if home reserved RAM is a small number
             getPlayerMoney(ns) > hacknetReserve(ns); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
@@ -771,7 +771,7 @@ export async function main(ns) {
                 cooldownMs: 30 * 1000,
                 ignoreReservedRam: false,
             },
-            { name: "hacknet-upgrade-manager.js", shouldRun: () => shouldUpgradeHacknet(), args: () => ["--continuous", "--max-payoff-time", "1h", "--interval", "0", "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()], shouldTail: false }, // One-time kickstart of hash income by buying everything with up to 1h payoff time immediately
+            { name: "hacknet-upgrade-manager.js", shouldRun: () => shouldUpgradeHacknet(), args: () => ["--max-payoff-time", "1h", "--max-spend", getPlayerMoney(ns)*0.02, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()], shouldTail: false }, // One-time kickstart of hash income by buying everything with up to 1h payoff time immediately
             {
                 name: "spend-hacknet-hashes.js",
                 shouldRun: async () => await shouldRunSpendHashes(ns),
@@ -926,10 +926,9 @@ export async function main(ns) {
             },
             { interval: 27000, name: "/Tasks/contractor.js", minRamReq: 14.2 }, // Periodically look for coding contracts that need solving
             // Ordinary routes use tighter finite Hacknet horizons. Specialist routes retain their existing policy.
-            { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", [3,6,7,8,10].includes(bitNodeN)?"4h":"30m", "--max-spend", getPlayerMoney(ns) * 0.1, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
-            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--continuous", "--max-payoff-time", [3,6,7,8,10].includes(bitNodeN)?"8h":"1h", "--max-spend", getPlayerMoney(ns) * 0.01, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
-            // Keep the legacy unlimited tiny-upgrade path only for specialist routes.
-            { interval: 29000, name: "hacknet-upgrade-manager.js", shouldRun: () => [3,6,7,8,10].includes(bitNodeN)&&shouldUpgradeHacknet(), args: () => ["--continuous", "--max-payoff-time", "1E100h", "--max-spend", getPlayerMoney(ns) * 0.001, "--reserve", hacknetReserve(ns)] },
+            { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--max-payoff-time", "30m", "--max-spend", getPlayerMoney(ns) * 0.1, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
+            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--max-payoff-time", "1h", "--max-spend", getPlayerMoney(ns) * 0.01, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
+            // Automatic upgrades always have a finite calibrated payoff horizon.
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
                     const bn3Bootstrap = bitNodeN == 3;
@@ -944,7 +943,7 @@ export async function main(ns) {
                         '--priority-target',
                             priority ? priorityHomeRam : 0,
                         '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi,
-                        '--roi-gate', ![3, 6, 7, 8, 10].includes(bitNodeN) && !options['money-focus']
+                        '--roi-gate', ![3, 6, 7, 8].includes(bitNodeN) && !options['money-focus']
                     ];
                 },
                 ignoreReservedRam: true,
@@ -963,10 +962,10 @@ export async function main(ns) {
                 args: () => ['--budget', getHostManagerBudget(), '--absolute-reserve', reservedMoney(ns),
                     // Mechanic to reserve more of our money the longer we've been in the BN. Starts at 0%, after 24h we should be reserving 92%.
                     '--reserve-by-time', true, '--reserve-by-time-decay-factor', 0.1, '--reserve-percent', 0,
-                    '--utilization-trigger', [3, 8, 10].includes(bitNodeN) ? 0 : 0.85,
+                    '--utilization-trigger', [3, 8].includes(bitNodeN) ? 0 : 0.85,
                     '--compare-to-home-threshold', [3, 8, 10].includes(bitNodeN) ? 0.25 : 0.0625,
                     '--compare-to-network-ram-threshold', [3, 8, 10].includes(bitNodeN) ? 0.02 : 0.01,
-                    '--roi-gate', ![3, 6, 7, 8, 10].includes(bitNodeN) && !options['money-focus']],
+                    '--roi-gate', ![3, 6, 7, 8].includes(bitNodeN) && !options['money-focus']],
             },
             // Check if any new servers can be backdoored. If there are many, this can eat up a lot of RAM, so make this the last script scheduled at startup.
             { interval: 33000, name: "/Tasks/backdoor-all-servers.js", shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && playerHackSkill() > 10 }, // Don't do this until we reach hack level 10. If we backdoor too early, it's very slow and eats up RAM for a long time,
