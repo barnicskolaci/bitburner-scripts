@@ -345,6 +345,14 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         if (best?.rate > 0)
             return await crimeTask(ns, best.crime, i, sleeve, "Syndicate invitation requires -90 player karma");
     }
+    // Gang karma survives augmentation installs; use ready sleeves before optional training.
+    // Leave low-chance sleeves training, and respect shock/sync and explicit crime overrides.
+    const needsGangKarma = resetInfo.currentNode !== 2 && !playerInGang &&
+        !options['disable-gang-homicide-priority'] && !options.crime &&
+        (2 in ownedSourceFiles) && ns.heart.break() > -54000;
+    if (needsGangKarma && (!canTrain ||
+        (await calculateCrimeChance(ns,sleeve,"Homicide")) >= options['homicide-chance-threshold']))
+        return await crimeTask(ns,"Homicide",i,sleeve,"gang karma is a priority; sleeve is ready");
     // Train if our sleeve's physical stats aren't where we want them
     if (canTrain) {
         const univClasses = {
@@ -415,9 +423,10 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
             `helping earn rep with company ${companyName}.`
         ];
     }
-    // If gangs are available, prioritize homicide until we've got the requisite -54K karma to unlock them
-    if (!playerInGang && !options['disable-gang-homicide-priority'] && (2 in ownedSourceFiles) && ns.heart.break() > -54000)
-        return await crimeTask(ns, 'Homicide', i, sleeve, 'we want gang karma'); // Ignore chance - even a failed homicide generates more Karma than every other crime
+    // If the sleeve finished training, continue gang karma until the gate is met.
+    // Unlike player crimes, failed sleeve crimes do not award karma in v3.0.1.
+    if (needsGangKarma)
+        return await crimeTask(ns, 'Homicide', i, sleeve, 'we want gang karma');
     // If the player is in bladeburner, and has already unlocked gangs with Karma, generate contracts and operations
     if (playerInBladeburner) {
         // Hack: Without paying much attention to what's happening in bladeburner, pre-assign a variety of tasks by sleeve index
