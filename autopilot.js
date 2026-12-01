@@ -1330,7 +1330,7 @@ export async function main(ns) {
                 const noHackIncome=bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain===0&&resetInfo.currentNode!==8;
                 let useXpOnlyMode=!moneyFocus&&(noHackIncome||(legacyTimedXp&&urgentXp));
                 try{ns.write("/Temp/hybrid-xp-demand.txt",JSON.stringify({ts:Date.now(),nodeStart:resetInfo.lastNodeReset,
-                    augStart:resetInfo.lastAugReset,urgentXp:!!urgentXp}),"w");}catch{}
+                    augStart:resetInfo.lastAugReset,urgentXp:!!urgentXp,cashRequired:Math.max(0,Number(bn10SleeveReserve)||0)}),"w");}catch{}
                 const timedXpModeHackCap = 2500;
                 const allowTimedXpMode = player.skills.hacking < timedXpModeHackCap;
                 if (legacyTimedXp && !moneyFocus && !useXpOnlyMode && allowTimedXpMode) { // Otherwise, respect the configured interval / duration while hack XP still has meaningful near-term value
