@@ -1,7 +1,7 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { soaNames, surplusSoaBudget } from './soa-policy.js';
-import { evaluateEarlyCycle } from './early-cycle-policy.js';
+import { evaluateEarlyCycle, favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset } from './early-cycle-policy.js';
 import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
@@ -16,7 +16,7 @@ import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, 
 import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 
-const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
+const factionManagerVersion = "2026-12-01-economic-reset.1";
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -128,7 +128,7 @@ function getReqDonationForRep(repNeeded, factionOrFactionName) {
 }
 
 function shouldAllowDonationForAug(aug) {
-    if (![3, 8, 10].includes(bitNode) && aug?.desired &&
+    if (![3, 8].includes(bitNode) && aug?.desired &&
         aug.name !== strNF && aug.name !== augTRP &&
         !ownedAugmentations.includes(aug.name)) return true;
     return aug?.name == augTRP && !ownedAugmentations.includes(augTRP) &&
@@ -944,7 +944,7 @@ async function checkIfGrafting(ns) {
 
 // Consult only when the ordinary policy is otherwise ready to actually install.
 async function getCompanyResetHoldReason(ns, state, resetInfo, status, summary, priorityReset) {
-    if (!usesDaedalusVictoryPriority(bitNode) || installedAugmentations.includes(augTRP)) return null;
+    if ((!usesDaedalusVictoryPriority(bitNode) && bitNode!==10) || installedAugmentations.includes(augTRP)) return null;
     const prior = state.companyResetHold;
     if (prior?.closed) return null;
     const now = Date.now();
@@ -1602,7 +1602,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         progressionPending.size >= 4;
     const forcedInstallMin = countCrossing || (earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null);
     const progressionForceDue = forcedInstallMin !== null;
-    const adaptive=evaluateCurrentReset(ns,resetInfo,status,factionWorkIdleStatus);
+    const adaptive=await evaluateCurrentReset(ns,resetInfo,status,factionWorkIdleStatus);
     if(adaptive.eligible)benchmarkPurchase(ns,"adaptive_reset_evaluation",adaptive);
     const earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
         new Set(status.installed_augs).size + "/" + requiredCount + "); installing without normal batch delay."
@@ -1614,7 +1614,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
                 getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary) ||
                 (adaptive.install ? "[ADAPTIVE RESET] "+adaptive.reason : null);
-    if (earlyInstallReason && (!shouldReset || progressionForceDue)) {
+    if (earlyInstallReason && (!shouldReset || progressionForceDue || adaptive.install)) {
         shouldReset = true;
         installCountdown = 0;
         resetStatus = `${earlyInstallReason}\n${resetStatus}`;
@@ -1721,7 +1721,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                 ` (\`run faction-manager.js --purchase-mode no-neuroflux\` for details)`
         };
     }
-    if(adaptive.waitNear && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall){
+    if(adaptive.waitNear && !earlyInstallReason && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall){
         state.reservedPurchase=Math.max(0,totalCost);
         state.installCountdown=0;
         writeInstallState(ns,state);
@@ -1763,7 +1763,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         return { status: delayReason };
     }
 
-    const deferredTopUps=usesDaedalusVictoryPriority(bitNode)&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    const deferredTopUps=(adaptive.install||usesDaedalusVictoryPriority(bitNode))&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
     const addedConcrete = deferredTopUps?0:appendAffordableConcreteAugsForInstallBatch(ns);
     const addedNf = bn3FirstInstallNfFallback ? appendAffordableNeuroFluxForInstallBatch(ns) : 0;
     if (addedConcrete > 0 || addedNf > 0) {
@@ -1813,7 +1813,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.reservedPurchase = finalTotalCost;
         writeInstallState(ns, state);
     }
-    if (!progressionForceDue && state.installCountdown > Date.now()) {
+    if (!progressionForceDue && !adaptive.install && state.installCountdown > Date.now()) {
         resetStatus += `\n  Waiting for ${formatDuration(installCountdown)} (--install-countdown) ` +
             `to elapse before we install, in case we're close to being able to purchase more augmentations...`;
         ns.toast(`Heads up: faction-manager plans to reset in ${formatDuration(state.installCountdown - Date.now())}`, 'info');
@@ -2919,20 +2919,102 @@ function adaptiveResetDecision({ageMs,queued,ready,gain,nextEtaMs,eligible}){
     if(ageMs>=10800000&&queued>=1&&gain>=1.05)return {...result,install:true,reason:"useful queued augmentation after three hours"};
     return {...result,reason:"continue collecting value"};
 }
-function evaluateCurrentReset(ns,reset,status,idleStatus){
+async function evaluateCurrentReset(ns,reset,status,idleStatus){
     const eligible=![3,6,7,8,9].includes(bitNode)&&!options['disable-early-cycle-policy']&&
-        !options['reserving-money-for-daedalus']&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
+        !options['reserving-money-for-daedalus']&&!options['bn10-sleeves-incomplete']&&
+        !installedAugmentations.includes(augTRP)&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
     const names=[...new Set([...status.awaiting_install_augs,...status.affordable_augs])].filter(n=>n!==strNF&&!n.startsWith("SoA - "));
-    const weights={hacking:0.25,hacking_exp:0.25,hacking_money:0.15,hacking_speed:0.15,hacking_grow:0.05,hacking_chance:0.05,faction_rep:0.10};
+    const weights={hacking:.20,hacking_exp:.18,hacking_money:.12,hacking_speed:.10,hacking_grow:.05,
+        hacking_chance:.03,faction_rep:.15,company_rep:.12,charisma:.02,charisma_exp:.01,
+        strength:.005,defense:.005,dexterity:.005,agility:.005};
     let logGain=0;
     for(const name of names)for(const [key,w] of Object.entries(weights)){
         const v=augmentationData[name]?.stats?.[key]??1;
         if(Number.isFinite(v)&&v>0)logGain+=w*Math.log(v);
     }
-    const blockers=eligible?getRecentConcreteFactionRepTargetBlockers(ns,reset,idleStatus)
-        .filter(b=>b.status==="active"&&Number.isFinite(Number(b.etaMs))&&Number(b.etaMs)>0&&b.missingBudget<=0):[];
-    const nextEtaMs=blockers.length?Math.min(...blockers.map(b=>Number(b.etaMs))):null;
-    return adaptiveResetDecision({ageMs:Date.now()-reset.lastAugReset,
-        queued:status.awaiting_install_augs.filter(n=>names.includes(n)).length,
-        ready:names.length,gain:Math.exp(logGain),nextEtaMs,eligible});
+    const gain=Math.exp(logGain),now=Date.now(),ageMs=now-reset.lastAugReset;
+    const input={eligible,ageMs,ready:names.length,gain,queued:status.awaiting_install_augs.filter(n=>names.includes(n)).length};
+    if(!eligible)return evaluateEconomicReset(input);
+    const file="/Temp/economic-reset-observation.txt";
+    let prior=null;try{prior=JSON.parse(ns.read(file)||"null");}catch{}
+    const factions=Object.values(factionData).filter(f=>f.joined);
+    const observation=observeEconomicCycle(prior,{nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,
+        now,wealth:Math.max(0,playerData.money+stockValue),joined:factions.map(f=>f.name)});
+    const companies=Object.entries(corporateFactions).filter(([c,f])=>factionData[f]?.joined);
+    if(companies.length&&(!Number.isFinite(observation.companySampleAt)||now-observation.companySampleAt>=60000||
+        companies.some(([c])=>!observation.companies?.[c]))){
+        try{
+            observation.companies=await getNsDataThroughFile(ns,
+                'Object.fromEntries(ns.args.map(c=>[c,{rep:ns.singularity.getCompanyRep(c),favor:ns.singularity.getCompanyFavor(c)}]))',
+                '/Temp/economic-reset-company-input.txt',companies.map(([c])=>c),false,1,50,true);
+            observation.companySampleAt=now;
+        }catch{}
+    }
+    try{ns.write(file,JSON.stringify(observation),"w");}catch{}
+    const rate=Number.isFinite(observation.rate)&&now-observation.rateAt<=300000?observation.rate:null;
+    const planned=new Set(purchaseableAugs.map(a=>a.name)),available=new Set([...ownedAugmentations,...planned]);
+    const remaining=Object.values(augmentationData).filter(a=>a.name!==strNF&&!a.name.startsWith("SoA - ")&&
+        !a.owned&&!planned.has(a.name)&&isPurchaseTargetAug(a)&&a.prereqs.every(p=>available.has(p)));
+    const remainingFor=f=>remaining.filter(a=>f.augmentations.includes(a.name));
+    const companyMilestone=companies.map(([company,faction])=>{
+        const c=observation.companies?.[company],f=factionData[faction];
+        const after=favorAfterInstall(c?.favor,c?.rep);
+        const usable=f.augmentations.some(n=>names.includes(n)||remaining.some(a=>a.name===n));
+        return after!==null&&usable&&after-c.favor>=20?{company,faction,rep:c.rep,favor:c.favor,after,
+            observedJoinedAt:observation.joinedAt[faction]}:null;
+    }).filter(Boolean).sort((a,b)=>(b.after-b.favor)-(a.after-a.favor))[0]??null;
+    const threshold=getFavorToDonate();
+    const favorMilestone=factions.map(f=>{
+        const after=favorAfterInstall(f.favor,f.reputation);
+        const useful=remainingFor(f).some(a=>a.reputation>f.reputation&&shouldAllowDonationForAug(a));
+        return useful&&![gangFaction,...factionsWithoutDonation].includes(f.name)&&after!==null&&
+            f.favor<threshold&&after>=threshold?{faction:f.name,rep:f.reputation,favor:f.favor,after,threshold}:null;
+    }).filter(Boolean)[0]??null;
+    const targets=getRecentFactionRepTargets(ns,reset,120000).filter(t=>t.status==="active"&&
+        !isFactionRepTargetSuperseded(t,idleStatus)&&Number(t.remainingRep)>0&&Number(t.etaMs)>0);
+    const repRates=new Map(targets.map(t=>[t.factionName,1000*Number(t.remainingRep)/Number(t.etaMs)]));
+    const budget=getCashStocksAugBudget(),batchCost=status.total_rep_cost+status.total_aug_cost;
+    const queued=status.awaiting_install_augs.filter(n=>!n.startsWith("SoA - ")).length;
+    const candidates=[];
+    for(const aug of remaining){
+        const providers=aug.joinedFactionsWithAug();
+        if(!providers.length)continue;
+        let best=null;
+        for(const f of providers){
+            const repRate=repRates.get(f.name),gap=Math.max(0,aug.reputation-f.reputation);
+            const donationNow=shouldAllowDonationForAug(aug)&&canDonateToFaction(f);
+            const repEtaMs=gap===0||donationNow?0:repRate>0?1000*gap/repRate:null;
+            if(repEtaMs===null)continue;
+            const sorted=normalizePurchaseOrderPrereqs(ns,[...purchaseableAugs,aug],"economic marginal candidate");
+            const [,repCost,augCost]=computeCosts(sorted);
+            // computeCosts chooses the real best joined supplier. Do not claim an
+            // instant donation when the chosen provider is not donation eligible.
+            const totalCost=repCost+augCost;
+            const after=favorAfterInstall(f.favor,f.reputation);
+            const favorBoost=after===null?1:(1+after/100)/(1+f.favor/100);
+            const rejoinMs=Number.isFinite(observation.joinedAt[f.name])?
+                Math.max(120000,observation.joinedAt[f.name]-reset.lastAugReset):null;
+            const resetRepEta=repRate>0?1000*aug.reputation/(repRate*Math.max(1,gain)*favorBoost):null;
+            const row=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate,repEtaMs,
+                queueMultiplier:augCountMult,queued,postResetRepEtaMs:resetRepEta,rejoinMs,gain});
+            if(!best||(row.waitMs!==null&&(best.waitMs===null||row.waitMs<best.waitMs)))best=row;
+            if(after!==null&&after>=threshold&&shouldAllowDonationForAug(aug)&&
+                ![gangFaction,...factionsWithoutDonation].includes(f.name)){
+                const d=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate,repEtaMs,
+                    queueMultiplier:augCountMult,queued,postResetRepEtaMs:0,rejoinMs,gain,
+                    postResetDonation:getCostOfReputation(aug.reputation)});
+                if(best&&d.afterResetMs!==null&&(best.afterResetMs===null||d.afterResetMs<best.afterResetMs))
+                    best={...best,afterResetMs:d.afterResetMs,postResetMethod:"donation"};
+            }
+        }
+        if(best)candidates.push(best);
+    }
+    const nextActiveEtaMs=targets.length?Math.min(...targets.map(t=>Number(t.etaMs))):null;
+    const plan=evaluateEconomicReset({...input,candidates,companyMilestone,favorMilestone,nextActiveEtaMs});
+    // Keep the prior conservative adaptive fallback for non-economic cases, but
+    // never let it veto an explicit economic decision.
+    const fallback=adaptiveResetDecision({...input,nextEtaMs:nextActiveEtaMs});
+    return {...plan,install:plan.install||(!plan.waitNear&&fallback.install),
+        reason:!plan.install&&!plan.waitNear&&fallback.install?fallback.reason:plan.reason,
+        netMoneyRate:rate,batchCost,budget,candidatesEvaluated:candidates.length,nextActiveEtaMs};
 }
