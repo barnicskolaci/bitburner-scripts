@@ -108,6 +108,7 @@ const argsSchema = [ // The set of all command line arguments
     ['spend-hashes-on-server-hacking-threshold', 0.1], // Threshold for how good hacking multipliers must be to merit spending hashes for boosting hack income. Set to a large number to disable this entirely.
     ['on-completion-script', null], // Spawn this script when we defeat the bitnode
     ['on-completion-script-args', []], // Optional args to pass to the script when we defeat the bitnode
+    ['legacy-timed-xp', false], // Opt out of hybrid RAM scheduling and use the old timed XP-only windows.
     ['xp-mode-interval-minutes', 55], // Every time this many minutes has elapsed, toggle daemon.js to runing in --xp-only mode, which prioritizes earning hack-exp rather than money
     ['xp-mode-duration-minutes', 5], // The number of minutes to keep daemon.js in --xp-only mode before switching back to normal money-earning mode.
     ['money-focus', false], // In BN3 money mode, prioritize earning money and buying RAM over focus/side activities.
@@ -1324,12 +1325,15 @@ export async function main(ns) {
                 daemonArgs.push("--initial-max-targets", 1);
             } else { // XP-ONLY MODE: We can shift daemon.js to this when we want to prioritize earning hack exp rather than money
                 // Only do this if we aren't in --looping mode because TODO: currently it does not kill it's loops on shutdown, so they'd be stuck in hack exp mode
-                let useXpOnlyMode = !moneyFocus && (prioritizeHackForDaedalus || prioritizeHackForWd ||
-                    // In BNs that give no money for hacking, always start daemon.js in this mode (except BN8, because TODO: --xp-only doesn't handle stock manipulation)
-                    (bitNodeMults.ScriptHackMoney * bitNodeMults.ScriptHackMoneyGain == 0 && resetInfo.currentNode != 8));
+                const legacyTimedXp=options['legacy-timed-xp']||resetInfo.currentNode===8;
+                const urgentXp=prioritizeHackForDaedalus||prioritizeHackForWd;
+                const noHackIncome=bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain===0&&resetInfo.currentNode!==8;
+                let useXpOnlyMode=!moneyFocus&&(noHackIncome||(legacyTimedXp&&urgentXp));
+                try{ns.write("/Temp/hybrid-xp-demand.txt",JSON.stringify({ts:Date.now(),nodeStart:resetInfo.lastNodeReset,
+                    augStart:resetInfo.lastAugReset,urgentXp:!!urgentXp}),"w");}catch{}
                 const timedXpModeHackCap = 2500;
                 const allowTimedXpMode = player.skills.hacking < timedXpModeHackCap;
-                if (!moneyFocus && !useXpOnlyMode && allowTimedXpMode) { // Otherwise, respect the configured interval / duration while hack XP still has meaningful near-term value
+                if (legacyTimedXp && !moneyFocus && !useXpOnlyMode && allowTimedXpMode) { // Otherwise, respect the configured interval / duration while hack XP still has meaningful near-term value
                     const xpInterval = Number(options['xp-mode-interval-minutes']);
                     const xpDuration = Number(options['xp-mode-duration-minutes']);
                     const minutesInAug = getTimeInAug() / 60.0 / 1000.0;
@@ -1358,6 +1362,7 @@ export async function main(ns) {
                                     `Relaunching daemon.js to focus on earning Hack Experience for ${options['xp-mode-duration-minutes']} minutes (--xp-mode-duration-minutes)`;
                 }
             }
+            if(options['legacy-timed-xp'])daemonArgs.push("--disable-hybrid-allocation");
             if (!moneyFocus && resetInfo.currentNode !== 8)
                 daemonArgs.push('--enable-hacknet-upgrade-manager'); // Payback, not the Netburners cash gate, governs investing.
             // Don't run the script to join and manage bladeburner if it is explicitly disabled
@@ -1422,7 +1427,7 @@ export async function main(ns) {
         // Hack: Ignore numeric arguments in the comparison, since we e.g. tweak --recovery-thread-padding over time
         let launchDaemon = !existingDaemon || daemonArgs.some(arg => !existingDaemon.args.includes(arg) && !Number.isFinite(arg)) ||
             // Special cases: We also must relaunch daemon if it is running with certain flags we wish to remove
-            (["--xp-only", "--hack-only", "--money-focus", "--disable-grafting", "--disable-darknet", "--disable-bladeburner"]
+            (["--xp-only", "--hack-only", "--money-focus", "--disable-hybrid-allocation", "--disable-grafting", "--disable-darknet", "--disable-bladeburner"]
                 .some(arg => !daemonArgs.includes(arg) && existingDaemon.args.includes(arg))) ||
             (["--force-stock-liquidate", getFilePath('stockmaster.js'), getFilePath('bladeburner.js'), ...moneyFocusBlockedScripts.map(getFilePath)]
                 .some(script => existingDaemon?.args.includes(script) && !daemonArgs.includes(script)));
