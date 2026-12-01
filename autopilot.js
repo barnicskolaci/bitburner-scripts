@@ -1358,8 +1358,8 @@ export async function main(ns) {
                                     `Relaunching daemon.js to focus on earning Hack Experience for ${options['xp-mode-duration-minutes']} minutes (--xp-mode-duration-minutes)`;
                 }
             }
-            if (pursueNetburnersLateGame)
-                daemonArgs.push('--enable-hacknet-upgrade-manager');
+            if (!moneyFocus && resetInfo.currentNode !== 8)
+                daemonArgs.push('--enable-hacknet-upgrade-manager'); // Payback, not the Netburners cash gate, governs investing.
             // Don't run the script to join and manage bladeburner if it is explicitly disabled
             if (options['disable-bladeburner']) daemonArgs.push('--disable-script', getFilePath('bladeburner.js'));
             if (disableStockmasterForDaedalus) daemonArgs.push('--disable-script', getFilePath('stockmaster.js'));
