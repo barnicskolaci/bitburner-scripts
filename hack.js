@@ -293,7 +293,7 @@ export async function main(ns) {
         runOnce = options['run-once'];
         loopingMode = options['looping-mode'];
         hybridEnabled=!options['disable-hybrid-allocation']&&!xpOnly&&!moneyFocus&&!hackOnly&&!loopingMode&&!options.i&&
-            bitNodeN!==8&&ns.getServerMaxRam("home")>=32&&bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain>0;
+            bitNodeN!==8&&ns.getServerMaxRam("home")>=32;
         hybridMoneyPhase=false;hybridAllocation=null;hybridBudget=null;hybridXpTarget=null;
         hybridSampleAt=0;hybridPassiveSample=null;hybridLastXpLaunch=0;
         recoveryThreadPadding = options['recovery-thread-padding'];
@@ -318,7 +318,7 @@ export async function main(ns) {
         const maxBatchesExplicit = ns.args.some(arg => arg === '--max-batches');
         maxBatches = moneyFocus && !maxBatchesExplicit && options['max-batches'] === 40 ?
             Math.max(40, options['money-focus-max-batches']) : options['max-batches'];
-        if(hybridEnabled&&!maxBatchesExplicit)maxBatches=Math.max(maxBatches,120);
+
         const maxStealPercentageExplicit = ns.args.some(arg => arg === '--max-steal-percentage');
         maxStealPercentage = moneyFocus && !maxStealPercentageExplicit && options['max-steal-percentage'] === 0.75 ?
             Math.min(0.98, Math.max(0.01, options['money-focus-max-steal-percentage'])) : options['max-steal-percentage'];
@@ -373,6 +373,8 @@ export async function main(ns) {
         }
 
         await establishMultipliers(ns); // figure out the various bitNode and player multipliers
+        hybridEnabled=hybridEnabled&&bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain>0;
+        if(hybridEnabled&&!maxBatchesExplicit)maxBatches=Math.max(maxBatches,120);
 
         // Helper to determine whether we meet a given home RAM requirement.
         const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
@@ -589,7 +591,7 @@ export async function main(ns) {
                     stockDirections.set(p.server,{grow:stockDirection(stockPositions,p.server,"grow"),hack:stockDirection(stockPositions,p.server,"hack")});
                 }
                 let targetingOrder = await getAllServersByTargetOrder(homeRam);
-                if(hybridEnabled)prepareHybridAllocation(ns,targetingOrder); // Sort the targets in the order we should prioritize spending RAM on them
+                if(hybridEnabled)prepareHybridAllocation(ns,targetingOrder);
 
                 if (!(4 in dictSourceFiles) && homeRam < 64) {
                     // Until the user buys the first home RAM upgrade, prioritize just one target, so that we see fast results.
