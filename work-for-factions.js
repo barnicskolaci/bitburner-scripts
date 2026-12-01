@@ -40,6 +40,7 @@ const argsSchema = [
     ['parallel-progression', false], // Explicit opt-in by ordinary-node autopilot: background company work and infiltration during gym training.
     ['crime-focus', false], // Useful in crime-focused BNs when you want to focus on crime related factions
     ['fast-crimes-only', false], // Assasination and Heist are so slow, I can see people wanting to disable them just so they can interrupt at will.
+    ['max-faction-invite-minutes', 0], // Optional combat invite focus budget; 0 uses 60 min in BN10, 120 min elsewhere.
     ['min-homicide-chance-for-kills', 0.25], // Below this Homicide success chance, use safer crimes to build stats/karma instead of wasting cycles on low-probability kills.
     ['invites-only', false], // Just work to get invites, don't work for augmentations / faction rep
     ['prioritize-invites', false], // Prioritize working for as many invites as is practical before starting to grind for faction reputation
@@ -985,11 +986,45 @@ async function earnFactionInvite(ns, factionName) {
     // If committing crimes can help us join a faction - we know how to do that
     let doCrime = false;
     let currentNegativeKarma = -ns.heart.break();
-    if ((requirement = requiredKarmaByFaction[factionName]) && currentNegativeKarma <= requirement) {
+    // Check the entire mandatory combat route before spending focus on even one crime.
+    // Existing invites are already accepted above. Daedalus has an alternative hacking route.
+    const mandatoryCombat = reqHackingOrCombat.includes(factionName) ? 0 : (requiredCombatByFaction[factionName] || 0);
+    const killGap = Math.max(0, (requiredKillsByFaction[factionName] || 0) - player.numPeopleKilled);
+    const karmaGap = Math.max(0, (requiredKarmaByFaction[factionName] || 0) - currentNegativeKarma);
+    const explicitlyPrioritized = firstFactions.includes(factionName) || options['invites-only'] || options['get-invited-to-every-faction'];
+    const inviteBudgetMs = getFactionInviteBudgetMs(currentBitnode, options['max-faction-invite-minutes'], explicitlyPrioritized);
+    if (mandatoryCombat > 0) {
+        const combatMs = getCombatTrainingAssessment(player, mandatoryCombat).plan.sequentialEtaMs;
+        const hackRequired = requiredHackByFaction[factionName] || 0;
+        const hackBlocked = hackRequired > player.skills.hacking &&
+            (options['no-studying'] || classHeuristic(player, 'hacking') < hackRequired / options['training-stat-per-multi-threshold']);
+        const crimeBlocked = (killGap > 0 || karmaGap > 0) && options['no-crime'];
+        let crimeMs = 0;
+        // When combat is already ready, estimate expected crime time at current success rate.
+        // Otherwise future crime chance and overlap with combat XP are unknown: do not invent them.
+        if (combatMs === 0 && (killGap > 0 || karmaGap > 0) && !crimeBlocked) {
+            try {
+                const crime = await getNsDataThroughFile(ns,
+                    '({ stats: ns.singularity.getCrimeStats("Homicide"), chance: ns.singularity.getCrimeChance("Homicide") })',
+                    '/Temp/faction-invite-crime-eta.txt');
+                crimeMs = estimateInviteCrimeMs(killGap, karmaGap, crime.stats, crime.chance);
+            } catch { crimeMs = null; }
+        }
+        const assessment = assessMandatoryInvite({combatMs, crimeMs, hackBlocked, crimeBlocked, budgetMs: inviteBudgetMs});
+        if (assessment.defer) {
+            const fmt = ms => ms == null ? "unknown" : Number.isFinite(ms) ? formatDuration(ms) : "unreachable at current rates";
+            return deferFactionInvite(ns, factionName,
+                `Deferring faction "${factionName}" before training/crime: ${assessment.reason}; gym ETA ${fmt(combatMs)}, ` +
+                `crime ETA ${combatMs > 0 && (killGap > 0 || karmaGap > 0) ? "unknown until combat improves" : fmt(crimeMs)}, ` +
+                `kills remaining ${killGap}, karma remaining ${karmaGap}, hack ${player.skills.hacking}/${hackRequired}, ` +
+                `focus budget ${formatDuration(inviteBudgetMs)}. Will reconsider as skills/multipliers improve.`);
+        }
+    }
+    if ((requirement = requiredKarmaByFaction[factionName]) && currentNegativeKarma < requirement) {
         ns.print(`${reasonPrefix} you have insufficient Karma. Need: -${requirement}, Have: -${currentNegativeKarma}`);
         doCrime = true;
     }
-    if ((requirement = requiredKillsByFaction[factionName]) && player.numPeopleKilled <= requirement) {
+    if ((requirement = requiredKillsByFaction[factionName]) && player.numPeopleKilled < requirement) {
         ns.print(`${reasonPrefix} you have insufficient kills. Need: ${requirement}, Have: ${player.numPeopleKilled}`);
         doCrime = true;
     }
@@ -1027,12 +1062,12 @@ async function earnFactionInvite(ns, factionName) {
         const deferCombatGap = Math.max(25, Math.floor(requirement * 0.15));
         const combatTraining = getCombatTrainingAssessment(player, requirement);
         const combatStatsSummary = physicalStats.map(s => `${s.slice(0, 3)}: ${player.skills[s]}`).join(", ");
-        if (!needsKills && !needsKarma && (!Number.isFinite(combatTraining.plan.sequentialEtaMs) ||
-            combatTraining.plan.sequentialEtaMs > maxCombatInviteTrainingEtaMs))
+        if (!Number.isFinite(combatTraining.plan.sequentialEtaMs) ||
+            combatTraining.plan.sequentialEtaMs > inviteBudgetMs)
             return deferFactionInvite(ns, factionName, `Deferring faction "${factionName}" invite because combat gym training is too early. ` +
                 `Need ${requirement} of each; have ${combatStatsSummary}; largest gap ${maxCombatGap}; ETA ` +
                 `${formatDuration(combatTraining.plan.sequentialEtaMs)} exceeds practical threshold ` +
-                `${formatDuration(maxCombatInviteTrainingEtaMs)}. Background hacking/augmentations should improve this.`);
+                `${formatDuration(inviteBudgetMs)}. Background hacking/augmentations should improve this.`);
         ns.print(`${reasonPrefix} you have insufficient combat stats. Need: ${requirement} of each, Have ${combatStatsSummary}. ` +
             `Gym ETA ${formatDuration(combatTraining.plan.sequentialEtaMs)}.`);
         if (options['prioritize-invites'] && !needsKills && !needsKarma && maxCombatGap > deferCombatGap)
@@ -1490,6 +1525,30 @@ function chooseBackgroundTrainingGym(player, requirement, preferredCity = null, 
 function getCombatTrainingAssessment(player, requirement, preferredCity = null) {
     const gymName = chooseCombatTrainingGym(player, requirement, preferredCity);
     return { gymName, plan: getCombatTrainingPlan(player, requirement, gymName) };
+}
+
+// Pure helpers kept beside the existing combat ETA model for regression testing.
+function getFactionInviteBudgetMs(node, configuredMinutes, explicitlyPrioritized) {
+    if (Number.isFinite(configuredMinutes) && configuredMinutes > 0) return configuredMinutes * 60000;
+    return node === 10 && !explicitlyPrioritized ? 60 * 60000 : maxCombatInviteTrainingEtaMs;
+}
+
+function estimateInviteCrimeMs(kills, karma, stats, chance) {
+    if (!(kills > 0 || karma > 0)) return 0;
+    if (!(stats?.time > 0) || !Number.isFinite(chance)) return null;
+    if (chance <= 0) return Infinity;
+    const successes = Math.max(kills > 0 ? (stats.kills > 0 ? kills / stats.kills : Infinity) : 0,
+        karma > 0 ? (Math.abs(stats.karma) > 0 ? karma / Math.abs(stats.karma) : Infinity) : 0);
+    return Math.ceil(successes) * stats.time / Math.min(1, chance);
+}
+
+function assessMandatoryInvite({combatMs, crimeMs, hackBlocked, crimeBlocked, budgetMs}) {
+    if (crimeBlocked) return {defer: true, reason: "required crime disabled"};
+    if (!Number.isFinite(combatMs) || combatMs > budgetMs) return {defer: true, reason: "combat training exceeds budget"};
+    if (hackBlocked) return {defer: true, reason: "hacking requirement currently impractical"};
+    if (crimeMs != null && (!Number.isFinite(crimeMs) || combatMs + crimeMs > budgetMs))
+        return {defer: true, reason: "estimated focus time exceeds budget"};
+    return {defer: false, reason: "within assessed focus budget"};
 }
 
 function shouldDeferOptionalCombatTraining(factionName, trainingPlan) {
