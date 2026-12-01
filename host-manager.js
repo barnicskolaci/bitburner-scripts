@@ -114,20 +114,20 @@ async function buyWithinIncomeCap(ns) {
     if(!await claimInfrastructurePurchase(ns))
         return setStatus(ns,"INFO: Another infrastructure purchase is in progress.");
     try {
-        const inventory=await getNsDataThroughFile(ns,`(() => {
-            const hosts=ns.cloud.getServerNames(), limit=ns.cloud.getServerLimit();
-            const ramLimit=ns.cloud.getRamLimit();
-            const upgrading=hosts.length>=limit;
-            const host=upgrading?hosts.sort((a,b)=>ns.getServerMaxRam(a)-ns.getServerMaxRam(b))[0]:null;
-            const current=host?ns.getServerMaxRam(host):0;
-            const offers=[];
-            if(limit>0)for(let ram=2;ram<=ramLimit;ram*=2){
-                if(ram<=current)continue;
-                const cost=upgrading?ns.cloud.getServerUpgradeCost(host,ram):ns.cloud.getServerCost(ram);
-                if(Number.isFinite(cost)&&cost>0)offers.push({ram,cost,addedRam:ram-current});
-            }
-            return {host,upgrading,offers};
-        })()`,"/Temp/cloud-income-quotes.txt");
+        // Separate RAM-dodged calls keep the dynamic RAM requirement low.
+        const hosts=await getNsDataThroughFile(ns,"ns.cloud.getServerNames()", "/Temp/cloud-income-hosts.txt");
+        if(!Array.isArray(hosts))return setStatus(ns,"INFO: Cloud inventory unavailable.");
+        const upgrading=hosts.length>=maxPurchasedServers;
+        const host=upgrading?hosts.sort((a,b)=>ns.getServerMaxRam(a)-ns.getServerMaxRam(b))[0]:null;
+        const current=host?ns.getServerMaxRam(host):0;
+        const sizes=[];
+        for(let exp=1;exp<=maxPurchasableServerRamExponent;exp++)if(2**exp>current)sizes.push(2**exp);
+        const quotes=upgrading&&sizes.length?await getNsDataThroughFile(ns,
+            "ns.args.slice(1).map(ram=>ns.cloud.getServerUpgradeCost(ns.args[0],ram))",
+            "/Temp/cloud-income-quotes.txt",[host,...sizes]):sizes.map(ram=>costByRamExponent[Math.log2(ram)]);
+        if(!Array.isArray(quotes))return setStatus(ns,"INFO: Cloud upgrade quotes unavailable.");
+        const inventory={host,upgrading,offers:sizes.map((ram,i)=>({ram,cost:quotes[i],addedRam:ram-current}))
+            .filter(o=>Number.isFinite(o.cost)&&o.cost>0)};
         const cash=ns.getServerMoneyAvailable("home");
         const reserve=Math.max(absReservedMoney||0,Number(ns.read("reserve.txt"))||0);
         let chosen=null,roi=null;
