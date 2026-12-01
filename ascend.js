@@ -320,10 +320,9 @@ export async function main(ns) {
         const resetScript = options['on-reset-script'] ??
             // Default script (if none is specified) is stanek.js if we have it (which in turn will spawn daemon.js when done)
             (purchasedAugmentations.includes(`Stanek's Gift - Genesis`) ? getFilePath('stanek.js') : getFilePath('daemon.js'));
-        if (noAugsToInstall)
-            await runCommand(ns, `ns.singularity.softReset(ns.args[0])`, null, [resetScript]);
-        else
-            await runCommand(ns, `ns.singularity.installAugmentations(ns.args[0])`, null, [resetScript]);
+        const resetPid=await runCommand(ns,noAugsToInstall?
+            `ns.singularity.softReset(ns.args[0])`:`ns.singularity.installAugmentations(ns.args[0])`,null,[resetScript]);
+        if(resetPid)await waitForProcessToComplete(ns,resetPid,true);
     } else
         log(ns, `SUCCESS: Ready to ascend. In the future, you can run with --reset (or --install-augmentations) ` +
             `to actually perform the reset automatically.`, true, 'success');
@@ -333,7 +332,7 @@ export async function main(ns) {
             let intent=null;
             try{intent=JSON.parse(ns.read("reset-intent.txt")||"null");}catch{}
             if(intent?.augStart===reset.lastAugReset&&intent?.nodeStart===reset.lastNodeReset){
-                record("reset_handoff_incomplete",{attempts:intent.attempts});
+                try{record("reset_handoff_incomplete",{attempts:intent.attempts});}catch{}
                 const entry=options['on-reset-script'];
                 if(!ns.scriptRunning(entry,"home")){
                     const restarted=ns.run(entry,1);
