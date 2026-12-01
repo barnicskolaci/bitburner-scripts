@@ -1,4 +1,4 @@
-import { log, getConfiguration, instanceCount, disableLogs, getActiveSourceFiles, getNsDataThroughFile, runCommand, formatMoney, formatDuration } from './helpers.js'
+import { log, getConfiguration, instanceCount, disableLogs, getActiveSourceFiles, getNsDataThroughFile, runCommand, formatMoney, formatDuration, tryGetBitNodeMultipliers } from './helpers.js'
 
 const argsSchema = [
     ['min-shock-recovery', 97], // Minimum shock recovery before attempting to train or do crime (Set to 100 to disable, 0 to recover fully)
@@ -41,8 +41,17 @@ const minBbContracts = 2; // There should be this many contracts remaining befor
 const minBbProbability = 0.99; // Player chance should be this high before sleeves attempt contracts
 const waitForContractCooldown = 60 * 1000; // 1 minute - Cooldown when contract count or probability gets too low
 const covenantFactionName = "The Covenant";
+// Bitburner v3.0.1 profiles for sleeves running without Singularity.
+const fallbackCrimeStats = {
+    Homicide: { time: 3000, karma: 3, difficulty: 1, strength_success_weight: 2,
+        defense_success_weight: 2, dexterity_success_weight: 0.5, agility_success_weight: 0.5 },
+    Mug: { time: 4000, karma: 0.25, difficulty: 0.2, strength_success_weight: 1.5,
+        defense_success_weight: 0.5, dexterity_success_weight: 1.5, agility_success_weight: 0.5 },
+    Shoplift: { time: 2000, karma: 0.1, difficulty: 0.05,
+        dexterity_success_weight: 1, agility_success_weight: 1 },
+};
 
-let cachedCrimeStats, workByFaction; // Cache of crime statistics and which factions support which work
+let cachedCrimeStats, bitNodeCrimeSuccess, workByFaction;
 let task, lastStatusUpdateTime, lastPurchaseTime, lastPurchaseStatusUpdate, availableAugs, cacheExpiry,
     shockChance, lastRerollTime, bladeburnerCooldown, lastSleeveHp, lastSleeveShock; // State by sleeve
 let numSleeves, ownedSourceFiles, earnedSourceFiles, playerInGang, playerInBladeburner, bladeburnerCityChaos, bladeburnerContractChances, bladeburnerContractCounts, followPlayerSleeve;
@@ -69,6 +78,7 @@ export async function main(ns) {
     earnedSourceFiles = await getActiveSourceFiles(ns, false);
     if (!(10 in ownedSourceFiles))
         return ns.tprint("WARNING: You cannot run sleeve.js until you do BN10.");
+    bitNodeCrimeSuccess = (await tryGetBitNodeMultipliers(ns)).CrimeSuccessRate ?? 1;
     // Start the main loop
     while (true) {
         try { await mainLoop(ns); }
@@ -334,16 +344,9 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
     if (resetInfo.currentNode === 10 && !playerInfo.factions.includes("The Syndicate") &&
         !playerInfo.jobs?.CIA && !playerInfo.jobs?.NSA && !options.crime &&
         ns.heart.break() > -90 && 4 in ownedSourceFiles) {
-        const choices = [];
-        for (const crime of ["Mug", "Homicide"]) {
-            const chance = await calculateCrimeChance(ns, sleeve, crime);
-            const stats = cachedCrimeStats[crime];
-            if (stats?.time > 0 && Number.isFinite(chance))
-                choices.push({crime, rate: Math.abs(stats.karma || 0) * chance / stats.time});
-        }
-        const best = choices.sort((a,b) => b.rate-a.rate)[0];
-        if (best?.rate > 0)
-            return await crimeTask(ns, best.crime, i, sleeve, "Syndicate invitation requires -90 player karma");
+        const best = await bestKarmaCrime(ns, sleeve);
+        if (best)
+            return await crimeTask(ns, best, i, sleeve, "Syndicate invitation requires -90 player karma");
     }
     // Gang karma survives augmentation installs; use ready sleeves before optional training.
     // Leave low-chance sleeves training, and respect shock/sync and explicit crime overrides.
@@ -351,8 +354,10 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         !options['disable-gang-homicide-priority'] && !options.crime &&
         (2 in ownedSourceFiles) && ns.heart.break() > -54000;
     if (needsGangKarma && (!canTrain ||
-        (await calculateCrimeChance(ns,sleeve,"Homicide")) >= options['homicide-chance-threshold']))
-        return await crimeTask(ns,"Homicide",i,sleeve,"gang karma is a priority; sleeve is ready");
+        (await calculateCrimeChance(ns, sleeve, "Homicide")) >= options['homicide-chance-threshold'])) {
+        const crime = await bestKarmaCrime(ns, sleeve);
+        return await crimeTask(ns, crime ?? "Homicide", i, sleeve, "gang karma is a priority; sleeve is ready");
+    }
     // Train if our sleeve's physical stats aren't where we want them
     if (canTrain) {
         const univClasses = {
@@ -425,8 +430,10 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
     }
     // If the sleeve finished training, continue gang karma until the gate is met.
     // Unlike player crimes, failed sleeve crimes do not award karma in v3.0.1.
-    if (needsGangKarma)
-        return await crimeTask(ns, 'Homicide', i, sleeve, 'we want gang karma');
+    if (needsGangKarma) {
+        const crime = await bestKarmaCrime(ns, sleeve);
+        return await crimeTask(ns, crime ?? "Homicide", i, sleeve, "we want gang karma");
+    }
     // If the player is in bladeburner, and has already unlocked gangs with Karma, generate contracts and operations
     if (playerInBladeburner) {
         // Hack: Without paying much attention to what's happening in bladeburner, pre-assign a variety of tasks by sleeve index
@@ -546,25 +553,40 @@ async function promptForTrainingBudget(ns) {
             `await ns.write("${trainingReserveFile}", ans ? '-1E100' : '0', "w")`, '/Temp/sleeves-training-reserve-prompt.js');
 }
 
-/** @param {NS} ns
- * @param {SleevePerson} sleeve
- * Calculate the chance a sleeve has of committing homicide successfully. */
+async function bestKarmaCrime(ns, sleeve) {
+    // Failed sleeve crimes award no karma. Sync scales every option equally for this sleeve.
+    let bestCrime = null;
+    let bestRate = 0;
+    for (const crime of Object.keys(fallbackCrimeStats)) {
+        const chance = await calculateCrimeChance(ns, sleeve, crime);
+        const { karma, time } = cachedCrimeStats[crime];
+        const rate = Math.abs(karma) * chance / time;
+        if (rate > bestRate) {
+            bestCrime = crime;
+            bestRate = rate;
+        }
+    }
+    return bestCrime;
+}
+
+/** Calculate the v3.0.1 success chance for a sleeve and crime. */
 async function calculateCrimeChance(ns, sleeve, crimeName) {
-    // If not in the cache, retrieve this crime's stats
-    const crimeStats = cachedCrimeStats[crimeName] ?? (cachedCrimeStats[crimeName] = (4 in ownedSourceFiles ?
-        await getNsDataThroughFile(ns, `ns.singularity.getCrimeStats(ns.args[0])`, null, [crimeName]) :
-        // Hack: To support players without SF4, hard-code values as of the current release
-        crimeName == "Homicide" ? { difficulty: 1, strength_success_weight: 2, defense_success_weight: 2, dexterity_success_weight: 0.5, agility_success_weight: 0.5 } :
-            crimeName == "Mug" ? { difficulty: 0.2, strength_success_weight: 1.5, defense_success_weight: 0.5, dexterity_success_weight: 1.5, agility_success_weight: 0.5, } :
-                undefined));
+    const crimeStats = cachedCrimeStats[crimeName] ??= 4 in ownedSourceFiles
+        ? await getNsDataThroughFile(ns, `ns.singularity.getCrimeStats(ns.args[0])`, null, [crimeName])
+        : fallbackCrimeStats[crimeName];
+    const intelligence = sleeve.skills.intelligence;
     let chance =
         (crimeStats.hacking_success_weight || 0) * sleeve.skills.hacking +
         (crimeStats.strength_success_weight || 0) * sleeve.skills.strength +
         (crimeStats.defense_success_weight || 0) * sleeve.skills.defense +
         (crimeStats.dexterity_success_weight || 0) * sleeve.skills.dexterity +
         (crimeStats.agility_success_weight || 0) * sleeve.skills.agility +
-        (crimeStats.charisma_success_weight || 0) * sleeve.skills.charisma;
+        (crimeStats.charisma_success_weight || 0) * sleeve.skills.charisma +
+        0.025 * intelligence;
     chance /= 975;
     chance /= crimeStats.difficulty;
+    chance *= sleeve.mults.crime_success;
+    chance *= bitNodeCrimeSuccess;
+    chance *= 1 + Math.pow(intelligence, 0.8) / 600;
     return Math.min(chance, 1);
 }

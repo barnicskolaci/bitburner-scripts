@@ -600,6 +600,11 @@ function writeInstallState(ns, state) {
     ns.write(installStateFile, JSON.stringify(state), "w");
 }
 
+function hasRecentFactionWorkTimestamp(status, maxAgeMs) {
+    const ageMs = Date.now() - Number(status.updated);
+    return ageMs >= 0 && ageMs <= maxAgeMs;
+}
+
 function getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs = 10 * 60 * 1000) {
     let status = null;
     try { status = JSON.parse(ns.read(factionWorkIdleStatusFile) || "null"); }
@@ -607,7 +612,7 @@ function getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs = 10 * 60 * 1000
     const noProgressReasons = new Set(["nothing-actionable", "bladeburner-active", "deferred-invite"]);
     if (!status || !noProgressReasons.has(status.reason)) return null;
     if (status.lastAugReset != resetInfo.lastAugReset) return null;
-    if (Date.now() - Number(status.updated || 0) > maxAgeMs) return null;
+    if (!hasRecentFactionWorkTimestamp(status, maxAgeMs)) return null;
     return status;
 }
 
@@ -622,7 +627,7 @@ function isRecentFactionRepTarget(target, resetInfo = currentResetInfo, maxAgeMs
     if (!target || !["active", "complete"].includes(target.status)) return null;
     if (target.lastAugReset != resetInfo?.lastAugReset) return null;
     if (!Number.isFinite(Number(target.targetRep)) || Number(target.targetRep) <= 0) return null;
-    if (Date.now() - Number(target.updated || 0) > maxAgeMs) return null;
+    if (!hasRecentFactionWorkTimestamp(target, maxAgeMs)) return null;
     return target;
 }
 
@@ -648,7 +653,12 @@ function getRecentFactionRepTargets(ns, resetInfo = currentResetInfo, maxAgeMs =
 
 function getRecentActiveFactionRepTarget(ns, resetInfo = currentResetInfo, maxAgeMs = activeFactionRepTargetMaxAge) {
     const target = getRecentFactionRepTarget(ns, resetInfo, maxAgeMs);
-    return target?.status == "active" ? target : null;
+    const idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs);
+    return target?.status == "active" && !isFactionRepTargetSuperseded(target, idleStatus) ? target : null;
+}
+
+function isFactionRepTargetSuperseded(target, idleStatus) {
+    return idleStatus && Number(target.updated) < Number(idleStatus.updated);
 }
 
 function getCashStocksAugBudget() {
@@ -849,8 +859,10 @@ function getConcreteFactionRepTargetBlockerForTarget(ns, target) {
     return { ...target, targetRep, missingTargets, budget, currentBatchCost: totalAugCost + totalRepCost, missingBudget };
 }
 
-function getRecentConcreteFactionRepTargetBlockers(ns, resetInfo = currentResetInfo) {
+function getRecentConcreteFactionRepTargetBlockers(ns, resetInfo = currentResetInfo,
+    idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo)) {
     return getRecentFactionRepTargets(ns, resetInfo)
+        .filter(target => !isFactionRepTargetSuperseded(target, idleStatus))
         .map(target => getConcreteFactionRepTargetBlockerForTarget(ns, target))
         .filter(Boolean)
         .sort((a, b) => {
@@ -864,9 +876,7 @@ function getRecentConcreteFactionRepTargetBlockers(ns, resetInfo = currentResetI
 }
 
 function getShortRecentFactionRepTargetBlocker(ns, resetInfo = currentResetInfo) {
-    const idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     return getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
-        .filter(blocker => !idleStatus || Number(idleStatus.updated || 0) <= Number(blocker.updated || 0))
         .find(blocker => isShortFactionRepTarget(blocker));
 }
 
@@ -882,9 +892,7 @@ function formatActiveFactionRepTargetBlocker(blocker) {
 }
 
 function getRecentFactionProgressBlocker(ns, resetInfo = currentResetInfo) {
-    const idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
-    const blockers = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
-        .filter(blocker => !idleStatus || Number(idleStatus.updated || 0) <= Number(blocker.updated || 0));
+    const blockers = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo);
     const activeConcreteBlocker = blockers
         .find(blocker => blocker.status == "active");
     if (activeConcreteBlocker)
@@ -1594,7 +1602,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         progressionPending.size >= 4;
     const forcedInstallMin = countCrossing || (earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null);
     const progressionForceDue = forcedInstallMin !== null;
-    const adaptive=evaluateCurrentReset(ns,resetInfo,status);
+    const adaptive=evaluateCurrentReset(ns,resetInfo,status,factionWorkIdleStatus);
     if(adaptive.eligible)benchmarkPurchase(ns,"adaptive_reset_evaluation",adaptive);
     const earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
         new Set(status.installed_augs).size + "/" + requiredCount + "); installing without normal batch delay."
@@ -1672,8 +1680,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if (!shouldReset && adaptive.eligible && summary.pendingAugCount === 0 && !options['neuroflux-disabled'] &&
         !options['omit-aug'].some(aug => aug.replaceAll("_", " ") === strNF) &&
         !installedAugmentations.includes(augTRP) && !daedalus?.joined && getReservedCash() <= 0) {
-        const targetEtas = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
-            .filter(target => !factionWorkIdleStatus || target.updated >= factionWorkIdleStatus.updated)
+        const targetEtas = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo, factionWorkIdleStatus)
             .map(target => target.status === "active" && Number(target.etaMs) > 0 ? Number(target.etaMs) : 0);
         const nf = augmentationData[strNF];
         const plan = evaluateNeuroFluxReset({
@@ -2912,7 +2919,7 @@ function adaptiveResetDecision({ageMs,queued,ready,gain,nextEtaMs,eligible}){
     if(ageMs>=10800000&&queued>=1&&gain>=1.05)return {...result,install:true,reason:"useful queued augmentation after three hours"};
     return {...result,reason:"continue collecting value"};
 }
-function evaluateCurrentReset(ns,reset,status){
+function evaluateCurrentReset(ns,reset,status,idleStatus){
     const eligible=![3,6,7,8,9].includes(bitNode)&&!options['disable-early-cycle-policy']&&
         !options['reserving-money-for-daedalus']&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
     const names=[...new Set([...status.awaiting_install_augs,...status.affordable_augs])].filter(n=>n!==strNF&&!n.startsWith("SoA - "));
@@ -2922,7 +2929,7 @@ function evaluateCurrentReset(ns,reset,status){
         const v=augmentationData[name]?.stats?.[key]??1;
         if(Number.isFinite(v)&&v>0)logGain+=w*Math.log(v);
     }
-    const blockers=eligible?getRecentConcreteFactionRepTargetBlockers(ns,reset)
+    const blockers=eligible?getRecentConcreteFactionRepTargetBlockers(ns,reset,idleStatus)
         .filter(b=>b.status==="active"&&Number.isFinite(Number(b.etaMs))&&Number(b.etaMs)>0&&b.missingBudget<=0):[];
     const nextEtaMs=blockers.length?Math.min(...blockers.map(b=>Number(b.etaMs))):null;
     return adaptiveResetDecision({ageMs:Date.now()-reset.lastAugReset,
