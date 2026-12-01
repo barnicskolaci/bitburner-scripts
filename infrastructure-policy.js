@@ -44,7 +44,7 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
     const surplus=Number.isFinite(cash)?cash-Math.max(0,reserve||0):0;
     if(surplus<cost)return deny("reserved-cash");
     // Preserve the explicitly configured 8 TB permanent bootstrap, not an unlimited exemption.
-    if(kind==="home"&&homeRam<(reset.currentNode===10?2048:8192))return {...result,allow:true,reason:"home-bootstrap"};
+    if(kind==="home"&&homeRam<8192)return {...result,allow:true,reason:"home-bootstrap"};
     if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
         !Number.isFinite(s.ts)||now-s.ts>150000||now<s.ts)return deny("missing-or-stale-scheduler");
     if(lastPurchase?.augStart===reset.lastAugReset&&now>=lastPurchase.ts&&now-lastPurchase.ts<120000)
@@ -153,7 +153,7 @@ export function evaluateResetHomeRam({cash,protectedCost=0,cost,homeRam,reset,sn
     if(cash-protectedCost<cost)return {allow:false,reason:"protected-batch"};
     if(lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase?.augStart===reset.lastAugReset&&
         now>=lastPurchase.ts&&now-lastPurchase.ts<120000)return {allow:false,reason:"recent-expansion"};
-    return evaluateInfrastructure({kind:"home",snapshot,reset,now,lastPurchase,cost,addedRam:homeRam,cash,reserve:0,homeRam});
+    return evaluateInfrastructure({kind:"home",snapshot,reset,now,lastPurchase,cost,addedRam:homeRam,cash,reserve:protectedCost,homeRam});
 }
 export function checkResetHomeRam(ns,inputs) {
     return evaluateResetHomeRam({...inputs,reset:ns.getResetInfo(),now:Date.now(),
