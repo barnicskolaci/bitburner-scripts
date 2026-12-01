@@ -43,6 +43,17 @@ export function getTrackedCloudSpend(ns) {
     return isCurrentCloudLedger(ledger, ns.getResetInfo()) && Number.isFinite(ledger.spent) ? ledger.spent : null;
 }
 
+// Gross positive net income categories from the current augmentation cycle.
+ // Exclude the aggregate total and negative spending categories.
+export function currentIncome(income) {
+    return Object.entries(income||{}).reduce((sum,[k,v])=>k!=="total"&&Number.isFinite(v)&&v>0?sum+v:sum,0);
+}
+export function incomePurchaseCap(income, fraction) {
+    return Number.isFinite(fraction)&&fraction>0?currentIncome(income)*fraction:0;
+}
+export function incomePurchaseAllowed(cost, cap, cash, reserve=0) {
+    return [cost,cap,cash,reserve].every(Number.isFinite)&&cost>0&&cost<cap&&cost<=cash-Math.max(0,reserve);
+}
 export function remainingCloudBudget(income, spent, hackingFraction, bitNode) {
     if (!income || !Number.isFinite(spent)) return 0;
     const hackingAllowance = hackingFraction * Math.max(0, income.hacking || 0);
@@ -158,6 +169,12 @@ export function checkInfrastructure(ns,inputs) {
     if(inputs.kind==="cloud"&&((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
         (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)))
         return {allow:false,reason:"reset-imminent",progressionReserve:reserve};
+    if(inputs.kind==="cloud"&&Number.isFinite(inputs.incomeCap)&&inputs.incomeCap>0){
+        const allow=incomePurchaseAllowed(inputs.cost,inputs.incomeCap,inputs.cash,reserve)&&
+            Number.isFinite(inputs.addedRam)&&inputs.addedRam>0;
+        return {allow,reason:allow?"income-fraction-purchase":"income-cap-or-reserve",
+            progressionReserve:reserve,incomeCap:inputs.incomeCap};
+    }
     return {...evaluateInfrastructure({...inputs, reserve, reset, now,
         snapshot:readJson(ns,infrastructureSnapshotFile), lastPurchase:readJson(ns,infrastructurePurchaseFile)}),
         progressionReserve:reserve};
@@ -186,12 +203,14 @@ export function hacknetProduction({level,ram,cores,ramUsed=0},hashServers,multip
         .001*level*1.07**Math.log2(ram)*(1+(cores-1)/5)*Math.max(0,1-ramUsed/ram)*multiplier:
         1.5*level*1.035**(ram-1)*(cores+5)/6*multiplier;
 }
-export function chooseHacknetInvestment({offers,cash,cap,hashServers,horizonSeconds}){
+export function chooseHacknetInvestment({offers,cash,cap,hashServers,horizonSeconds,incomeCap=0}){
+    const cheap = incomeCap>0;
     if(!Number.isFinite(cash)||cash<=0||!(cap>0)||!(horizonSeconds>0))return null;
     return offers.flatMap(o=>{
         if(!Number.isFinite(o.cost)||o.cost<=0||o.cost>Math.min(cash,cap)||!Number.isFinite(o.production)||o.production<=0)return [];
         const income=o.production*(hashServers?250000:1),payoffSeconds=o.cost/income;
-        return payoffSeconds<=horizonSeconds?[{...o,income,payoffSeconds}]:[];
+        return cheap ? (o.cost<incomeCap?[{...o,income,payoffSeconds,reason:"income-fraction-purchase"}]:[]) :
+            payoffSeconds<=horizonSeconds?[{...o,income,payoffSeconds}]:[];
     }).sort((a,b)=>a.payoffSeconds-b.payoffSeconds||a.cost-b.cost)[0]??null;
 }
 
