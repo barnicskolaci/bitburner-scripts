@@ -1,5 +1,30 @@
 // Schema 1 remains backward compatible. New revision identifies the optimized suite.
-export const benchmarkRevision = "optimized-v2";
+export const benchmarkRevision = "segmented-v1";
+export const benchmarkSegmentLimit = 1_000_000;
+const benchmarkActiveFile = "/Temp/benchmark-active.txt";
+const benchmarkSegmentPattern = /^(benchmark-(?:bn\d+-\d+|unscoped))-(\d+)\.txt$/;
+
+export function getActiveBenchmarkFile(ns) {
+    const name = ns.read(benchmarkActiveFile).trim();
+    return benchmarkSegmentPattern.test(name) ? name : null;
+}
+
+function appendBenchmark(ns, record, line) {
+    const active = getActiveBenchmarkFile(ns);
+    const previous = active?.match(benchmarkSegmentPattern);
+    const scoped = Number.isSafeInteger(record.node) && record.node > 0 &&
+        Number.isSafeInteger(record.nodeStart) && record.nodeStart > 0;
+    const prefix = scoped ? `benchmark-bn${record.node}-${record.nodeStart}` : previous?.[1] ?? "benchmark-unscoped";
+    let part = previous?.[1] === prefix ? Number(previous[2]) : 1;
+    let file = `${prefix}-${part}.txt`;
+    for (;;) {
+        const length = ns.read(file).length;
+        if (length === 0 || length + line.length <= benchmarkSegmentLimit) break;
+        file = `${prefix}-${++part}.txt`;
+    }
+    ns.write(file, line, "a");
+    if (file !== active) ns.write(benchmarkActiveFile, file, "w");
+}
 export function benchmarkClock() {
     try { return typeof performance !== "undefined" ? performance.now() : Date.now(); }
     catch { return Date.now(); }
@@ -94,7 +119,7 @@ export function writeBenchmark(ns,fields,source,reset=null) {
         const includeProfile=p.calls>0&&(critical||priorProfile==null||r.ts<priorProfile||r.ts-priorProfile>=60000);
         if(includeProfile)r.benchmarkOverhead={...p};
         const line=JSON.stringify(r)+"\n",appendStart=benchmarkClock();
-        try{ns.write("benchmark.txt",line,"a");}
+        try{appendBenchmark(ns,r,line);}
         finally{p.appendMs+=Math.max(0,benchmarkClock()-appendStart);}
         p.appendWrites++;p.recordChars+=line.length;p.written++;accepted=true;
         if(includeProfile)lastProfileAt.set(profileKey,r.ts);

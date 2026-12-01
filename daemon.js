@@ -1,5 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan } from './infrastructure-policy.js';
+import { automatedProfitReportFile } from './profit-analysis-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
@@ -174,6 +175,8 @@ export async function main(ns) {
     // be reset in the main method of this script (and if they aren't it's likely to manifest as a bug.)
 
     let loopInterval = 1000; //ms
+    let nextPeriodicLaunchAt = 0;
+    let periodicCursor = 0;
     // Allows some home ram to be reserved for ad-hoc terminal script running and when home is explicitly set as the "preferred server" for starting a helper
     let homeReservedRam = 0; // (Set in command line args)
     let lastHomeShareCheck = 0, lastHomeShareSignature = "";
@@ -1113,14 +1116,26 @@ export async function main(ns) {
     /** Checks whether it's time for any scheduled tasks to run
      * @param {NS} ns */
     async function runPeriodicScripts(ns) {
-        let launched = 0;
-        for (const script of periodicScripts) {
+        const now = Date.now();
+        let infiltrating = false;
+        try {
+            const game = eval("window");
+            const solverTickAge = now - game.bbInfPerformance?.lastTick;
+            infiltrating = Boolean(game.tmrAutoInf) && solverTickAge >= 0 && solverTickAge < 2_000;
+        } catch {}
+        for (let offset = 0; now >= nextPeriodicLaunchAt && offset < periodicScripts.length; offset++) {
+            const index = (periodicCursor + offset) % periodicScripts.length;
+            const script = periodicScripts[index];
+            if (infiltrating && script.name !== "faction-manager.js") continue;
             // Only run this tool if it's been more than <task.interval> milliseconds since it was last run
             const timeSinceLastRun = Date.now() - (script.lastRun || 0);
             if (timeSinceLastRun <= script.interval) continue;
             script.lastRun = Date.now(); // Update the last run date whether we successfully ran it or not           
-            if (await tryRunTool(ns, getTool(script))) // Try to run the task
-                if (++launched > 1) await ns.sleep(1); // If we successfully launch more than 1 script at a time, yeild execution a moment to give them a chance to complete, so many aren't all fighting for temp RAM at the same time.
+            if (await tryRunTool(ns, getTool(script))) {
+                nextPeriodicLaunchAt = Date.now() + 1000;
+                periodicCursor = (index + 1) % periodicScripts.length;
+                break;
+            }
         }
 
         // Hack: this doesn't really belong here, but is essentially a "temp script" we periodically run when needed
@@ -1323,9 +1338,12 @@ export async function main(ns) {
         dictServerMinSecurityLevels = await getServersDict(ns, 'getServerMinSecurityLevel');
         // Get relative profitability for hash spending. If RAM is tight, fall back rather than crashing orchestration.
         try {
-            const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, '--all', '--silent');
+            const includeHacknetRam = options['money-focus'] && !options['preserve-hacknet-servers'];
+            const analyzeHackArgs = ['--all', '--silent', '--automated'];
+            if (includeHacknetRam) analyzeHackArgs.push('--include-hacknet-ram');
+            const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, ...analyzeHackArgs);
             await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), pid);
-            const analyzeHackResult = dictServerProfitInfo = ns.read('/Temp/analyze-hack.txt');
+            const analyzeHackResult = dictServerProfitInfo = ns.read(automatedProfitReportFile(includeHacknetRam));
             if (!analyzeHackResult)
                 log(ns, "WARNING: analyze-hack info unavailable. Will use fallback approach.");
             else

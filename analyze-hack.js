@@ -1,4 +1,5 @@
 import { getConfiguration, disableLogs, formatMoney as importedFormatMoney, formatDuration, scanAllServers } from './helpers.js'
+import { automatedProfitReportFile, claimAutomatedProfitAnalysis } from './profit-analysis-policy.js';
 
 const argsSchema = [
     ['all', false], // Set to true to report on all servers, not just the ones within our hack level
@@ -7,6 +8,7 @@ const argsSchema = [
     ['hack-percent', -1], // Compute gains when hacking a certain percentage of each server's money. -1 estimates hack percentage based on current ram available, capped at 98%
     ['include-hacknet-ram', false], // Whether to include hacknet servers' RAM when computing current ram available
     ['disable-formulas-api', false], // Disables use of the formulas API even if it is available (useful for debugging the fallback logic used when formulas is unavailable)
+    ['automated', false], // Share the cooldown and use a separate report for automated consumers.
 ];
 
 export function autocomplete(data, args) {
@@ -18,6 +20,7 @@ export function autocomplete(data, args) {
 export async function main(ns) {
     const options = getConfiguration(ns, argsSchema);
     if (!options) return; // Invalid options, or ran in --help mode.
+    if (options.automated && !claimAutomatedProfitAnalysis(ns)) return;
     disableLogs(ns, ["scan", "sleep"]);
 
     let serverNames = [""]; // Provide a type hint to the IDE
@@ -181,7 +184,8 @@ export async function main(ns) {
         serverListByExp += `\n ${order++} ${server_eval[i].hostname}, with ${server_eval[i].expRate.toPrecision(3)} exp per ram-second`;
     ns.print(serverListByExp);
 
-    ns.write('/Temp/analyze-hack.txt', JSON.stringify(server_eval.map(s => ({
+    const report = options.automated ? automatedProfitReportFile(options['include-hacknet-ram']) : '/Temp/analyze-hack.txt';
+    ns.write(report, JSON.stringify(server_eval.map(s => ({
         hostname: s.hostname,
         gainRate: s.gainRate,
         expRate: s.expRate

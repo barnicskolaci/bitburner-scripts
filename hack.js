@@ -1051,12 +1051,13 @@ export async function main(ns) {
             dictServerProfitInfo = null;
             log(ns, "INFO: Skipping analyze-hack.js on 8GB home; using fallback server ordering.");
         } else try {
-            const analyzeHackArgs = ['--all', '--silent'];
-            if (moneyFocus && !preserveHacknetServers)
+            const includeHacknetRam = moneyFocus && !preserveHacknetServers;
+            const analyzeHackArgs = ['--all', '--silent', '--automated'];
+            if (includeHacknetRam)
                 analyzeHackArgs.push('--include-hacknet-ram');
             const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, ...analyzeHackArgs);
             await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), pid);
-            const analyzeHackResult = dictServerProfitInfo = ns.read('/Temp/analyze-hack.txt');
+            const analyzeHackResult = dictServerProfitInfo = ns.read(automatedProfitReportFile(includeHacknetRam));
             if (!analyzeHackResult)
                 log(ns, "WARNING: analyze-hack info unavailable. Will use fallback approach.");
             else
@@ -2590,3 +2591,4 @@ export async function main(ns) {
     // Start daemon.js
     await startup_withRetries(ns);
 }
+import { automatedProfitReportFile } from './profit-analysis-policy.js';

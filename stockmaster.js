@@ -701,12 +701,10 @@ async function checkAccess(ns, stockFn) {
         benchmarkStockAccess.add(stockFn);
         try {
             const now = Date.now();
-            ns.write("benchmark.txt", JSON.stringify({
-                schema: 1, event: "stock_access_observed", ts: now,
-                node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
-                augStart: resetInfo.lastAugReset, elapsedMs: now - resetInfo.lastNodeReset,
-                access: stockFn
-            }) + "\n", "a");
+            writeBenchmark(ns, {
+                event: "stock_access_observed", ts: now,
+                elapsedMs: now - resetInfo.lastNodeReset, access: stockFn
+            }, "stockmaster", resetInfo);
         } catch { /* Never interfere with stock trading. */ }
     }
     return access;
