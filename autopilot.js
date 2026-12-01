@@ -10,7 +10,7 @@ import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 
-const autopilotVersion = "2026-11-29-harvest-launch.1";
+const autopilotVersion = "2026-12-01-protected-infrastructure.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
@@ -1277,7 +1277,7 @@ export async function main(ns) {
         const existingDaemon = findScript('daemon.js');
         let daemonArgs = []; // The args we currently want deamon to have
         let daemonRelaunchMessage; // Will hold any special messages we want to show the user if relaunching daemon.
-        const pursueNetburnersLateGame = player.money >= lateGameNetburnersMoneyThreshold;
+        const pursueNetburnersLateGame = player.factions.includes("Netburners") || player.money >= lateGameNetburnersMoneyThreshold;
         const pursueCompanyFactionsLateGame = player.money >= lateGameCompanyWorkMoneyThreshold;
         const facmanOutput = getFactionManagerOutput(ns);
         const bn3RamBootstrap = resetInfo.currentNode == 3 && homeRam < bn3EarlyHomeRamTarget;
