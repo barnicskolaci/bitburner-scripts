@@ -14,7 +14,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-12-01-company-jobs.1";
+const workForFactionsVersion = "2026-12-01-syndicate-parallel.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -37,7 +37,7 @@ const argsSchema = [
     ['no-crime', false], // Disable doing crimes at all. (Also disabled with --no-focus)
     ['no-company-work', false], // Disable standalone company grinds
     ['bounded-background-combat', false], // Independent of parallel company work and gang-rush mode.
-    ['parallel-progression', false], // Explicit opt-in by ordinary-node autopilot: background company work and infiltration during gym training.
+    ['parallel-progression', false], // Opt-in: background company work and infiltration during gym training.
     ['crime-focus', false], // Useful in crime-focused BNs when you want to focus on crime related factions
     ['fast-crimes-only', false], // Assasination and Heist are so slow, I can see people wanting to disable them just so they can interrupt at will.
     ['max-faction-invite-minutes', 0], // Optional combat invite focus budget; 0 uses 60 min in BN10, 120 min elsewhere.
@@ -992,7 +992,16 @@ async function earnFactionInvite(ns, factionName) {
     const killGap = Math.max(0, (requiredKillsByFaction[factionName] || 0) - player.numPeopleKilled);
     const karmaGap = Math.max(0, (requiredKarmaByFaction[factionName] || 0) - currentNegativeKarma);
     const explicitlyPrioritized = firstFactions.includes(factionName) || options['invites-only'] || options['get-invited-to-every-faction'];
-    const inviteBudgetMs = getFactionInviteBudgetMs(currentBitnode, options['max-faction-invite-minutes'], explicitlyPrioritized);
+    const syndicatePriority = factionName === "The Syndicate" && syndicatePriorityEnabled();
+    // Keep BN10's ordinary one-hour default unless the operator configured a different budget.
+    const inviteBudgetMs = getFactionInviteBudgetMs(currentBitnode, options['max-faction-invite-minutes'],
+        explicitlyPrioritized && !syndicatePriority);
+    if (syndicatePriority) {
+        if (player.jobs?.CIA || player.jobs?.NSA)
+            return deferFactionInvite(ns, factionName, "The Syndicate: CIA/NSA employment blocks the invitation; not quitting automatically.");
+        if (await activeCompanyResetHold(ns, await getCurrentWorkInfo(ns)))
+            return deferFactionInvite(ns, factionName, "The Syndicate: honoring an active company reset hold.");
+    }
     if (mandatoryCombat > 0) {
         const combatMs = getCombatTrainingAssessment(player, mandatoryCombat).plan.sequentialEtaMs;
         const hackRequired = requiredHackByFaction[factionName] || 0;
@@ -1074,7 +1083,16 @@ async function earnFactionInvite(ns, factionName) {
             return ns.print(`Deferring faction "${factionName}" invite because only combat training remains and the gap is still large ` +
                 `(${maxCombatGap} levels, threshold ${deferCombatGap}, gym ETA ${formatDuration(combatTraining.plan.sequentialEtaMs)}) ` +
                 `while --prioritize-invites is enabled.`);
-        if (!needsKills && !needsKarma) {
+        if (syndicatePriority && !needsKills) {
+            // Combat first: sleeves can earn karma concurrently and infiltration can preserve gym work.
+            workedForInvite = await trainCombatStatsUpTo(ns, requirement, factionName);
+            if (breakToMainLoop()) return false;
+            player = await getPlayerInfo(ns);
+            if (physicalStats.some(stat => player.skills[stat] < requirement))
+                return deferFactionInvite(ns, factionName, "The Syndicate: combat training interrupted; will reassess.");
+            currentNegativeKarma = -ns.heart.break();
+            doCrime = currentNegativeKarma < (requiredKarmaByFaction[factionName] || 0);
+        } else if (!needsKills && !needsKarma) {
             workedForInvite = await trainCombatStatsUpTo(ns, requirement, factionName);
         } else {
             ns.print(`Using crimes only for kills/karma for "${factionName}"; combat stat gaps will be trained at the gym.`);
@@ -1153,6 +1171,19 @@ async function earnFactionInvite(ns, factionName) {
     }
     if (breakToMainLoop()) return false;
 
+    player = await getPlayerInfo(ns); // Training, crimes and infiltration may have changed cash.
+    const syndicateCashTarget = requiredMoneyByFaction["The Syndicate"] +
+        (["Aevum", "Sector-12"].includes(player.city) ? 0 : cityTravelCost);
+    if (syndicatePriority && player.money < syndicateCashTarget && (bitNodeMults?.InfiltrationMoney || 0) > 0) {
+        const target = syndicateCashTarget + cityTravelCost;
+        const location = await pickBestMoneyInfiltrationLocation(ns, player.money, { fundingGap: target - player.money });
+        if (location && location.reward?.sellCash > 0 && !isLocationCoolingDown(location.location.name)) {
+            benchmarkWork(ns, "syndicate_progression", { phase: "cash-gate-infiltration", cash: player.money, target, company: location.location.name });
+            await runMoneyInfiltration(ns, location, player.money, target);
+            player = await getPlayerInfo(ns);
+        }
+        if (breakToMainLoop()) return false;
+    }
     if ((requirement = requiredMoneyByFaction[factionName]) && player.money < requirement) {
         const stockValue = await getStocksValue(ns);
         const netWorth = player.money + stockValue;
@@ -1182,8 +1213,11 @@ async function earnFactionInvite(ns, factionName) {
         player.city != city && await goToCity(ns, city) || player.city == city && (Date.now() - lastTravel < 60000)
     if (['Tian Di Hui', 'Tetrads', 'The Dark Army'].includes(factionName))
         travelledForInvite = await travelToCityOrDidRecently('Chongqing');
-    else if (['The Syndicate'].includes(factionName))
+    else if (factionName === "The Syndicate" && !["Aevum", "Sector-12"].includes(player.city)) {
+        if (player.money < requiredMoneyByFaction[factionName] + cityTravelCost)
+            return deferFactionInvite(ns, factionName, "The Syndicate: cash must cover membership and travel.");
         travelledForInvite = await travelToCityOrDidRecently('Sector-12');
+    }
     else if (["Aevum", "Chongqing", "Sector-12", "New Tokyo", "Ishima", "Volhaven"].includes(factionName))
         travelledForInvite = await travelToCityOrDidRecently(factionName);
     if (travelledForInvite) {
@@ -1222,6 +1256,12 @@ async function earnFactionInvite(ns, factionName) {
     }
 
     if (breakToMainLoop()) return false;
+    if (syndicatePriority && ["Aevum", "Sector-12"].includes(player.city) &&
+        player.money >= requiredMoneyByFaction[factionName] &&
+        player.skills.hacking >= requiredHackByFaction[factionName] &&
+        physicalStats.every(stat => player.skills[stat] >= requiredCombatByFaction[factionName]) &&
+        ns.heart.break() <= -requiredKarmaByFaction[factionName])
+        return await waitForFactionInvite(ns, factionName);
     if (workedForInvite === true) // If we took some action to earn the faction invite, wait for it to come in
         return await waitForFactionInvite(ns, factionName);
     else
@@ -1619,27 +1659,39 @@ async function trainCombatStatsUpTo(ns, requirement, factionName = "unknown fact
 
 /** @param {NS} ns */
 
+function syndicatePriorityEnabled() {
+    return currentBitnode === 10 && firstFactions?.includes("The Syndicate") &&
+        !options.skip.includes("The Syndicate") && !options['crime-focus'] &&
+        !options['invites-only'] && !options['get-invited-to-every-faction'];
+}
+
+function parallelProgressionNode() {
+    return currentBitnode === 10 || usesDaedalusVictoryPriority(currentBitnode);
+}
+
 function adaptiveBackgroundCombatEnabled(){
-    return boundedBackgroundCombatEnabled(options,usesDaedalusVictoryPriority(currentBitnode));
+    return boundedBackgroundCombatEnabled(options,parallelProgressionNode());
 }
 
 function parallelProgressionEnabled() {
-    return !!options?.['parallel-progression'] && usesDaedalusVictoryPriority(currentBitnode) &&
+    return !!options?.['parallel-progression'] && parallelProgressionNode() &&
         !options['crime-focus'] && !options['invites-only'] && !options['prioritize-invites'] &&
         !options['get-invited-to-every-faction'];
 }
 
-async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement) {
+async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement, companyName = null) {
     try {
         const player = await getPlayerInfo(ns);
         const work = await getCurrentWorkInfo(ns);
-        if (work.type !== "CLASS" || !["str","def","dex","agi"].includes(String(work.classType||"").toLowerCase()) ||
-            await isValidInterruption(ns,work)) return false;
-        if (getMinCombatStat(player) >= requirement) return false;
+        if (companyName ? work.type !== "COMPANY" || work.companyName !== companyName :
+            work.type !== "CLASS" || !["str","def","dex","agi"].includes(String(work.classType||"").toLowerCase()))
+            return false;
+        if (await isValidInterruption(ns,work) || (companyName && await activeCompanyResetHold(ns, work))) return false;
+        if (!companyName && getMinCombatStat(player) >= requirement) return false;
         await closeTransientGameWindows(ns);
         const invites = await checkFactionInvites(ns);
         // Join only the specifically targeted training faction, then re-evaluate priorities.
-        if (invites.includes(trainingFaction) && await tryJoinFaction(ns,trainingFaction)) {
+        if (trainingFaction && invites.includes(trainingFaction) && await tryJoinFaction(ns,trainingFaction)) {
             mainLoopStart = 0;
             return false;
         }
@@ -1657,16 +1709,26 @@ async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement)
             const goals = (companyDesiredAugs[f]||[]).filter(a=>!owned.has(a))
                 .map(a=>parallelAugRepReqs[a]).filter(v=>Number.isFinite(v)&&v>currentRep);
             if (!goals.length) return [];
-            if (!victory && favor>=favorThreshold) return []; // Leave unlocked donations to the purchase manager.
+            const donationEligible = ![3,8,10].includes(currentBitnode);
+            if (donationEligible && !victory && favor>=favorThreshold) return []; // Leave unlocked donations to the purchase manager.
             const next = Math.min(...goals);
-            const milestone = reputationForFavor(favor,favorThreshold);
+            const milestone = donationEligible ? reputationForFavor(favor,favorThreshold) : next;
             const targetRep = victory ? redPillRepRequirement : Math.min(next,milestone>currentRep?milestone:next);
             return [{faction:f,currentRep,targetRep,victory,order}];
         });
         const target = chooseParallelRepTarget(rows);
-        let location = target ? await pickBestInfiltrationLocation(ns,target.targetRep-target.currentRep,player.money) : null;
-        if (location && (!(location.reward?.tradeRep>0)||isLocationCoolingDown(location.location.name))) location=null;
-        let takeCash = false;
+        let location = null, takeCash = false;
+        const fundingTarget = requiredMoneyByFaction["The Syndicate"] + 2 * cityTravelCost;
+        if (trainingFaction === "The Syndicate" && syndicatePriorityEnabled() &&
+            player.money < fundingTarget && (bitNodeMults?.InfiltrationMoney || 0) > 0) {
+            location = await pickBestMoneyInfiltrationLocation(ns, player.money, {fundingGap: fundingTarget-player.money});
+            if (location && location.reward?.sellCash > 0 && !isLocationCoolingDown(location.location.name)) takeCash = true;
+            else location = null;
+        }
+        if (!location && target) {
+            location = await pickBestInfiltrationLocation(ns,target.targetRep-target.currentRep,player.money);
+            if (location && (!(location.reward?.tradeRep>0)||isLocationCoolingDown(location.location.name))) location=null;
+        }
         if (!location && (bitNodeMults?.InfiltrationMoney||0)>0) {
             location = await pickBestMoneyInfiltrationLocation(ns,player.money);
             if (location && location.reward?.sellCash>0 && !isLocationCoolingDown(location.location.name)) takeCash=true;
@@ -1684,7 +1746,7 @@ async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement)
             infiltrationLocation:location.location.name,etaMs:estimateRepInfiltrationEtaMs(location,target.targetRep-target.currentRep,
                 player.city!==location.location.city)});
         else ns.rm(factionRepHashTargetFile);
-        const start=Date.now(),before=player.skills;
+        const start=Date.now(),before=player.skills,karmaBefore=ns.heart.break();
         const result=await runInfiltrationRunner(ns,location.location.city,location.location.name,
             takeCash?null:target.faction,takeCash,true,location);
         recordObservedInfiltrationRunTime(location,result);
@@ -1694,15 +1756,17 @@ async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement)
         if (!takeCash) writeFactionRepTargetStatus(ns,{status:afterRep>=target.targetRep?"complete":"active",method:"infiltration",
             factionName:target.faction,currentRep:afterRep,targetRep:target.targetRep,
             remainingRep:Math.max(0,target.targetRep-afterRep)});
-        benchmarkWork(ns,"parallel_progression",{phase:"gym-infiltration",trainingFaction,requirement,
+        benchmarkWork(ns,"parallel_progression",{phase:companyName?"company-infiltration-scheduled":"gym-infiltration",trainingFaction,requirement,backgroundCompany:companyName,
+            netCashDelta:after.money-player.money,karmaBefore,karmaAfter:ns.heart.break(),
+            combatExpBefore:player.exp??null,combatExpAfter:after.exp??null,
             faction:takeCash?null:target.faction,takeCash,company:location.location.name,
             durationMs:Date.now()-start,success:result.success,reason:result.reason,
             workBefore:work.classType,workAfter:afterWork.classType??null,
             combatBefore:Object.fromEntries(["strength","defense","dexterity","agility"].map(k=>[k,before[k]])),
             combatAfter:Object.fromEntries(["strength","defense","dexterity","agility"].map(k=>[k,after.skills[k]])),
             factionRepGain:takeCash?null:afterRep-target.currentRep});
-        if (!result.success && result.reason!=="market-recovery") {
-            noteFailedInfiltration(location,result.reason);
+        if (!result.success) {
+            if (result.reason!=="market-recovery") noteFailedInfiltration(location,result.reason);
             nextParallelTrainingAttempt=Date.now()+30000;
         }
         return result.success;
@@ -1926,6 +1990,14 @@ async function tryAdaptiveCombatInvestment(ns, reason, preferredCity, requiremen
 /** @param {NS} ns */
 async function ensureBackgroundWeakestCombatTraining(ns, reason = "infiltration", preferredCity = null) {
     if (adaptiveBackgroundCombatEnabled()) {
+        if (syndicatePriorityEnabled()) {
+            const player = await getPlayerInfo(ns);
+            const requirement = requiredCombatByFaction["The Syndicate"];
+            if (!player.factions.includes("The Syndicate") && getMinCombatStat(player) < requirement &&
+                getCombatTrainingAssessment(player, requirement, preferredCity).plan.sequentialEtaMs <=
+                    getFactionInviteBudgetMs(currentBitnode, options['max-faction-invite-minutes'], false) &&
+                await tryAdaptiveCombatInvestment(ns, reason, preferredCity, requirement)) return true;
+        }
         if (await tryAdaptiveCombatInvestment(ns, reason, preferredCity)) return true;
         if (parallelProgressionEnabled() && await ensureParallelCompanyWork(ns)) return true;
         // No eligible bounded combat investment: do not fall through to unlimited weakest-stat work.
@@ -2040,6 +2112,8 @@ export async function tryJoinFaction(ns, factionName) {
     if (!(await getNsDataThroughFile(ns, `ns.singularity.joinFaction(ns.args[0])`, null, [factionName])))
         return false;
     log(ns, `Joined faction "${factionName}"`, false, 'success');
+    if (factionName === "The Syndicate")
+        benchmarkWork(ns, "syndicate_progression", {phase:"joined",unlockMs:Date.now()-currentLastAugReset});
     return true;
 }
 
@@ -3595,6 +3669,11 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
                 `Cha:${player.skills.charisma} ${player.skills.charisma >= (requiredCha || 0) ? '✓' : '✗'} ` +
                 `Rep:${Math.round(currentReputation).toLocaleString('en')} ${currentReputation >= (requiredRep || repRequiredForFaction) ? '✓' : `✗ (ETA: ${eta})`}`);
         }
+        // Once Syndicate is joined, even a standalone company grind can host safe infiltration.
+        // The shared runner preserves the existing COMPANY job and records its actual rep gain.
+        if (syndicatePriorityEnabled() && parallelProgressionEnabled() && player.factions.includes("The Syndicate") &&
+            isWorking && !isStudying && !breakToMainLoop() && Date.now() >= nextParallelTrainingAttempt)
+            await tryParallelTrainingInfiltration(ns, null, 0, companyName);
         await ns.sleep(loopSleepInterval); // Sleep now and wake up periodically to check our stats / reputation progress
         player = await getPlayerInfo(ns); // Update player after sleeping, before our next loop
     }
