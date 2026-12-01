@@ -18,6 +18,7 @@ const argsSchema = [
     ['spend-hashes-for-money-when-under', 10E6], // (Default 10m) Convert 4 hashes to money whenever we're below this amount
     ['disable-spend-hashes', false], // An easy way to set the above to a very large negative number, thus never spending hashes for Money
 
+    ['disable-hybrid-allocation', false], // Restore legacy single-mode hacking scheduler.
     ['xp-only', false], // Focus on a strategy that produces the most hack EXP rather than money
     ['money-focus', false], // Relay to hack.js to prioritize money and skip hack-XP kickstarts.
     ['initial-study-time', 10], // Seconds. Set to 0 to not do any studying at startup. By default, if early in an augmentation, will start with a little study to boost hack XP
@@ -98,7 +99,7 @@ const argsSchema = [
 ];
 
 const hackForwardedOptionNames = new Set([
-    'xp-only', 'money-focus', 'initial-study-time', 'initial-hack-xp-time', 'money-focus-max-loop-time',
+    'disable-hybrid-allocation', 'xp-only', 'money-focus', 'initial-study-time', 'initial-hack-xp-time', 'money-focus-max-loop-time',
     'money-focus-cycle-window-multiplier', 'money-focus-min-batches', 'money-focus-initial-batches',
     'money-focus-max-top-up-batches-per-target', 'money-focus-spare-xp-utilization', 'preserve-hacknet-servers', 'money-focus-cycle-timing-delay',
     'reserved-ram', 'double-reserve-threshold',
