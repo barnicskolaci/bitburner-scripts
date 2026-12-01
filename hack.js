@@ -7,7 +7,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
@@ -17,6 +17,7 @@ import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, fr
 let options;
 const argsSchema = [
     // Behaviour-changing flags
+    ['disable-hybrid-allocation', false], // Opt out of concurrent money and XP allocation.
     ['xp-only', false], // Focus on a strategy that produces the most hack EXP rather than money
     ['money-focus', false], // Prioritize money over hack-XP kickstarts. Overrides --xp-only and startup study/XP bursts.
     ['initial-study-time', 10], // Seconds. Set to 0 to not do any studying at startup. By default, if early in an augmentation, will start with a little study to boost hack XP
@@ -117,6 +118,9 @@ export async function main(ns) {
     // Allows some home ram to be reserved for ad-hoc terminal script running and when home is explicitly set as the "preferred server" for starting a helper
     let homeReservedRam = 0; // (Set in command line args)
     let homeSharePendingRam = 0;
+    let hybridEnabled=false, hybridMoneyPhase=false, hybridAllocation=null, hybridBudget=null;
+    let hybridXpTarget=null, hybridXpTargets=new Set(), hybridMoneyTargets=new Set();
+    let hybridSampleAt=0, hybridPassiveSample=null, hybridLastXpLaunch=0;
 
     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
@@ -288,6 +292,10 @@ export async function main(ns) {
         verbose = options['verbose'];
         runOnce = options['run-once'];
         loopingMode = options['looping-mode'];
+        hybridEnabled=!options['disable-hybrid-allocation']&&!xpOnly&&!moneyFocus&&!hackOnly&&!loopingMode&&!options.i&&
+            bitNodeN!==8&&ns.getServerMaxRam("home")>=32&&bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain>0;
+        hybridMoneyPhase=false;hybridAllocation=null;hybridBudget=null;hybridXpTarget=null;
+        hybridSampleAt=0;hybridPassiveSample=null;hybridLastXpLaunch=0;
         recoveryThreadPadding = options['recovery-thread-padding'];
         maxLoopTime = moneyFocus ? Math.max(defaultMaxLoopTime, options['money-focus-max-loop-time']) : defaultMaxLoopTime;
         moneyFocusCycleWindowMultiplier = moneyFocus ? Math.max(1, options['money-focus-cycle-window-multiplier']) : 1;
@@ -310,6 +318,7 @@ export async function main(ns) {
         const maxBatchesExplicit = ns.args.some(arg => arg === '--max-batches');
         maxBatches = moneyFocus && !maxBatchesExplicit && options['max-batches'] === 40 ?
             Math.max(40, options['money-focus-max-batches']) : options['max-batches'];
+        if(hybridEnabled&&!maxBatchesExplicit)maxBatches=Math.max(maxBatches,120);
         const maxStealPercentageExplicit = ns.args.some(arg => arg === '--max-steal-percentage');
         maxStealPercentage = moneyFocus && !maxStealPercentageExplicit && options['max-steal-percentage'] === 0.75 ?
             Math.min(0.98, Math.max(0.01, options['money-focus-max-steal-percentage'])) : options['max-steal-percentage'];
@@ -554,6 +563,7 @@ export async function main(ns) {
             if (loops > 0) await ns.sleep(loopInterval);
             try {
                 let start = Date.now();
+                hybridMoneyPhase=false;
                 psCache = {}; // Clear the cache of the process list we update once per loop
                 await buildServerList(ns, true); // Check if any new servers have been purchased by the external host_manager process
                 await updateCachedServerData(ns); // Update server data that only needs to be refreshed once per loop
@@ -578,7 +588,8 @@ export async function main(ns) {
                     stockBoosts.set(p.server,stockTargetBoost(stockPositions,p.server));
                     stockDirections.set(p.server,{grow:stockDirection(stockPositions,p.server,"grow"),hack:stockDirection(stockPositions,p.server,"hack")});
                 }
-                let targetingOrder = await getAllServersByTargetOrder(homeRam); // Sort the targets in the order we should prioritize spending RAM on them
+                let targetingOrder = await getAllServersByTargetOrder(homeRam);
+                if(hybridEnabled)prepareHybridAllocation(ns,targetingOrder); // Sort the targets in the order we should prioritize spending RAM on them
 
                 if (!(4 in dictSourceFiles) && homeRam < 64) {
                     // Until the user buys the first home RAM upgrade, prioritize just one target, so that we see fast results.
@@ -615,14 +626,15 @@ export async function main(ns) {
                 const inefficientMoneyTargets = n();
                 let moneyFocusTopUpRequested = 0, moneyFocusTopUpScheduled = 0, moneyFocusTopUpTargets = 0;
                 let lowestUnhackable = 99999;
-                let maxPossibleTargets = targetingOrder.filter(s => isViableMoneyTarget(s)).length;
+                let maxPossibleTargets = targetingOrder.filter(s => isViableMoneyTarget(s)&&
+                    (!hybridEnabled||!hybridXpTargets.has(s.name))).length;
 
                 // Hack: We can get stuck and never improve if we don't try to prep at least one server to improve our future targeting options.
                 // So get the first un-prepped server that is within our hacking level, and move it to the front of the list.
                 let firstUnpreppedServerIndex = -1;
                 for (let i = 0; i < targetingOrder.length; i++) {
                     const s = targetingOrder[i];
-                    if (isViableMoneyTarget(s) && s.canHack() && !s.isPrepped() && !(await s.isTargeting())) {
+                    if (isViableMoneyTarget(s) && (!hybridEnabled||!hybridXpTargets.has(s.name)) && s.canHack() && !s.isPrepped() && !(await s.isTargeting())) {
                         firstUnpreppedServerIndex = i; // Note: Can't use array.findIndex due to await.
                         break;
                     }
@@ -655,6 +667,9 @@ export async function main(ns) {
 
                     // Spare XP is disposable. As soon as any hackable money target loses its pipeline,
                     // release that RAM before attempting prep or re-optimizing its batch size.
+                    if(hybridEnabled&&hybridXpTargets.has(server.name)&&!hybridMoneyTargets.has(server.name)){
+                        skipped.push(server);continue;
+                    }
                     const viableMoneyTarget = isViableMoneyTarget(server);
                     const serverIsTargeting = viableMoneyTarget && server.hasRoot() && server.canHack() ?
                         await server.isTargeting() : false;
@@ -758,7 +773,7 @@ export async function main(ns) {
                     }
                 }
 
-                if (!moneyFocus && !xpOnly && failed.length > 0)
+                if (!hybridEnabled && !moneyFocus && !xpOnly && failed.length > 0)
                     await stopMoneyFocusSpareXp(ns, "normal hacking needs scheduling RAM");
                 let network = getNetworkStats();
                 let utilizationPercent = network.totalUsedRam / network.totalMaxRam;
@@ -816,14 +831,18 @@ export async function main(ns) {
                     targeting.length === maxPossibleTargets && prepping.length === 0 && cantHackButPrepping.length === 0 &&
                     moneyFocusTopUpScheduled === moneyFocusTopUpRequested) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
+                } else if (hybridEnabled) {
+                    hybridMoneyPhase=false;
+                    await farmHybridXp(ns);
                 } else if (!moneyFocus && !isWorkCapped() &&
                     allowSpareXp({xpOnly,hackOnly,failed:failed.length,idleIterations:lowUtilizationIterations,
                     utilization:utilizationPercent,ceiling:moneyFocusSpareXpEffectiveUtilization})) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
                 }
                 // A ceiling reduced during a conflict must recover even when it is too low to launch another XP cycle.
+                hybridMoneyPhase=false;
                 if(failed.length>0 || workCapped)lastSpareCeilingRecovery=Date.now();
-                if(!moneyFocus&&!xpOnly&&!hackOnly&&!workCapped&&failed.length===0&&lowUtilizationIterations>=10){
+                if(!hybridEnabled&&!moneyFocus&&!xpOnly&&!hackOnly&&!workCapped&&failed.length===0&&lowUtilizationIterations>=10){
                     const now=Date.now();
                     const quietMs=now-Math.max(lastSpareCeilingRecovery,moneyFocusSpareXpResumeAfter);
                     const next=recoverSpareCeiling({current:moneyFocusSpareXpSafeCeiling,requested:moneyFocusSpareXpUtilization,quietMs});
@@ -897,6 +916,9 @@ export async function main(ns) {
                             topUp: { requested: moneyFocusTopUpRequested, scheduled: moneyFocusTopUpScheduled,
                                 targets: moneyFocusTopUpTargets },
                             activeXpTargets: Object.keys(nextXpCycleEnd).filter(n => nextXpCycleEnd[n] > start),
+                             hybrid:hybridEnabled&&hybridBudget?{...hybridAllocation,xpTarget:hybridXpTarget,
+                                 moneyRam:hybridBudget.money,xpRam:hybridBudget.xp,moneyTarget:hybridBudget.moneyTarget,
+                                 xpTargetRam:hybridBudget.xpTarget,capacity:hybridBudget.capacity}:null,
                             prepRegressions: targeting.reduce((total, t) => total + (t.prepRegressions || 0), 0)
                         };
                         writeBenchmark(ns,{...sampleFields,infrastructureSampleMs,
@@ -921,6 +943,8 @@ export async function main(ns) {
                 if (failed.length > 0)
                     keyUpdates += `\n > ${failed.length} servers failed to be scheduled (insufficient RAM?).`;
                 keyUpdates += `\n > Targeting: ${targeting.length} servers, Prepping: ${prepping.length + cantHackButPrepping.length}`;
+                if(hybridEnabled&&hybridAllocation)keyUpdates+=
+                    `\n > Hybrid money/XP budget: ${Math.round(hybridAllocation.fraction*100)}%/${100-Math.round(hybridAllocation.fraction*100)}%; XP target: ${hybridXpTarget??"waiting"}`;
                 if (xpOnly)
                     keyUpdates += targeting.length > 0 ? `\n > Grinding XP from ${targeting.map(s => s.name).join(", ")}` :
                         prepping.length > 0 ? `\n > Prepping to grind XP from ${prepping.map(s => s.name).join(", ")}` :
@@ -1220,7 +1244,10 @@ export async function main(ns) {
             return maxRam;
         }
         usedRam() { return this.ns.getServerUsedRam(this.name); }
-        ramAvailable(ignoreReservedRam = false) { return this.totalRam(ignoreReservedRam) - this.usedRam(); }
+        ramAvailable(ignoreReservedRam = false) {
+            const free=this.totalRam(ignoreReservedRam)-this.usedRam();
+            return free-(hybridMoneyPhase&&!ignoreReservedRam?(hybridBudget?.reservations.get(this.name)||0):0);
+        }
         growDelay() { return this.timeToWeaken() - this.timeToGrow() + cycleTimingDelay; }
         hackDelay() { return this.timeToWeaken() - this.timeToHack(); }
         timeToWeaken() { return this.ns.getWeakenTime(this.name); }
@@ -1233,7 +1260,9 @@ export async function main(ns) {
         const rootedServers = getAllServers().filter(server => server.hasRoot());
         const listOfServersFreeRam = rootedServers.map(s => s.ramAvailable()).filter(ram => ram > 1.6); // Servers that can't run a script don't count
         const totalMaxRam = rootedServers.map(s => s.totalRam()).reduce((a, b) => a + b, 0);
-        const totalFreeRam = Math.max(0, listOfServersFreeRam.reduce((a, b) => a + b, 0)); // Hack, free ram can be negative due to "pretending" reserved home ram doesn't exist. Clip to 0
+        const totalFreeRam = hybridMoneyPhase ?
+            rootedServers.reduce((sum,s)=>sum+Math.max(0,s.totalRam()-s.usedRam()),0) :
+            Math.max(0, listOfServersFreeRam.reduce((a, b) => a + b, 0)); // Hack, free ram can be negative due to "pretending" reserved home ram doesn't exist. Clip to 0
         return {
             listOfServersFreeRam: listOfServersFreeRam,
             totalMaxRam: totalMaxRam,
@@ -1818,6 +1847,74 @@ export async function main(ns) {
     /** A money batch must contain at least one hack thread without violating the configured steal cap. */
     function isViableMoneyTarget(server) {
         return server.shouldHack() && (!moneyFocus || server.percentageStolenPerHackThread() <= maxStealPercentage);
+    }
+
+    function prepareHybridAllocation(ns,targetingOrder){
+        hybridMoneyPhase=false;
+        const now=Date.now(),reset=benchmarkResetInfo;
+        const readFresh=file=>{
+            try{
+                const t=JSON.parse(ns.read(file)||"null");
+                return t&&t.nodeStart===reset?.lastNodeReset&&t.augStart===reset?.lastAugReset&&
+                    now>=t.ts&&now-t.ts<=180000?t:null;
+            }catch{return null;}
+        };
+        if(!hybridAllocation||now-hybridSampleAt>=30000){
+            const goal=readFresh(hybridCashGoalFile), urgent=readFresh("/Temp/hybrid-xp-demand.txt");
+            const victory=readFresh("/Temp/infrastructure-progression-goal.txt");
+            const stocks=Math.max(0,Number(goal?.stocks)||0);
+            const reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
+            let passivePerSecond=0;
+            try{
+                const income=ns.getMoneySources().sinceInstall;
+                const passive=["infiltration","darknet","hacknet","crime","work","corporation","gang","stock"];
+                const totals=Object.fromEntries(passive.map(k=>[k,Number(income[k])||0]));
+                if(hybridPassiveSample&&now>hybridSampleAt)
+                    passivePerSecond=passive.reduce((sum,k)=>sum+Math.max(0,totals[k]-hybridPassiveSample[k]),0)*1000/(now-hybridSampleAt);
+                hybridPassiveSample=totals;
+            }catch{}
+            hybridAllocation=hybridMoneyFraction({cash:ns.getServerMoneyAvailable("home"),stocks,
+                cashRequired:Math.max(Number(goal?.cashRequired)||0,Number(victory?.cashRequired)||0,
+                    reserve>0?reserve+stocks:0),
+                passivePerSecond,urgentXp:urgent?.urgentXp===true,previous:hybridAllocation?.fraction??null});
+            hybridSampleAt=now;
+        }
+        const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
+        hybridMoneyTargets=new Set();hybridXpTargets=new Set();
+        const hosts=getAllServers().filter(h=>h.hasRoot()).map(h=>{
+            let money=0,xp=0;
+            for(const p of processList(ns,h.name)){
+                const kind=classifyInfrastructureWorker(p);
+                const cost=costs[String(p.filename).split("/").pop()]||0;
+                if(kind==="money"){money+=cost*p.threads;hybridMoneyTargets.add(p.args[0]);}
+                if(kind==="xp"){xp+=cost*p.threads;hybridXpTargets.add(p.args[0]);}
+            }
+            return {name:h.name,capacity:h.totalRam(),used:h.usedRam(),money,xp};
+        });
+        const bestMoney=targetingOrder.find(t=>t.hasRoot()&&t.canHack()&&isViableMoneyTarget(t));
+        const candidates=getXPFarmTargetsByExp().filter(t=>t.hasRoot()&&t.name!==bestMoney?.name&&!hybridMoneyTargets.has(t.name));
+        // Keep the XP target stable while workers are alive. Never weaken a live HWGW target.
+        const target=candidates.find(t=>t.name===hybridXpTarget)||
+            candidates.find(t=>hybridXpTargets.has(t.name))||candidates[0];
+        hybridXpTarget=target?.name??null;
+        if(target)hybridXpTargets.add(target.name);
+        hybridBudget=hybridRamBudget({hosts,moneyFraction:hybridAllocation.fraction,hasXpTarget:!!target});
+        hybridMoneyPhase=true;
+    }
+    async function farmHybridXp(ns){
+        if(!hybridXpTarget||!hybridBudget||Date.now()-hybridLastXpLaunch<5000)return;
+        const target=getServerByName(hybridXpTarget);
+        if(!target||!target.hasRoot()||!target.canHack()||await target.isTargeting(false)||await target.isPrepping(false))return;
+        const weak=getTool("weak");
+        // After money scheduling, borrow any idle RAM above 5% headroom. Active money
+        // batches are never killed; extra XP naturally drains when the money budget rises.
+        const free=getAllServers().filter(s=>s.hasRoot()).reduce((n,s)=>n+Math.max(0,s.ramAvailable()),0);
+        const threads=Math.min(weak.getMaxThreads(true),Math.floor(Math.max(0,free-hybridBudget.capacity*.05)/weak.cost));
+        if(threads<=0||threads*weak.cost<Math.max(weak.cost,hybridBudget.capacity*.005))return;
+        hybridLastXpLaunch=Date.now();
+        const start=Date.now()+queueDelay;
+        await arbitraryExecution(ns,weak,threads,[target.name,start,target.timeToWeaken(),"weakenForXp",
+            ...getFlagsArgs("weak",target.name,false,true)],null,true,true);
     }
 
     /** Fill genuinely spare money-focus RAM with weaken-only XP without changing target money or security. */
