@@ -49,7 +49,7 @@ export function estimateMarginalAug({name,price,totalCost,batchCost,budget,rate,
     return {name,extraCost,gap,fundingMs,repEtaMs,waitMs,freshPrice,premium,afterResetMs};
 }
 export function evaluateEconomicReset({eligible,ageMs,ready,gain,candidates=[],companyMilestone=null,favorMilestone=null,
-    nextActiveEtaMs=null,queued=0}){
+    nextActiveEtaMs=null,queued=0,allowNearWait=true}){
     const recoveryMs=Math.min(30*minute,Math.max(5*minute,ageMs/6));
     const known=candidates.filter(c=>Number.isFinite(c.waitMs)).sort((a,b)=>a.waitMs-b.waitMs);
     const next=known[0]??null;
@@ -60,12 +60,12 @@ export function evaluateEconomicReset({eligible,ageMs,ready,gain,candidates=[],c
     if(ageMs<5*minute)return {...out,reason:"minimum recovery window"};
     // Briefly collect an imminent useful aug, but never let that rolling grace
     // keep an old cycle alive indefinitely.
-    if(next&&next.waitMs>0&&next.waitMs<=5*minute&&ageMs<60*minute)
+    if(allowNearWait&&next&&next.waitMs>0&&next.waitMs<=5*minute&&ageMs<60*minute)
         return {...out,waitNear:true,reason:"another useful augmentation within five minutes"};
     if(next&&next.waitMs>0&&next.afterResetMs!==null&&
         next.waitMs>=1.25*(recoveryMs+next.afterResetMs))
         return {...out,install:true,reason:"next augmentation cheaper in wall-clock time after reset"};
-    if(milestone&&ageMs>=10*minute&&(!next||next.waitMs>=5*minute)&&
+    if(milestone&&ageMs>=10*minute&&(!allowNearWait||!next||next.waitMs>=5*minute)&&
         (gain>=1.03||ready>=2||favorMilestone))
         return {...out,install:true,reason:companyMilestone?"bank completed company unlock and useful augmentations":"bank donation favour and useful augmentations"};
     const wait=next?.waitMs??nextActiveEtaMs;
