@@ -2952,6 +2952,7 @@ async function evaluateCurrentReset(ns,reset,status,idleStatus){
     }
     try{ns.write(file,JSON.stringify(observation),"w");}catch{}
     const rate=Number.isFinite(observation.rate)&&now-observation.rateAt<=300000?observation.rate:null;
+    if(!names.length)return {...evaluateEconomicReset(input),netMoneyRate:rate};
     const planned=new Set(purchaseableAugs.map(a=>a.name)),available=new Set([...ownedAugmentations,...planned]);
     const remaining=Object.values(augmentationData).filter(a=>a.name!==strNF&&!a.name.startsWith("SoA - ")&&
         !a.owned&&!planned.has(a.name)&&isPurchaseTargetAug(a)&&a.prereqs.every(p=>available.has(p)));
@@ -2986,6 +2987,7 @@ async function evaluateCurrentReset(ns,reset,status,idleStatus){
             const repEtaMs=gap===0||donationNow?0:repRate>0?1000*gap/repRate:null;
             if(repEtaMs===null)continue;
             const sorted=normalizePurchaseOrderPrereqs(ns,[...purchaseableAugs,aug],"economic marginal candidate");
+            if(!sorted.includes(aug)||sorted.length!==purchaseableAugs.length+1)continue;
             const [,repCost,augCost]=computeCosts(sorted);
             // computeCosts chooses the real best joined supplier. Do not claim an
             // instant donation when the chosen provider is not donation eligible.
@@ -3010,7 +3012,15 @@ async function evaluateCurrentReset(ns,reset,status,idleStatus){
         if(best)candidates.push(best);
     }
     const nextActiveEtaMs=targets.length?Math.min(...targets.map(t=>Number(t.etaMs))):null;
-    const plan=evaluateEconomicReset({...input,candidates,companyMilestone,favorMilestone,nextActiveEtaMs});
+    let plan=evaluateEconomicReset({...input,candidates,companyMilestone,favorMilestone,nextActiveEtaMs});
+    // One fixed grace per augmentation cycle, not a rolling five-minute delay
+    // whenever a different target becomes close.
+    if(plan.waitNear){
+        observation.nearGraceDeadline??=now+300000;
+        try{ns.write(file,JSON.stringify(observation),"w");}catch{}
+        if(now>=observation.nearGraceDeadline)
+            plan=evaluateEconomicReset({...input,candidates,companyMilestone,favorMilestone,nextActiveEtaMs,allowNearWait:false});
+    }
     // Keep the prior conservative adaptive fallback for non-economic cases, but
     // never let it veto an explicit economic decision.
     const fallback=adaptiveResetDecision({...input,nextEtaMs:nextActiveEtaMs});
