@@ -84,7 +84,7 @@ export async function main(ns) {
         const reset = ns.getResetInfo();
         karmaSample = {host:ns.getHostname(),pid:ns.pid,nodeStart:reset.lastNodeReset,
             augStart:reset.lastAugReset,startedAt:Date.now(),opened:0,natural:0,phishing:0,
-            naturalKarma:0,phishingKarma:0,unknownKarma:0,unreportedKarmaCaches:0};
+            naturalKarma:0,phishingKarma:0,unreportedKarmaCaches:0};
     } catch {} // Telemetry must never prevent exploration.
 
     while (true) {
@@ -1075,8 +1075,8 @@ async function publishKarmaSample(ns) {
         let depth = null, difficulty = null;
         try {
             const details = ns.dnet.getServerDetails(host);
-            if (Number.isFinite(details.depth)) depth = details.depth;
-            if (Number.isFinite(details.difficulty)) difficulty = details.difficulty;
+            if (details.isOnline && Number.isFinite(details.depth)) depth = details.depth;
+            if (details.isOnline && Number.isFinite(details.difficulty)) difficulty = details.difficulty;
         } catch {}
         const report = {...karmaSample,ts:now,depth,difficulty,phishingThreads:threads(PHISHING_FILE),
             sharingThreads:threads(SHARE_FILE),karmaLoss:loss,elapsedMs:Math.max(1,now-karmaSample.startedAt)};
