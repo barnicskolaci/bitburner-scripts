@@ -491,6 +491,22 @@ export async function main(ns) {
         const output = buildAugmentationStatus();
         if (installStatus) output.install_status = installStatus;
         ns.write(output_file, JSON.stringify(output, undefined, 2), "w");
+        if(options['manage-installs']){
+            try{
+                const planned=new Set(purchaseableAugs.map(a=>a.name));
+                const available=new Set([...ownedAugmentations,...planned]);
+                const candidates=Object.values(augmentationData).filter(a=>a.name!==strNF&&!a.owned&&
+                    !planned.has(a.name)&&isPurchaseTargetAug(a)&&a.prereqs.every(p=>available.has(p))&&
+                    a.joinedFactionsWithAug().length>0);
+                const ready=candidates.filter(a=>a.canAfford()||a.canAffordWithDonation());
+                const next=(ready.length?ready:candidates).map(a=>a.price+(a.canAffordWithDonation()&&!a.canAfford()?getReqDonationForAug(a):0))
+                    .filter(c=>Number.isFinite(c)&&c>0).sort((a,b)=>a-b)[0]??0;
+                const batch=output.total_aug_cost+output.total_rep_cost;
+                ns.write("/Temp/hybrid-cash-goal.txt",JSON.stringify({ts:Date.now(),nodeStart:resetInfo.lastNodeReset,
+                    augStart:resetInfo.lastAugReset,stocks:Math.max(0,stockValue),cashRequired:Math.max(0,batch+next+getReservedCash()),
+                    batch,next,reason:ready.length?"cash-ready-augmentation":candidates.length?"upcoming-augmentation":"current-batch"}),"w");
+            }catch{}
+        }
         if (options['manage-installs']) {
             try {
                 const now = Date.now();
