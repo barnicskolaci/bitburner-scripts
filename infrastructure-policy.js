@@ -338,5 +338,12 @@ export function hybridRamBudget({hosts,moneyFraction,hasXpTarget=true,utilizatio
         const amount=Math.min(withheld,Math.max(0,h.capacity-h.used));
         if(amount>0){reservations.set(h.name,amount);withheld-=amount;}
     }
-    return {capacity,money,xp,free,budget,moneyTarget,xpTarget,moneyAllowance,reservations};
+    const allowances=new Map(hosts.map(h=>[h.name,Math.max(0,h.capacity-h.used-(reservations.get(h.name)||0))]));
+    return {capacity,money,xp,free,budget,moneyTarget,xpTarget,moneyAllowance,reservations,allowances};
+}
+export function hybridXpAllowance({free,capacity,xp,xpTarget,moneyAfter,moneyTarget,moneyDemand}){
+    const idle=Math.max(0,free-capacity*.05);
+    // Do not repeatedly lend RAM that a blocked money pipeline is waiting to claim.
+    const canLend=!moneyDemand||moneyAfter>=moneyTarget*.95;
+    return canLend?idle:Math.min(idle,Math.max(0,xpTarget-xp));
 }
