@@ -68,6 +68,8 @@ export function benchmarkGate(r) {
         case "daedalus_eligibility_evaluation": return {ms:120000,key:[r.action,r.installed,r.required,r.skillReady,r.cashReady,r.worthReady]};
         case "daedalus_victory_evaluation": return {ms:120000,key:[r.ready,r.queued,r.targetRep]};
         case "company_reset_evaluation": return {ms:120000,key:[r.company,r.faction,r.decision,r.reason]};
+        case "adaptive_reset_evaluation": return {ms:120000,key:[r.batch??"economic",r.install,r.waitNear,r.reason,r.ready,r.queued,
+            r.companyMilestone?.company,r.favorMilestone?.faction,r.next?.name]};
         case "favor_reset_evaluation": return {ms:120000,key:[r.decision,r.reason,r.threshold]};
         case "spending_snapshot": return {ms:120000,key:[r.have4sApi,r.haveTixApi,r.homePriorityTarget,r.hacknetEnabled,r.hackingInvestmentEnabled]};
         case "faction_idle": return {ms:120000,key:[r.reason,normalizedReason(r.detail)]};
