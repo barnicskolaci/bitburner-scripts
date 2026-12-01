@@ -329,6 +329,22 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         if (shockChance[i] < options['shock-recovery'])
             return shockRecoveryTask(sleeve, i, `there is a ${(options['shock-recovery'] * 100).toFixed(1)}% chance (--shock-recovery) of picking this task every minute until fully recovered.`);
     }
+    // In BN10, meet the short Syndicate karma gate in parallel with the player's gym/infiltration work.
+    // Preserve synchronization, shock policy and explicit crime overrides; release immediately at -90.
+    if (resetInfo.currentNode === 10 && !playerInfo.factions.includes("The Syndicate") &&
+        !playerInfo.jobs?.CIA && !playerInfo.jobs?.NSA && !options.crime &&
+        ns.heart.break() > -90 && 4 in ownedSourceFiles) {
+        const choices = [];
+        for (const crime of ["Mug", "Homicide"]) {
+            const chance = await calculateCrimeChance(ns, sleeve, crime);
+            const stats = cachedCrimeStats[crime];
+            if (stats?.time > 0 && Number.isFinite(chance))
+                choices.push({crime, rate: Math.abs(stats.karma || 0) * chance / stats.time});
+        }
+        const best = choices.sort((a,b) => b.rate-a.rate)[0];
+        if (best?.rate > 0)
+            return await crimeTask(ns, best.crime, i, sleeve, "Syndicate invitation requires -90 player karma");
+    }
     // Train if our sleeve's physical stats aren't where we want them
     if (canTrain) {
         const univClasses = {
