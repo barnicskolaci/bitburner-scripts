@@ -23,6 +23,7 @@ const argsSchema = [
     ['interval', 10000], // Update interval (in milliseconds) when running continuously
     ['min-ram-exponent', 5], // the minimum amount of ram to purchase
     ['roi-gate', false], // Enabled by daemon for ordinary hacking nodes.
+    ['income-cap', 0], // Strict per-purchase cap based on current-cycle earned income; bypasses speculative ROI gates.
     ['utilization-trigger', 0.80], // the percentage utilization that will trigger an attempted purchase
     ['absolute-reserve', null], // Set to reserve a fixed amount of money. Defaults to the contents of reserve.txt on home
     ['reserve-percent', 0.9], // Set to reserve a percentage of home money
@@ -104,6 +105,57 @@ export async function main(ns) {
     } while (keepRunning);
 }
 
+// Buy the largest real RAM increment under the explicit income cap, without
+// waiting for scheduler utilisation, home-relative sizing, or measured payback.
+async function buyWithinIncomeCap(ns) {
+    const cap=Number(options['income-cap']);
+    benchmarkHostDecision.incomeCap=cap;
+    benchmarkHostDecision.policy="income-fraction";
+    if(!await claimInfrastructurePurchase(ns))
+        return setStatus(ns,"INFO: Another infrastructure purchase is in progress.");
+    try {
+        const inventory=await getNsDataThroughFile(ns,`(() => {
+            const hosts=ns.cloud.getServerNames(), limit=ns.cloud.getServerLimit();
+            const ramLimit=ns.cloud.getRamLimit();
+            const upgrading=hosts.length>=limit;
+            const host=upgrading?hosts.sort((a,b)=>ns.getServerMaxRam(a)-ns.getServerMaxRam(b))[0]:null;
+            const current=host?ns.getServerMaxRam(host):0;
+            const offers=[];
+            if(limit>0)for(let ram=2;ram<=ramLimit;ram*=2){
+                if(ram<=current)continue;
+                const cost=upgrading?ns.cloud.getServerUpgradeCost(host,ram):ns.cloud.getServerCost(ram);
+                if(Number.isFinite(cost)&&cost>0)offers.push({ram,cost,addedRam:ram-current});
+            }
+            return {host,upgrading,offers};
+        })()`,"/Temp/cloud-income-quotes.txt");
+        const cash=ns.getServerMoneyAvailable("home");
+        const reserve=Math.max(absReservedMoney||0,Number(ns.read("reserve.txt"))||0);
+        let chosen=null,roi=null;
+        for(const offer of inventory.offers.sort((a,b)=>b.addedRam-a.addedRam||a.cost-b.cost)){
+            roi=checkInfrastructure(ns,{kind:"cloud",...offer,cash,reserve,incomeCap:cap});
+            Object.assign(benchmarkHostDecision,{roi,candidateCost:offer.cost,addedRam:offer.addedRam,cash});
+            if(roi.allow){chosen=offer;break;}
+            if(roi.reason==="reset-imminent")break;
+        }
+        if(!chosen)return setStatus(ns,"INFO: Income-cap cloud purchase deferred: "+(roi?.reason??"no-valid-increment"));
+        const {ram,cost,addedRam}=chosen;
+        // Recheck current protected cash and reset state directly before the purchase.
+        roi=checkInfrastructure(ns,{kind:"cloud",cost,addedRam,cash:ns.getServerMoneyAvailable("home"),
+            reserve:Math.max(reserve,Number(ns.read("reserve.txt"))||0),incomeCap:cap});
+        if(!roi.allow)return setStatus(ns,"INFO: Income-cap cloud recheck: "+roi.reason);
+        const server=inventory.upgrading?
+            (await getNsDataThroughFile(ns,"ns.cloud.upgradeServer(ns.args[0],ns.args[1])",null,[inventory.host,ram])?inventory.host:""):
+            await getNsDataThroughFile(ns,"ns.cloud.purchaseServer(ns.args[0],ns.args[1])",null,[purchasedServerName,ram]);
+        if(!server)return setStatus(ns,"INFO: Income-cap cloud purchase failed.");
+        try{await refreshCloudSpending(ns,getNsDataThroughFile);}catch{}
+        await markInfrastructurePurchase(ns,"cloud",cost,roi);
+        Object.assign(benchmarkHostDecision,{purchased:true,server,ram,cost,addedRam,upgrade:inventory.upgrading,reason:roi.reason});
+        writeBenchmark(ns,{event:"cloud_server_purchase",server,ram,cost,addedRam,upgrade:inventory.upgrading,
+            incomeCap:cap,reason:roi.reason},"host-manager",ns.getResetInfo());
+        log(ns,`SUCCESS: ${inventory.upgrading?"Upgraded":"Purchased"} ${server} to ${formatRam(ram)} for ${formatMoney(cost)} (income cap ${formatMoney(cap)}).`,true,"success");
+    } finally { releaseInfrastructurePurchase(ns); }
+}
+
 // Logging system to only print a log if it is different from the last log printed.
 let lastStatus = "";
 let benchmarkHostDecision = {};
@@ -115,6 +167,7 @@ function setStatus(ns, logMessage) {
 /** @param {NS} ns
   * Attempts to buy a server at or better than your home machine. **/
 async function tryToBuyBestServerPossible(ns) {
+    if (Number(options['income-cap'])>0) return await buyWithinIncomeCap(ns);
     // Scan the set of all servers on the network that we own (or rooted) to get a sense of current RAM utilization
     let rootedServers = await getNsDataThroughFile(ns, 'scanAllServers(ns).filter(s => ns.hasRootAccess(s))', '/Temp/rooted-servers.txt');
     // Gether the list of all purchased servers.
