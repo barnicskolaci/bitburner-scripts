@@ -10,6 +10,7 @@ const argsSchema = [
     ['max-spend', Number.MAX_VALUE], // The maximum amount of money to spend on upgrades
     ['toast', false], // Set to true to toast purchases
     ['reserve', null], // Reserve this much cash (defaults to contents of reserve.txt if not specified)
+    ['max-upgrades-per-run', 1], // Bounded batch for periodically scheduled ROI purchases.
     ['calibrated-roi', false], // Enabled by daemon for ordinary routes only.
     ['hash-servers', false],
     ['node-money-multiplier', 1],
@@ -40,7 +41,9 @@ export async function main(ns) {
     setStatus(ns, `Starting hacknet-upgrade-manager with purchase payoff time limit of ${formatDuration(maxPayoffTime * 1000)} and ` +
         (maxSpend == Number.MAX_VALUE ? 'no spending limit' : `a spend limit of ${formatMoney(maxSpend)}`) +
         `. Current fleet: ${ns.hacknet.numNodes()} nodes...`);
+    let purchases=0;
     do {
+        if(!(maxSpend>0))break;
         try {
             const moneySpent = upgradeHacknet(ns, maxSpend, maxPayoffTime, options);
             // Using this method, we cannot know for sure that we don't have hacknet servers until we have purchased one
@@ -51,13 +54,15 @@ export async function main(ns) {
                 break; // Hack, but we return a non-number (false) when we've bought all we can for the current config
             }
             maxSpend -= moneySpent;
+            if(!continuous&&!(moneySpent>0))break;
+            if(moneySpent>0)purchases++;
         }
         catch (err) {
             setStatus(ns, `WARNING: hacknet-upgrade-manager.js Caught (and suppressed) an unexpected error in the main loop:\n` +
                 (typeof err === 'string' ? err : err.message || JSON.stringify(err)), false, 'warning');
         }
         if (continuous) await ns.sleep(interval);
-    } while (continuous);
+    } while (continuous || (options['calibrated-roi'] && purchases<Math.max(1,Math.min(64,Number(options['max-upgrades-per-run'])||1))));
 }
 
 let lastUpgradeLog = "";
