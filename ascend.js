@@ -107,7 +107,7 @@ export async function main(ns) {
     const spendOnHomeRam = async () => {
         log(ns, 'Try Upgrade Home RAM...', true, 'info');
         pid = ns.run(getFilePath('Tasks/ram-manager.js'), 1, '--reserve', '0', '--budget',
-            options['spend-all-before-install'] ? '1' : '0.8');
+            options['spend-all-before-install'] ? '1' : '0.8', ...(reset.currentNode===10?['--roi-gate',true]:[]));
         await waitForProcessToComplete(ns, pid, true); // Wait for the script to shut down, indicating it has bought all it can.
     };
     if (options['prioritize-home-ram']&&!managed) await spendOnHomeRam();
