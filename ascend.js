@@ -61,7 +61,7 @@ export async function main(ns) {
         exclusions={augs:parsed.augs??[],factions:parsed.factions??[]};
     } catch(e) { exclusionsValid=false; log(ns,"WARNING: Invalid final sweep exclusions: "+String(e),true,"warning"); }
     const allowFinalNf=installing && reset.currentNode!==8 && !options['cashroot-only'] &&
-        exclusionsValid && !exclusions.augs.includes(nfName);
+        exclusionsValid && !options['disable-reset-sweep'] && !exclusions.augs.includes(nfName);
     const uniqueSweepExclusions=JSON.stringify({...exclusions,augs:[...new Set([...exclusions.augs,nfName])]});
     // Kill every script except this one, since it can interfere with out spending
     let pid = await runCommand(ns, `ns.ps().filter(s => s.filename != ns.args[0]).forEach(s => ns.kill(s.pid));`,
@@ -284,7 +284,7 @@ export async function main(ns) {
     // No new reputation grind, donations, speculative purchases, or reset trigger.
     if (allowFinalNf) {
         try {
-            const stopPid=await runCommand(ns, `ns.ps().filter(s=>s.filename!==ns.args[0]).forEach(s=>ns.kill(s.pid))`,
+            const stopPid=await runCommand(ns, `ns.ps().filter(s=>s.pid!==ns.pid&&s.filename!==ns.args[0]).forEach(s=>ns.kill(s.pid))`,
                 '/Temp/final-neuroflux-stop-spenders.js',[ns.getScriptName()]);
             await waitForProcessToComplete(ns,stopPid,true);
             const result=await getNsDataThroughFile(ns, `(${finalNeuroFluxSweep.toString()})(ns,JSON.parse(ns.args[0]))`,
@@ -326,28 +326,31 @@ export async function main(ns) {
 
 // Runs in one RAM-dodged helper: read actual game values after every successful purchase.
 function finalNeuroFluxSweep(ns, excludedFactions) {
-    const name="NeuroFlux Governor", s=ns.singularity, cashBefore=ns.getPlayer().money;
-    const providers=ns.getPlayer().factions.filter(f=>!excludedFactions.includes(f)&&s.getAugmentationsFromFaction(f).includes(name));
+    const name="NeuroFlux Governor", cashBefore=ns.getPlayer().money;
+    const providers=ns.getPlayer().factions.filter(f=>{
+        if(excludedFactions.includes(f))return false;
+        try{return ns.singularity.getAugmentationsFromFaction(f).includes(name);}catch{return false;}
+    });
     let bought=0, spent=0, reason="no-joined-provider", nextPrice=null, nextRep=null, bestRep=null;
     const failed=new Set();
     while(providers.length){
-        nextPrice=s.getAugmentationPrice(name);nextRep=s.getAugmentationRepReq(name);
+        nextPrice=ns.singularity.getAugmentationPrice(name);nextRep=ns.singularity.getAugmentationRepReq(name);
         const cash=ns.getPlayer().money;
         if(!Number.isFinite(nextPrice)||nextPrice<=0||!Number.isFinite(nextRep)){reason="invalid-quote";break;}
         if(nextPrice>cash){reason="cash";break;}
-        const ranked=providers.map(f=>({f,rep:s.getFactionRep(f)})).sort((a,b)=>b.rep-a.rep);
+        const ranked=providers.map(f=>({f,rep:ns.singularity.getFactionRep(f)})).sort((a,b)=>b.rep-a.rep);
         bestRep=ranked[0].rep;
         const eligible=ranked.filter(p=>p.rep>=nextRep&&!failed.has(p.f));
         if(!eligible.length){reason=bestRep<nextRep?"reputation":"purchase-rejected";break;}
         let ok=false;
         for(const p of eligible){
-            try{if(s.purchaseAugmentation(p.f,name)){ok=true;break;}}catch{}
+            try{if(ns.singularity.purchaseAugmentation(p.f,name)){ok=true;break;}}catch{}
             failed.add(p.f);
         }
         if(!ok){reason="purchase-rejected";break;}
         bought++;spent+=nextPrice;
         // Prevent runaway retries if a game/mod reports success without advancing the price or requirement.
-        if(ns.getPlayer().money>=cash&&s.getAugmentationRepReq(name)<=nextRep){reason="no-purchase-progress";break;}
+        if(ns.getPlayer().money>=cash&&ns.singularity.getAugmentationRepReq(name)<=nextRep){reason="no-purchase-progress";break;}
         failed.clear();
     }
     return {bought,spent,cashBefore,cashAfter:ns.getPlayer().money,reason,nextPrice,nextRep,bestRep};
