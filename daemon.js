@@ -340,7 +340,7 @@ export async function main(ns) {
     /** Returns the amount of money we should currently be reserving. Dynamically adapts to save money for a couple of big purchases on the horizon
      * @param {NS} ns
      * @returns {number} */
-    function reservedMoney(ns) {
+    function reservedMoney(ns, includeHomePriority = true) {
         let shouldReserve = Number(ns.read("reserve.txt") || 0);
         let playerMoney = getPlayerMoney(ns);
         // Conserve money if we get close to affording the last hack tool
@@ -353,6 +353,14 @@ export async function main(ns) {
         // Conserve money if we're in BN10 and nearing the cost of the last last sleeve
         if (bitNodeN == 10 && playerMoney >= 10e15) // 10q - 10% the cost of the last sleeve
             shouldReserve = 100e15; // 100q, the cost of the 6th sleeve from The Covenant
+        if(includeHomePriority){
+            try{
+                const p=JSON.parse(ns.read("/Temp/home-ram-priority.txt")||"null");
+                if(p?.homeRam===ns.getServerMaxRam("home")&&Date.now()-p.updated>=0&&Date.now()-p.updated<120000&&
+                    Number.isFinite(p.cost)&&p.cost>0)
+                    shouldReserve=Math.max(shouldReserve,Number(p.reserve)||0)+p.cost;
+            }catch{}
+        }
         return shouldReserve;
     }
 
@@ -641,7 +649,7 @@ export async function main(ns) {
             if (hasSingularityAccess()) args.push("--singularity-confirmed");
             if (!options['late-company-work']) args.push("--no-company-work");
             if (![3,6,7,8,10].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
-            if (!options['late-netburners']) args.push("--skip", "Netburners");
+            if (!options['late-netburners'] && !_cachedPlayerInfo?.factions?.includes("Netburners")) args.push("--skip", "Netburners");
             if (options['cashroot-priority'] || options['bn3-first-install']) args.push("--first", "Sector-12");
             if (options['disable-bladeburner']) args.push("--no-bladeburner-check");
             if (options['cross-city-background-training'] && !options['disable-cross-city-background-training'])
@@ -932,14 +940,15 @@ export async function main(ns) {
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
                     const bn3Bootstrap = bitNodeN == 3;
-                    const priority = ![3, 8, 10].includes(bitNodeN) &&
+                    const priority = ![3, 8].includes(bitNodeN) &&
+                        (bitNodeN!==10||have4sApi) &&
                         ns.getServerMaxRam("home") < priorityHomeRam;
 
                     return [
                         '--budget', bn3Bootstrap || priority ? 1 : 0.5,
                         '--reserve', bn3Bootstrap ? 0 : priority ?
                             Number(ns.read("reserve.txt") || 0) :
-                            reservedMoney(ns),
+                            reservedMoney(ns,false),
                         '--priority-target',
                             priority ? priorityHomeRam : 0,
                         '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi,
