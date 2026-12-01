@@ -7,7 +7,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
@@ -116,6 +116,7 @@ export async function main(ns) {
     let maxPreppingAtMaxTargets = 3; // The max servers we can prep when we're at our current max targets and have spare RAM
     // Allows some home ram to be reserved for ad-hoc terminal script running and when home is explicitly set as the "preferred server" for starting a helper
     let homeReservedRam = 0; // (Set in command line args)
+    let homeSharePendingRam = 0;
 
     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
@@ -560,6 +561,15 @@ export async function main(ns) {
                 await getPlayerInfo(ns); // Force an update of _cachedPlayerInfo               
                 // For early players, change behaviour slightly
                 const homeRam = homeServer.totalRam(true);
+                // Only unfilled sharing capacity is reserved; running share workers already consume RAM.
+                homeSharePendingRam=0;
+                if(daemonHost==="home"){
+                    try{
+                        const lease=JSON.parse(ns.read(homeShareLeaseFile)||"null");
+                        const target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");
+                        homeSharePendingRam=pendingHomeShareRam(lease,target,Date.now());
+                    }catch{}
+                }
                 stockPositions=options['disable-stock-influence']||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
                     []:parseStockPositions(ns.read(stockPositionFile));
                 stockBoosts=new Map();stockDirections=new Map();
@@ -1206,7 +1216,7 @@ export async function main(ns) {
             // Complete HACK: but for most planning purposes, we want to pretend home has less ram to leave room for temp scripts to run
             if (!ignoreReservedRam && (this.name == "home" ||
                 (this.name == backupServerName && dictServerMaxRam["home"] <= 16))) // Double-hack: When home RAM sucks (start of BN 1.1) reserve a server for helpers.
-                maxRam = Math.max(0, maxRam - homeReservedRam);
+                maxRam = Math.max(0, maxRam - homeReservedRam - (this.name==="home"?homeSharePendingRam:0));
             return maxRam;
         }
         usedRam() { return this.ns.getServerUsedRam(this.name); }
