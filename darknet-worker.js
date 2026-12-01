@@ -9,6 +9,9 @@ const PHISHING_FILE = "darknet-phishing.js";
 const SHARE_FILE = "share-home-worker.js";
 const REP_TARGET_FILE = "/Temp/work-for-factions-rep-target.txt";
 const RESOURCE_VERSION = "--resource-v1";
+const KARMA_VERSION = "--karma-v1";
+const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
+let karmaSample = null, lastCacheSweep = 0, lastKarmaPublish = 0, reportedKarma = 0;
 let lastResourceSignature = "";
 let lastResourceCheck = 0;
 function hasDirectRepDemand(t,now) {
@@ -76,6 +79,13 @@ export async function main(ns) {
     const script = ns.getScriptName();
     const interval = Math.max(1000, Number(options.interval) || 15000);
     const maxAttempts = Math.max(1, Number(options["max-attempts-per-host"]) || 160);
+    // One cumulative counter per worker lifetime; the home collector differences snapshots.
+    try {
+        const reset = ns.getResetInfo();
+        karmaSample = {host:ns.getHostname(),pid:ns.pid,nodeStart:reset.lastNodeReset,
+            augStart:reset.lastAugReset,startedAt:Date.now(),opened:0,natural:0,phishing:0,
+            naturalKarma:0,phishingKarma:0,unknownKarma:0,unreportedKarmaCaches:0};
+    } catch {} // Telemetry must never prevent exploration.
 
     while (true) {
         try {
@@ -101,6 +111,7 @@ function parseOptions(args) {
         "disable-phishing": false,
         "dedicated-phishing": false,
         "resource-v1": false,
+        "karma-v1": false,
         "verbose-terminal": false,
         "self-test": false,
         help: false,
@@ -130,6 +141,8 @@ async function crawlNeighbors(ns, script, origin, interval, maxAttempts, verbose
     if (recordDarknetTopology(ns, host, neighbors)) await syncDarknetCacheFile(ns, TOPOLOGY_FILE, origin);
 
     for (const target of neighbors) {
+        // Long authentication passes must not indefinitely delay already available cache rewards.
+        if (Date.now() - lastCacheSweep >= 15000) await openLocalCaches(ns);
         let details;
         try {
             details = getDarknetServerDetails(ns, target);
@@ -562,7 +575,9 @@ async function spreadToNeighbor(ns, script, target, password, interval, verboseT
         if (!session.success) return;
         const existing=ns.ps(target).filter(p=>p.filename===script||p.filename.endsWith("/"+script));
         // preventDuplicates compares arguments as well as filenames; do not launch another crawler from a different parent.
-        if(existing.some(p=>!managedResources||p.args.includes(RESOURCE_VERSION)||!p.args.includes("--dedicated-phishing")))return;
+        // Roll out this version to existing crawlers, but never replace a current crawler.
+        if(existing.some(p=>p.args.includes(KARMA_VERSION) &&
+            (!managedResources||p.args.includes(RESOURCE_VERSION)||!p.args.includes("--dedicated-phishing"))))return;
         const requiredRam = ns.getScriptRam(script, ns.getHostname());
         const maxRam = ns.getServerMaxRam(target);
         const reclaimable=existing.reduce((sum,p)=>sum+p.threads*ns.getScriptRam(p.filename,target),0);
@@ -584,7 +599,7 @@ async function spreadToNeighbor(ns, script, target, password, interval, verboseT
         if (ns.fileExists(STATE_FILE, ns.getHostname())) await ns.scp(STATE_FILE, target, ns.getHostname());
         if (ns.fileExists(TOPOLOGY_FILE, ns.getHostname())) await ns.scp(TOPOLOGY_FILE, target, ns.getHostname());
         await launchStormHelperIfPossible(ns, target, verboseTerminal);
-        const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing"];
+        const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing", KARMA_VERSION];
         if(managedResources)args.push(RESOURCE_VERSION);
         if (verboseTerminal) args.push("--verbose-terminal");
         for(const process of existing)ns.kill(process.pid);
@@ -1036,16 +1051,57 @@ function parseExpression(input) {
     return parseAddSub();
 }
 
+function recordCacheKarma(sample, file, result) {
+    if (!sample || !result?.success) return;
+    const phishing = file.endsWith(".d.cache");
+    sample.opened++;
+    sample[phishing ? "phishing" : "natural"]++;
+    if (!Number.isFinite(result.karmaLoss) || result.karmaLoss > 0) {
+        sample.unreportedKarmaCaches++;
+        return;
+    }
+    sample[phishing ? "phishingKarma" : "naturalKarma"] += -result.karmaLoss;
+}
+
+async function publishKarmaSample(ns) {
+    if (!karmaSample) return;
+    const now = Date.now(), loss = karmaSample.phishingKarma + karmaSample.naturalKarma;
+    const firstReward = reportedKarma === 0 && loss > 0;
+    if (lastKarmaPublish && now-lastKarmaPublish < (firstReward ? 15000 : 120000)) return;
+    lastKarmaPublish = now; // Also throttle retries if a remote transfer is blocked.
+    try {
+        const host = karmaSample.host, procs = ns.ps(host);
+        const threads = name => procs.filter(p=>p.filename===name).reduce((sum,p)=>sum+p.threads,0);
+        let depth = null, difficulty = null;
+        try {
+            const details = ns.dnet.getServerDetails(host);
+            if (Number.isFinite(details.depth)) depth = details.depth;
+            if (Number.isFinite(details.difficulty)) difficulty = details.difficulty;
+        } catch {}
+        const report = {...karmaSample,ts:now,depth,difficulty,phishingThreads:threads(PHISHING_FILE),
+            sharingThreads:threads(SHARE_FILE),karmaLoss:loss,elapsedMs:Math.max(1,now-karmaSample.startedAt)};
+        const file = KARMA_PREFIX + karmaSample.augStart + "-" + karmaSample.pid + "-" + karmaSample.startedAt + ".txt";
+        await ns.write(file,JSON.stringify(report),"w");
+        if (host==="home" || await ns.scp(file,"home",host)) reportedKarma=loss;
+    } catch {} // Keep cumulative counters and retry later; no effect on exploration.
+}
+
 async function openLocalCaches(ns) {
+    lastCacheSweep = Date.now();
     const host = ns.getHostname();
     for (const file of ns.ls(host, ".cache")) {
+        if (!file.endsWith(".cache")) continue;
         try {
             const result = ns.dnet.openCache(file, true);
-            if (result.success) ns.print(`SUCCESS: Opened darknet cache ${file} on ${host}: ${result.message}`);
+            if (result.success) {
+                recordCacheKarma(karmaSample,file,result);
+                ns.print(`SUCCESS: Opened darknet cache ${file} on ${host}: ${result.message}`);
+            }
         } catch (error) {
             ns.print(`WARN: Could not open cache ${file}: ${formatError(error)}`);
         }
     }
+    await publishKarmaSample(ns);
 }
 
 async function freeLocalBlockedRam(ns) {
