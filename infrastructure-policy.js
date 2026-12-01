@@ -44,15 +44,22 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
     const surplus=Number.isFinite(cash)?cash-Math.max(0,reserve||0):0;
     if(surplus<cost)return deny("reserved-cash");
     // Preserve the explicitly configured 8 TB permanent bootstrap, not an unlimited exemption.
-    if(kind==="home"&&homeRam<8192)return {...result,allow:true,reason:"home-bootstrap"};
+    if(kind==="home"&&homeRam<(reset.currentNode===10?2048:8192))return {...result,allow:true,reason:"home-bootstrap"};
     if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
         !Number.isFinite(s.ts)||now-s.ts>150000||now<s.ts)return deny("missing-or-stale-scheduler");
     if(lastPurchase?.augStart===reset.lastAugReset&&now>=lastPurchase.ts&&now-lastPurchase.ts<120000)
         return deny("observing-previous-upgrade");
-    if(s.mode==="xp")return deny("xp-only-no-money-roi");
+    const xpOnly=s.mode==="xp";
+    if(xpOnly&&reset.currentNode!==10)return deny("xp-only-no-money-roi");
     if(s.homeRam!==homeRam||(Number.isFinite(networkRam)&&Number.isFinite(s.physicalRam)&&Math.abs(networkRam-s.physicalRam)>0.01*s.physicalRam))
         return deny("capacity-changed");
     if(!(s.networkRam>0&&Number.isFinite(s.productiveUtilization)))return deny("missing-productive-usage");
+    if(xpOnly){
+        if(!s.xpPressure||!s.priorXpPressure||!(s.xpRate>0))return deny("no-sustained-xp-pressure");
+        if(cost>surplus*(kind==="home"?0.05:0.02))return deny("xp-cash-fraction-limit");
+        if(addedRam/s.networkRam<0.05)return deny("xp-capacity-gain-too-small");
+        return {...result,allow:true,reason:"bounded-xp-capacity-investment",estimatedExtraXpPerSecond:0.5*s.xpRate*Math.min(0.25,addedRam/s.networkRam)};
+    }
     if(s.productiveUtilization<0.85||!s.pressure||!s.priorPressure)return deny("no-sustained-productive-pressure");
     if(!(Number.isFinite(s.conservativeIncomeRate)&&s.conservativeIncomeRate>0))return deny("no-stable-hacking-income");
     // Discount further if the previous expansion has shown weak observed uplift. Never treat uplift as causal proof.
@@ -78,7 +85,9 @@ export function observeInfrastructure(previous,s) {
         s.hackingIncome>=previous.hackingIncome?(s.hackingIncome-previous.hackingIncome)*1000/(s.ts-previous.ts):null;
     const conservativeIncomeRate=Number.isFinite(incomeRate)&&comparable&&Number.isFinite(previous.incomeRate)?
         Math.min(incomeRate,previous.incomeRate):null;
-    return {...s,priorPressure:!!(comparable&&previous.pressure),incomeRate,conservativeIncomeRate};
+    const xpRate=comparable&&Number.isFinite(s.hackingXp)&&Number.isFinite(previous.hackingXp)&&s.hackingXp>=previous.hackingXp?
+        (s.hackingXp-previous.hackingXp)*1000/(s.ts-previous.ts):null;
+    return {...s,priorPressure:!!(comparable&&previous.pressure),priorXpPressure:!!(comparable&&previous.xpPressure),xpRate,incomeRate,conservativeIncomeRate};
 }
 function readJson(ns,file) { try {return JSON.parse(ns.read(file)||"null")} catch {return null} }
 export function progressionReserve({existing, install, goal, reset, now}) {
@@ -94,6 +103,11 @@ export function checkInfrastructure(ns,inputs) {
     const reserve = progressionReserve({existing:inputs.reserve,
         install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
         goal:readJson(ns,infrastructureGoalFile),reset,now});
+    const install=readJson(ns,"/Temp/faction-manager-install-state.txt");
+    const intent=readJson(ns,"reset-intent.txt");
+    if(inputs.kind==="cloud"&&((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
+        (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)))
+        return {allow:false,reason:"reset-imminent",progressionReserve:reserve};
     return {...evaluateInfrastructure({...inputs, reserve, reset, now,
         snapshot:readJson(ns,infrastructureSnapshotFile), lastPurchase:readJson(ns,infrastructurePurchaseFile)}),
         progressionReserve:reserve};

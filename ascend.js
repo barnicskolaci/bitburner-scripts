@@ -63,8 +63,13 @@ export async function main(ns) {
     const allowFinalNf=installing && reset.currentNode!==8 && !options['cashroot-only'] &&
         exclusionsValid && !options['disable-reset-sweep'] && !exclusions.augs.includes(nfName);
     const uniqueSweepExclusions=JSON.stringify({...exclusions,augs:[...new Set([...exclusions.augs,nfName])]});
+    // If installation fails after stopping autopilot, restart its normal entry point.
+    // The faction manager will resume only a same-cycle committed batch, with backoff.
+    let recoveryArmed=false;
+    try {
     // Kill every script except this one, since it can interfere with out spending
-    let pid = await runCommand(ns, `ns.ps().filter(s => s.filename != ns.args[0]).forEach(s => ns.kill(s.pid));`,
+    recoveryArmed=installing && options['skip-faction-manager-purchase'] && !!options['on-reset-script'];
+    let pid = await runCommand(ns, `ns.ps().filter(s => s.filename != ns.args[0] && s.pid !== ns.pid).forEach(s => ns.kill(s.pid));`,
         '/Temp/kill-everything-but.js', [ns.getScriptName()]);
     await waitForProcessToComplete(ns, pid, true); // Wait for the script to shut down, indicating it has shut down other scripts
 
@@ -107,7 +112,7 @@ export async function main(ns) {
     const spendOnHomeRam = async () => {
         log(ns, 'Try Upgrade Home RAM...', true, 'info');
         pid = ns.run(getFilePath('Tasks/ram-manager.js'), 1, '--reserve', '0', '--budget',
-            options['spend-all-before-install'] ? '1' : '0.8');
+            options['spend-all-before-install'] ? '1' : '0.8', ...(reset.currentNode===10?['--roi-gate',true]:[]));
         await waitForProcessToComplete(ns, pid, true); // Wait for the script to shut down, indicating it has bought all it can.
     };
     if (options['prioritize-home-ram']&&!managed) await spendOnHomeRam();
@@ -315,13 +320,28 @@ export async function main(ns) {
         const resetScript = options['on-reset-script'] ??
             // Default script (if none is specified) is stanek.js if we have it (which in turn will spawn daemon.js when done)
             (purchasedAugmentations.includes(`Stanek's Gift - Genesis`) ? getFilePath('stanek.js') : getFilePath('daemon.js'));
-        if (noAugsToInstall)
-            await runCommand(ns, `ns.singularity.softReset(ns.args[0])`, null, [resetScript]);
-        else
-            await runCommand(ns, `ns.singularity.installAugmentations(ns.args[0])`, null, [resetScript]);
+        const resetPid=await runCommand(ns,noAugsToInstall?
+            `ns.singularity.softReset(ns.args[0])`:`ns.singularity.installAugmentations(ns.args[0])`,null,[resetScript]);
+        if(resetPid)await waitForProcessToComplete(ns,resetPid,true);
     } else
         log(ns, `SUCCESS: Ready to ascend. In the future, you can run with --reset (or --install-augmentations) ` +
             `to actually perform the reset automatically.`, true, 'success');
+    } finally {
+        if(recoveryArmed && ns.getResetInfo().lastAugReset===reset.lastAugReset &&
+            ns.getResetInfo().lastNodeReset===reset.lastNodeReset){
+            let intent=null;
+            try{intent=JSON.parse(ns.read("reset-intent.txt")||"null");}catch{}
+            if(intent?.augStart===reset.lastAugReset&&intent?.nodeStart===reset.lastNodeReset){
+                try{record("reset_handoff_incomplete",{attempts:intent.attempts});}catch{}
+                const entry=options['on-reset-script'];
+                if(!ns.scriptRunning(entry,"home")){
+                    const restarted=ns.run(entry,1);
+                    log(ns,restarted?"WARNING: Reset did not complete; restarted "+entry+" to retry the committed install.":
+                        "ERROR: Reset did not complete and recovery script could not start. Start "+entry+" manually.",true,"warning");
+                }
+            }
+        }
+    }
 }
 
 // Runs in one RAM-dodged helper: read actual game values after every successful purchase.

@@ -14,7 +14,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-11-30-adaptive-combat.3";
+const workForFactionsVersion = "2026-12-01-cash-fallback.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -479,6 +479,10 @@ export async function main(ns) {
             const loopResult = await mainLoop(ns);
             if (loopResult == "deferred-idle" || loopResult == "bladeburner-idle" || loopResult == "nothing-actionable-idle") {
                 await enforceBackgroundCombatPlan(ns, null, true);
+                if(loopResult!=="bladeburner-idle" && await tryIdleProgression(ns)){
+                    await ns.sleep(30000);
+                    continue;
+                }
                 return;
             }
         } catch (err) {
@@ -2271,7 +2275,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         const bestLocation = await pickBestInfiltrationLocation(ns, remainingRep, currentMoney, stickyInfiltrationTarget);
         // ECONOMY-SAFE-V1: bounded cash opportunities while grinding reputation.
         // At most one attempt every three minutes, only for a real funding shortfall.
-        if (![3, 8, 10].includes(currentBitnode) && !forceRep &&
+        if (![3, 8].includes(currentBitnode) && !forceRep &&
             (bitNodeMults.InfiltrationMoney || 0) > 0 &&
             Date.now() - lastAdaptiveCashAttempt >= 180000 &&
             (await getCurrentWorkInfo(ns))?.type !== "GRAFTING") {
@@ -2283,7 +2287,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                 lastAdaptiveCashAttempt = Date.now();
                 const cashLocation = await pickBestMoneyInfiltrationLocation(ns, currentMoney, {fundingGap});
                 const payout = cashLocation?.marketPlan?.nextReward ?? cashLocation?.reward?.sellCash ?? 0;
-                if (payout > 0 && (payout >= Math.min(fundingGap, 100e6) || currentMoney < 200e6)) {
+                if (payout > 0 && (payout >= Math.min(fundingGap, currentBitnode===10?10e6:100e6) || currentMoney < 200e6)) {
                     ns.print(`INFO: Adaptive infiltration: funding gap ${formatMoney(fundingGap)}, expected cash payout ${formatMoney(payout)}.`);
                     await runMoneyInfiltration(ns, cashLocation, currentMoney, currentMoney + fundingGap);
                     await ns.sleep(loopSleepInterval);
@@ -3542,5 +3546,51 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
     }
     ns.print(`Stopped working for "${companyName}" repRequiredForFaction: ${repRequiredForFaction.toLocaleString('en')} ` +
         `currentReputation: ${Math.round(currentReputation).toLocaleString('en')} inFaction: ${player.factions.includes(factionName)}`);
+    return false;
+}
+
+// One bounded idle pass, then rescan invitations and reputation. Never farm cash
+// instead of an active graft or Bladeburner action; never deliberately reset for NFG.
+async function tryIdleProgression(ns){
+    if(![1,2,4,5,10,11,12].includes(currentBitnode)||options['invites-only']||
+        options['get-invited-to-every-faction']||hasRedPillPurchased)return false;
+    const player=await getPlayerInfo(ns),work=await getCurrentWorkInfo(ns);
+    if(await isValidInterruption(ns,work)||work.type==="GRAFTING")return false;
+    const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>["ascend.js","infiltration-runner.js"].includes(p.filename.split("/").pop()))','/Temp/idle-progression-active.txt');
+    if(active!==false)return false;
+    // Prefer only actual cash gaps, not an unlimited fixed wealth target.
+    const stocks=await getStocksValue(ns);
+    const gap=Math.max(0,Number(moneyGateStatus?.requirement||0)-player.money-stocks,
+        Math.min(1e9,Math.max(200e6,Number(ns.read("reserve.txt"))||0))-player.money);
+    if(gap>0&&(bitNodeMults.InfiltrationMoney||0)>0){
+        const location=await pickBestMoneyInfiltrationLocation(ns,player.money,{fundingGap:gap});
+        const payout=location?.marketPlan?.nextReward??location?.reward?.sellCash??0;
+        if(payout>0 && Number.isFinite(location?.difficulty)){
+            benchmarkWork(ns,"idle_progression",{action:"cash-infiltration",gap,payout});
+            return await runMoneyInfiltration(ns,location,player.money,player.money+gap);
+        }
+    }
+    // Only use otherwise idle focus or our own previously selected fallback.
+    if(work.type && !(work.type==="CLASS"&&work.classType==="Algorithms") &&
+        !(work.type==="CRIME"&&["Mug","Homicide"].includes(work.crimeType)))return false;
+    if(2 in dictSourceFiles&&!playerGang&&ns.heart.break()>-54000&&
+        !options['no-crime']&&!options['no-focus']&&player.factions.some(f=>desiredGangFactions.includes(f))){
+        const choices=await getNsDataThroughFile(ns,'["Mug","Homicide"].map(c=>({crime:c,stats:ns.singularity.getCrimeStats(c),chance:ns.singularity.getCrimeChance(c)}))','/Temp/idle-karma-options.txt');
+        const best=(choices||[]).filter(c=>c.stats?.time>0&&c.chance>0).map(c=>({...c,rate:Math.abs(c.stats.karma)*c.chance/c.stats.time})).sort((a,b)=>b.rate-a.rate)[0];
+        if(best?.rate>0){
+            if(!(work.type==="CRIME"&&work.crimeType===best.crime)){
+                const duration=await getNsDataThroughFile(ns,'ns.singularity.commitCrime(ns.args[0],ns.args[1])',null,[best.crime,shouldFocus]);
+                if(!(duration>0))return false;
+            }
+            recordFocusStop(ns,"CRIME",best.crime,"Gang karma ≥ 54000");
+            benchmarkWork(ns,"idle_progression",{action:"gang-karma",crime:best.crime,expectedKarmaPerSecond:best.rate*1000});
+            return true;
+        }
+    }
+    if(!options['no-studying']&&uniByCity[player.city]&&player.money>Math.max(1e6,Number(ns.read("reserve.txt"))||0)){
+        if(!(work.type==="CLASS"&&work.classType==="Algorithms")&&!(await study(ns,shouldFocus,"Algorithms",null,"Until actionable progression")))return false;
+        benchmarkWork(ns,"idle_progression",{action:"hacking-study"});
+        return true;
+    }
     return false;
 }

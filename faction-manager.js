@@ -1006,10 +1006,7 @@ async function shouldDelayAutomatedInstall(ns, resetInfo, status, augsNeeded, au
         return `BN8 Red Pill mode: not installing until "${augTRP}" is affordable or awaiting install.`;
     if (bitNode == 8 && awaitingInclNfCount > 0)
         return null;
-    if (bitNode != 8 && !alreadyMeetsInstallThreshold && awaitingInclNfCount > 0 && affordableNowCount == 0 && remainingNonNfAugs > 0)
-        return `Not installing yet because only ${awaitingInclNfCount} augmentations are waiting to install, ` +
-            `that is still below the current install threshold (${augsNeeded} excluding NeuroFlux / ${augsNeededInclNf} including NeuroFlux), ` +
-            `and we cannot afford any additional purchases right now while ${remainingNonNfAugs} non-NeuroFlux augmentations remain.`;
+    // This caller already approved an install. A second batch-size veto would contradict that decision.
     if (bitNode != 8 && !options['disable-wait-for-4s']) {
         const have4STixApi = await getNsDataThroughFile(ns, `ns.stock.has4SDataTixApi()`, '/Temp/facman-has-4s-tix.txt');
         if (!have4STixApi) {
@@ -1211,7 +1208,7 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
     return { faction: augNfFaction.name, currentRep: augNfFaction.reputation, nextRep: nextNfRep, repGap, nextCost: nextNfCost, remainingBudget, budget };
 }
 
-function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
+async function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', options['on-reset-script']];
     const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
@@ -1245,6 +1242,11 @@ function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
                     .map(f => ({ name: f.name, rep: f.reputation, favor: f.favor }))
             }, "faction-manager");
         } catch { /* Telemetry must never prevent a reset. */ }
+        if(numAugsAwaitingInstall>0){
+            const previous=readResetIntent(ns,resetInfo);
+            await ns.write("reset-intent.txt",JSON.stringify({nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,
+                requestedAt:Date.now(),attempts:(previous?.attempts||0)+1}),"w");
+        }
         ns.spawn(getFilePath('ascend.js'), { threads: 1, spawnDelay: 1000 }, ...ascendArgs);
         return `Invoking ascend.js to install: ${summary.augSummary}`;
     } catch (error) {
@@ -1362,7 +1364,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             }
             // Ascend now performs the same harvest after final liquidation and the RAM decision.
             const ready = buildAugmentationStatus();
-            return { status: launchAscendForManagedInstall(ns, ready,
+            return { status: await launchAscendForManagedInstall(ns, ready,
                 getPendingAugmentationSummary(ready), resetInfo), installing: true };
         }
 
@@ -1525,6 +1527,21 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         }
     }
 
+    // A previously committed install is not a new batch decision. Only resume in the
+    // same cycle with a real queued batch, after the existing victory/XP checks above.
+    const intent=readResetIntent(ns,resetInfo);
+    if(intent && numAugsAwaitingInstall===0)ns.rm("reset-intent.txt");
+    if(intent && numAugsAwaitingInstall>0 && ![3,8,9].includes(bitNode)){
+        const backoff=Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1)));
+        const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>p.filename.split("/").pop()==="ascend.js")','/Temp/reset-intent-ascend-active.txt');
+        if(active||Date.now()-intent.requestedAt<backoff)return {status:"Committed reset: waiting for ascend handoff/retry cooldown."};
+        const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
+        if(delay)return {status:"Committed reset postponed: "+delay};
+        purchaseableAugs=[];purchaseFactionRepCosts=[];
+        const queuedStatus=buildAugmentationStatus();
+        benchmarkPurchase(ns,"reset_resume",{attempts:intent.attempts,queued:numAugsAwaitingInstall});
+        return {status:await launchAscendForManagedInstall(ns,queuedStatus,getPendingAugmentationSummary(queuedStatus),resetInfo),installing:true};
+    }
     // Keep specialist routes, gang batching, explicit priority installs and established economies unchanged.
     const earlyInput = {
         eligible: !countCrossing && progressionOrdinary && usesDaedalusVictoryPriority(bitNode) &&
@@ -1556,6 +1573,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         progressionPending.size >= 4;
     const forcedInstallMin = countCrossing || (earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null);
     const progressionForceDue = forcedInstallMin !== null;
+    const adaptive=evaluateCurrentReset(ns,resetInfo,status);
+    if(adaptive.eligible)benchmarkPurchase(ns,"adaptive_reset_evaluation",adaptive);
     const earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
         new Set(status.installed_augs).size + "/" + requiredCount + "); installing without normal batch delay."
         : earlyCycle.decision === "install"
@@ -1564,13 +1583,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         : legacyForceDue
             ? "[PROGRESSION] Timed reset safeguard: " + progressionPending.size + " unique augmentations ready."
             : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
-                getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary);
+                getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary) ||
+                (adaptive.install ? "[ADAPTIVE RESET] "+adaptive.reason : null);
     if (earlyInstallReason && (!shouldReset || progressionForceDue)) {
         shouldReset = true;
         installCountdown = 0;
         resetStatus = `${earlyInstallReason}\n${resetStatus}`;
     }
-    if (!shouldReset && factionWorkIdleStatus && summary.pendingAugCount > 0) {
+    if (!shouldReset && !adaptive.eligible && factionWorkIdleStatus && summary.pendingAugCount > 0) {
         shouldReset = true;
         installCountdown = 0;
         resetStatus = `Faction work made no progress recently (${factionWorkIdleStatus.reason}), so installing the currently available batch instead of waiting for ` +
@@ -1647,6 +1667,12 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                 `Ready now: ${summary.augSummary}` + summary.detailLines.join("") +
                 ` (\`run faction-manager.js --purchase-mode no-neuroflux\` for details)`
         };
+    }
+    if(adaptive.waitNear && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall){
+        state.reservedPurchase=Math.max(0,totalCost);
+        state.installCountdown=0;
+        writeInstallState(ns,state);
+        return {status:"[ADAPTIVE RESET] "+adaptive.reason};
     }
     if (!shouldReset) {
         state.reservedPurchase = 0;
@@ -1768,7 +1794,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         };
     }
 
-    return { status: launchAscendForManagedInstall(ns, status, summary, resetInfo), installing: true };
+    return { status: await launchAscendForManagedInstall(ns, status, summary, resetInfo), installing: true };
 }
 
 /** Ram-dodge getting updated player info.
@@ -2815,4 +2841,44 @@ function displayFactionSummary(ns, sortBy, unique, overrideFinishedFactions, exc
         joinedFactions = actualJoinedFactions;
         simulatedOwnedAugmentations = actualOwnedAugs;
     }
+}
+
+// Durable intent deliberately survives cleanup.js; stale cycles are never resumed.
+function readResetIntent(ns,reset){
+    try{const p=JSON.parse(ns.read("reset-intent.txt")||"null");
+        return p?.nodeStart===reset.lastNodeReset&&p?.augStart===reset.lastAugReset&&
+            Number.isFinite(p.requestedAt)&&Number.isFinite(p.attempts)?p:null;
+    }catch{return null;}
+}
+// This is a bounded heuristic, not a measured time-to-victory model.
+function adaptiveResetDecision({ageMs,queued,ready,gain,nextEtaMs,eligible}){
+    const recoveryMs=Math.min(1800000,Math.max(300000,ageMs/6));
+    const result={eligible,ageMs,queued,ready,gain,nextEtaMs,recoveryMs,
+        breakEvenMs:gain>1?recoveryMs/(gain-1):null,install:false,waitNear:false};
+    if(!eligible||ready<1)return {...result,reason:"no eligible useful batch"};
+    if(Number.isFinite(nextEtaMs)&&nextEtaMs>=0&&nextEtaMs<=300000&&ageMs<7200000)
+        return {...result,waitNear:true,reason:"another budget-plausible useful augmentation estimated within five minutes"};
+    if(ageMs>=1800000&&result.breakEvenMs!=null&&Number.isFinite(nextEtaMs)&&nextEtaMs>=result.breakEvenMs&&gain>=1.1)
+        return {...result,install:true,reason:"estimated wait exceeds heuristic reset break-even"};
+    if(ageMs>=5400000&&queued>=3)return {...result,install:true,reason:"three queued useful augmentations after 90 minutes"};
+    if(ageMs>=7200000&&ready>=3&&gain>=1.1)return {...result,install:true,reason:"useful three-augmentation batch after two hours"};
+    if(ageMs>=10800000&&queued>=1&&gain>=1.05)return {...result,install:true,reason:"useful queued augmentation after three hours"};
+    return {...result,reason:"continue collecting value"};
+}
+function evaluateCurrentReset(ns,reset,status){
+    const eligible=![3,6,7,8,9].includes(bitNode)&&!options['disable-early-cycle-policy']&&
+        !options['reserving-money-for-daedalus']&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    const names=[...new Set([...status.awaiting_install_augs,...status.affordable_augs])].filter(n=>n!==strNF&&!n.startsWith("SoA - "));
+    const weights={hacking:0.25,hacking_exp:0.25,hacking_money:0.15,hacking_speed:0.15,hacking_grow:0.05,hacking_chance:0.05,faction_rep:0.10};
+    let logGain=0;
+    for(const name of names)for(const [key,w] of Object.entries(weights)){
+        const v=augmentationData[name]?.stats?.[key]??1;
+        if(Number.isFinite(v)&&v>0)logGain+=w*Math.log(v);
+    }
+    const blockers=eligible?getRecentConcreteFactionRepTargetBlockers(ns,reset)
+        .filter(b=>b.status==="active"&&Number.isFinite(Number(b.etaMs))&&Number(b.etaMs)>0&&b.missingBudget<=0):[];
+    const nextEtaMs=blockers.length?Math.min(...blockers.map(b=>Number(b.etaMs))):null;
+    return adaptiveResetDecision({ageMs:Date.now()-reset.lastAugReset,
+        queued:status.awaiting_install_augs.filter(n=>names.includes(n)).length,
+        ready:names.length,gain:Math.exp(logGain),nextEtaMs,eligible});
 }
