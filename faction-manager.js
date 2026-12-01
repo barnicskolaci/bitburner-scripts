@@ -1214,14 +1214,14 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
 function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', options['on-reset-script']];
+    const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
+    // Victory-only mode intentionally disables NF in the core batch, not the final sweep.
+    if(explicitNoNeuroFlux || ["cashroot-only","soa-only"].includes(options['purchase-mode'])) exclusions.push(strNF);
+    ascendArgs.push("--sweep-exclusions",JSON.stringify({augs:exclusions,factions:options['ignore-faction'].map(f=>f.replaceAll("_"," "))}));
     if (usesDaedalusVictoryPriority(bitNode) && !["cashroot-only","soa-only"].includes(options['purchase-mode'])) {
         ascendArgs.push("--managed-reset-sweep");
-        // Victory-only mode intentionally disables NF in the core batch, not in the final sweep.
-        const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
         if(options['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
             ascendArgs.push("--disable-reset-sweep");
-        if(explicitNoNeuroFlux)exclusions.push(strNF);
-        ascendArgs.push("--sweep-exclusions",JSON.stringify({augs:exclusions,factions:options['ignore-faction'].map(f=>f.replaceAll("_"," "))}));
     }
     if (summary.pendingAugInclNfCount == 0)
         ascendArgs.push("--allow-soft-reset");
@@ -1476,7 +1476,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const installTargetReady = options['install-for-augs'].some(a =>
         !(a == augTRP && bn3DaedalusBlockers.length > 0) &&
         (status.affordable_augs.includes(a) || status.awaiting_install_augs.includes(a)));
-    const nfLeftoverOnly = isNeuroFluxLeftoverPolicy(bitNode);
+    const nfLeftoverOnly = !bn3FirstInstallNfFallback; // NFG is final residual spending, not a reason for a new cycle.
     let shouldReset = installTargetReady || meetsInstallCount({
         leftoverOnly: nfLeftoverOnly, unique: summary.pendingAugCount, total: summary.pendingAugInclNfCount,
         uniqueThreshold: augsNeeded, totalThreshold: augsNeededInclNf
@@ -1686,7 +1686,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
 
     const deferredTopUps=usesDaedalusVictoryPriority(bitNode)&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
     const addedConcrete = deferredTopUps?0:appendAffordableConcreteAugsForInstallBatch(ns);
-    const addedNf = deferredTopUps?0:appendAffordableNeuroFluxForInstallBatch(ns);
+    const addedNf = bn3FirstInstallNfFallback ? appendAffordableNeuroFluxForInstallBatch(ns) : 0;
     if (addedConcrete > 0 || addedNf > 0) {
         const refreshedStatus = buildAugmentationStatus();
         const refreshedSummary = getPendingAugmentationSummary(refreshedStatus);
@@ -1707,7 +1707,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if (resetStatus.includes(baseResetStatus))
         resetStatus = resetStatus.replace(baseResetStatus, finalBaseResetStatus);
     baseResetStatus = finalBaseResetStatus;
-    const nfRepTopUpBlocker = (nfLeftoverOnly || earlyInstallReason || progressionOrdinary) ? null : getInstallBatchNeuroFluxRepTopUpBlocker();
+    const nfRepTopUpBlocker = bn3FirstInstallNfFallback && !earlyInstallReason ? getInstallBatchNeuroFluxRepTopUpBlocker() : null;
     if (nfRepTopUpBlocker) {
         state.reservedPurchase = finalTotalCost;
         state.installCountdown = 0;
@@ -2380,13 +2380,14 @@ async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
 
     // NEXT STEP: Add as many NeuroFlux levels to our purchase as we can (unless disabled)
     if (options['neuroflux-disabled']) return;
-    if (isNeuroFluxLeftoverPolicy(bitNode) && (options['manage-installs'] || options['reset-batch'])) {
-        outputRows.push("INFO: NeuroFlux reserved for the final, independently justified install batch.");
+    const bn3FirstInstall = isBn3FirstAugReset() && installedAugmentations.filter(a => a != strNF).length == 0;
+    const bn3FirstInstallNeedsNfFallback = bn3FirstInstall && !purchaseableAugs.some(aug => aug.name != strNF);
+    if ((options['manage-installs'] || options['reset-batch'] || options['defer-reset-topups']) && !bn3FirstInstallNeedsNfFallback) {
+        outputRows.push("INFO: NeuroFlux reserved for ascend.js final live-cash sweep.");
+        if (nextUpAug) outputRows.push(nextUpAug);
         return;
     }
     const remainingConcreteTargets = getConcreteTargetAugsNotInPurchaseOrder();
-    const bn3FirstInstall = isBn3FirstAugReset() && installedAugmentations.filter(a => a != strNF).length == 0;
-    const bn3FirstInstallNeedsNfFallback = bn3FirstInstall && !purchaseableAugs.some(aug => aug.name != strNF);
     // BN10 needs affordable repeatable stat gains to reach victory; inaccessible or unaffordable
     // unique targets must not prevent planning NF. The post-victory sleeve reserve still blocks installs.
     if (remainingConcreteTargets.length > 0 && !bn3FirstInstallNeedsNfFallback && bitNode != 10) {
@@ -2530,11 +2531,14 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         }
         if(!victoryOnly)appendAffordableConcreteAugsForInstallBatch(ns);
     } else if (!victoryOnly) {
-        const leftoverPolicy = isNeuroFluxLeftoverPolicy(bitNode) && (options['manage-installs'] || options['reset-batch']);
-        // Rebuild the NF tail after all concrete top-ups; never let planned NF consume their budget.
+        const resetBatch = options['manage-installs'] || options['reset-batch'] || options['defer-reset-topups'];
+        const firstBn3NfFallback = isBn3FirstAugReset() && installedAugmentations.filter(a => a != strNF).length == 0 &&
+            numAugsAwaitingInstall == 0 && purchaseableAugs.length > 0 && purchaseableAugs.every(a => a.name == strNF);
+        const leftoverPolicy = resetBatch && !firstBn3NfFallback;
+        // Reset spending finishes in ascend; keep the BN3 first-install bootstrap exception.
         if (leftoverPolicy) purchaseableAugs = purchaseableAugs.filter(a => a.name !== strNF);
         appendAffordableConcreteAugsForInstallBatch(ns);
-        appendAffordableNeuroFluxForInstallBatch(ns);
+        if (!leftoverPolicy) appendAffordableNeuroFluxForInstallBatch(ns);
         if (leftoverPolicy) {
             const concrete = purchaseableAugs.filter(a => a.name !== strNF);
             const [,repCost,uniqueCost] = computeCosts(concrete);
