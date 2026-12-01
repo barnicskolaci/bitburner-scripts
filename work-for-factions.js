@@ -14,7 +14,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-12-01-cash-fallback.1";
+const workForFactionsVersion = "2026-12-01-cash-fallback.2";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -2357,6 +2357,13 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         if (!bestLocation) {
             if (shouldRefreshPriorities)
                 return ns.print('INFO: Interrupting infiltration to check on high-level priorities.');
+            // A blocked optional rep route must not consume the entire cycle.
+            // Give other factions and the idle cash fallback a chance to act.
+            if(currentBitnode===10&&!daedalusPriority){
+                printNoFactionInfiltrationTargetStatus(ns,factionName);
+                benchmarkWork(ns,"faction_rep_deferred",{faction:factionName,reason:"no-feasible-infiltration"});
+                return false;
+            }
             printNoFactionInfiltrationTargetStatus(ns, factionName);
             await ns.sleep(loopSleepInterval);
             continue;
@@ -3617,16 +3624,22 @@ async function tryIdleProgression(ns){
     if(await isValidInterruption(ns,work)||work.type==="GRAFTING")return false;
     const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>["ascend.js","infiltration-runner.js"].includes(p.filename.split("/").pop()))','/Temp/idle-progression-active.txt');
     if(active!==false)return false;
-    // Prefer only actual cash gaps, not an unlimited fixed wealth target.
+    // An idle BN10 worker may earn cash even without a recognised invitation
+    // gate or low wallet balance. Reputation scans still precede this fallback.
     const stocks=await getStocksValue(ns);
     const gap=Math.max(0,Number(moneyGateStatus?.requirement||0)-player.money-stocks,
         Math.min(1e9,Math.max(200e6,Number(ns.read("reserve.txt"))||0))-player.money);
-    if(gap>0&&(bitNodeMults.InfiltrationMoney||0)>0){
-        const location=await pickBestMoneyInfiltrationLocation(ns,player.money,{fundingGap:gap});
+    const cashPolicy=idleCashPolicy(currentBitnode,gap,bitNodeMults.InfiltrationMoney);
+    if(cashPolicy.allow){
+        const location=await pickBestMoneyInfiltrationLocation(ns,player.money,{fundingGap:cashPolicy.fundingGap});
         const payout=location?.marketPlan?.nextReward??location?.reward?.sellCash??0;
         if(payout>0 && Number.isFinite(location?.difficulty)){
-            benchmarkWork(ns,"idle_progression",{action:"cash-infiltration",gap,payout});
-            return await runMoneyInfiltration(ns,location,player.money,player.money+gap);
+            benchmarkWork(ns,"idle_progression",{action:"cash-infiltration",gap,payout,reason:cashPolicy.reason});
+            printNothingToDoStatus(ns,"INFO: Idle cash infiltration: "+cashPolicy.reason);
+            if(await runMoneyInfiltration(ns,location,player.money,player.money+Math.max(gap,payout)))return true;
+        } else {
+            printNothingToDoStatus(ns,"INFO: Idle cash infiltration: no currently feasible positive-payout location; checking other progression.");
+            benchmarkWork(ns,"idle_progression",{action:"cash-infiltration-deferred",reason:"no-feasible-positive-payout-target",gap});
         }
     }
     // Only use otherwise idle focus or our own previously selected fallback.
@@ -3652,4 +3665,11 @@ async function tryIdleProgression(ns){
         return true;
     }
     return false;
+}
+
+function idleCashPolicy(node,gap,moneyMultiplier){
+    if(!(moneyMultiplier>0))return {allow:false,reason:"zero-infiltration-payout"};
+    if(gap>0)return {allow:true,fundingGap:gap,reason:"funding shortfall"};
+    if(node===10)return {allow:true,fundingGap:Infinity,reason:"BN10 idle progression; no actionable reputation target"};
+    return {allow:false,reason:"no-identified-funding-shortfall"};
 }
