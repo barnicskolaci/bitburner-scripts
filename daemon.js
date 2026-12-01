@@ -482,7 +482,7 @@ export async function main(ns) {
         const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
         // Helper to decide whether we should launch one of the hacknet upgrade manager scripts.
         const ordinaryHacknetRoiArgs=()=>options['money-focus']?[]:
-            ["--calibrated-roi","--hash-servers",bitNodeN===9||9 in dictSourceFiles,
+            ["--calibrated-roi","--max-upgrades-per-run",32,"--hash-servers",bitNodeN===9||9 in dictSourceFiles,
                 "--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
         const shouldUpgradeHacknet = () =>
             options['enable-hacknet-upgrade-manager'] && !options['money-focus'] &&
