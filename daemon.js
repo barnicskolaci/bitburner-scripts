@@ -649,7 +649,9 @@ export async function main(ns) {
             const args = ["--fast-crimes-only"];
             if (hasSingularityAccess()) args.push("--singularity-confirmed");
             if (!options['late-company-work']) args.push("--no-company-work");
-            if (![3,6,7,8,10].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
+            if (![3,6,7,8].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
+            // BN10 retains its sleeve/Covenant strategy; pursue Syndicate before new company grinds.
+            if (bitNodeN === 10 && !options["money-focus"]) args.push("--first", "The_Syndicate");
             if (!options['late-netburners'] && !_cachedPlayerInfo?.factions?.includes("Netburners")) args.push("--skip", "Netburners");
             if (options['cashroot-priority'] || options['bn3-first-install']) args.push("--first", "Sector-12");
             if (options['disable-bladeburner']) args.push("--no-bladeburner-check");
