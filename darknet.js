@@ -1,6 +1,98 @@
 import {darknetStockStatusFile,darknetStockLauncherFile,freshPromotionStatus} from './stock-influence-policy.js';
 import {writeBenchmark} from './benchmark-policy.js';
 
+const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
+const KARMA_COLLECTOR = "/Temp/darknet-karma-collector.txt";
+const KARMA_INTERVAL = 120000;
+const KARMA_FIELDS = ["opened","natural","phishing","naturalKarma","phishingKarma","unreportedKarmaCaches"];
+
+// Cumulative worker snapshots may arrive late or be copied repeatedly. Count only
+// monotonically advancing counters from this node and augmentation cycle.
+export function summarizeKarmaSnapshots(samples, previous, reset, now) {
+    const sameCycle = previous?.nodeStart === reset.lastNodeReset &&
+        previous?.augStart === reset.lastAugReset;
+    const workers = sameCycle ? {...previous.workers} : {};
+    const totals = Object.fromEntries(KARMA_FIELDS.map(k=>[k,0]));
+    const byHost = new Map();
+    let activeWorkers=0, accepted=0;
+    for (const sample of samples) {
+        if (!sample || sample.nodeStart!==reset.lastNodeReset || sample.augStart!==reset.lastAugReset ||
+            typeof sample.host!=="string" || !Number.isFinite(sample.pid) || !Number.isFinite(sample.startedAt) ||
+            !Number.isFinite(sample.ts) || sample.ts<sample.startedAt || sample.ts>now ||
+            !KARMA_FIELDS.every(k=>Number.isFinite(sample[k])&&sample[k]>=0)) continue;
+        const id = sample.pid + ":" + sample.startedAt;
+        const prior = workers[id];
+        if (now-sample.ts<=300000) activeWorkers++;
+        if (prior && (sample.ts<=prior.ts || KARMA_FIELDS.some(k=>sample[k]<prior[k]))) continue;
+        const delta = Object.fromEntries(KARMA_FIELDS.map(k=>[k,sample[k]-(prior?.[k]??0)]));
+        workers[id]={ts:sample.ts,...Object.fromEntries(KARMA_FIELDS.map(k=>[k,sample[k]]))};
+        for (const k of KARMA_FIELDS) totals[k]+=delta[k];
+        const host = byHost.get(sample.host) || {host:sample.host,depth:sample.depth??null,
+            difficulty:sample.difficulty??null,phishingThreads:0,sharingThreads:0,observedMs:0,
+            ...Object.fromEntries(KARMA_FIELDS.map(k=>[k,0]))};
+        for(const k of KARMA_FIELDS)host[k]+=delta[k];
+        host.observedMs+=Math.max(0,sample.ts-(prior?.ts??sample.startedAt));
+        if (now-sample.ts<=300000) {
+            host.phishingThreads=Math.max(host.phishingThreads,sample.phishingThreads||0);
+            host.sharingThreads=Math.max(host.sharingThreads,sample.sharingThreads||0);
+        }
+        byHost.set(sample.host,host);
+        accepted++;
+    }
+    const loss=totals.naturalKarma+totals.phishingKarma;
+    const elapsedMs=sameCycle?now-previous.ts:null;
+    const hosts=[...byHost.values()].map(h=>({...h,karmaLoss:h.naturalKarma+h.phishingKarma,
+        karmaPerHour:h.observedMs>0?(h.naturalKarma+h.phishingKarma)*3600000/h.observedMs:null}));
+    hosts.sort((a,b)=>b.karmaLoss-a.karmaLoss);
+    const difficultyBands={};
+    for (const h of hosts) {
+        const key=Number.isFinite(h.difficulty)?String(Math.floor(h.difficulty/5)*5):"unknown";
+        const b=difficultyBands[key]||{hosts:0,karmaLoss:0,phishingKarma:0,naturalKarma:0,observedMs:0};
+        b.hosts++;b.karmaLoss+=h.karmaLoss;b.phishingKarma+=h.phishingKarma;
+        b.naturalKarma+=h.naturalKarma;b.observedMs+=h.observedMs;
+        difficultyBands[key]=b;
+    }
+    return {state:{nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,ts:now,workers},
+        record:{phase:sameCycle?"interval":"baseline",elapsedMs,activeWorkers,acceptedSnapshots:accepted,
+            ...totals,karmaLoss:loss,karmaPerHour:elapsedMs>0?loss*3600000/elapsedMs:null,
+            phishingKarmaPerHour:elapsedMs>0?totals.phishingKarma*3600000/elapsedMs:null,
+            naturalKarmaPerHour:elapsedMs>0?totals.naturalKarma*3600000/elapsedMs:null,
+            topHosts:hosts.slice(0,12),difficultyBands}};
+}
+
+async function collectKarma(ns) {
+    try {
+        const reset=ns.getResetInfo(), now=Date.now(), player=ns.getPlayer();
+        let previous=null;
+        try {previous=JSON.parse(ns.read(KARMA_COLLECTOR)||"null");}catch{}
+        if(previous?.nodeStart===reset.lastNodeReset&&previous?.augStart===reset.lastAugReset&&
+            now-previous.ts<KARMA_INTERVAL)return;
+        const prefix=KARMA_PREFIX+reset.lastAugReset+"-";
+        const samples=[];
+        for(const file of ns.ls("home",prefix)){
+            try{samples.push(JSON.parse(ns.read(file)));}catch{}
+        }
+        const {state,record}=summarizeKarmaSnapshots(samples,previous,reset,now);
+        const sameCycle=record.phase==="interval";
+        const playerKarma=Number.isFinite(player.karma)?player.karma:null;
+        const totalLoss=sameCycle&&Number.isFinite(previous.playerKarma)&&playerKarma!==null?
+            previous.playerKarma-playerKarma:null;
+        state.playerKarma=playerKarma;
+        // Differences are not exact attribution: worker transfers and player samples are asynchronous.
+        const fields={event:"darknet_karma_throughput",...record,playerKarma,
+            observedTotalKarmaLoss:totalLoss,otherOrUnreportedKarmaLoss:totalLoss===null?null:totalLoss-record.karmaLoss,
+            gangKarmaRemaining:playerKarma===null?null:Math.max(0,54000+playerKarma),
+            attribution:"cache rewards exact; interval rates and residual subject to report lag",
+            phishingCacheGlobalCooldownMs:180000};
+        if(writeBenchmark(ns,fields,"darknet",reset)){
+            await ns.write(KARMA_COLLECTOR,JSON.stringify(state),"w");
+            ns.print("INFO: Darknet karma "+JSON.stringify({phase:record.phase,karmaLoss:record.karmaLoss,
+                karmaPerHour:record.karmaPerHour,phishingKarma:record.phishingKarma,
+                naturalKarma:record.naturalKarma,playerKarma,activeWorkers:record.activeWorkers}));
+        }
+    }catch(error){ns.print("WARN: Darknet karma telemetry unavailable: "+formatError(error));}
+}
+
 /** @param {NS} ns */
 export async function main(ns) {
     const options = ns.flags([
@@ -77,6 +169,7 @@ export async function main(ns) {
 
     while (true) {
         try {
+            await collectKarma(ns);
             if (!ns.dnet.isDarknetServer(darkweb)) {
                 terminalLog(ns, options, "INFO: Darknet is not unlocked yet. Buy DarkscapeNavigator.exe and rerun.");
                 return;
@@ -103,6 +196,7 @@ export async function main(ns) {
             const workerArgs = [
                 "--origin", "home",
                 "--dedicated-phishing",
+                "--karma-v1",
             ];
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
@@ -113,9 +207,10 @@ export async function main(ns) {
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
                 (!runningWorker.args.includes("--dedicated-phishing") ||
+                    !runningWorker.args.includes("--karma-v1") ||
                     (!options["legacy-resource-allocation"] && !runningWorker.args.includes("--resource-v1")))) {
                 ns.kill(runningWorker.pid);
-                terminalLog(ns, options, `INFO: Restarting ${worker} on ${darkweb} to enable dedicated phishing.`);
+                terminalLog(ns, options, `INFO: Restarting ${worker} on ${darkweb} to enable current Darknet karma/resource policy.`);
                 await ns.sleep(100);
             } else if (runningWorker) {
                 if (!loggedWorkerAlreadyRunning)
