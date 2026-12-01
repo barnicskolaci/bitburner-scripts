@@ -1349,6 +1349,7 @@ export async function main(ns) {
                 } else if (!useXpOnlyMode && existingDaemon?.args.includes("--xp-only")) {
                     daemonRelaunchMessage = moneyFocus ?
                         `${getBn3MoneyFocusStatusPrefix()} is active. Relaunching daemon.js normally to focus on earning money.` :
+                        !legacyTimedXp ? "Switching from XP-only to concurrent money and XP allocation." :
                         `Hack level (${player.skills.hacking}) is already high enough that timed "xp-mode" is no longer useful. Relaunching daemon.js normally to focus on earning money.`;
                 }
                 if (useXpOnlyMode) {
