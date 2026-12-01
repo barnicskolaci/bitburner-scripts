@@ -8,6 +8,7 @@ import { runHarvestPass } from './harvest-launch.js';
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
 import { checkResetHomeRam, markInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
+import { countQueuedNeuroFlux, quoteNeuroFluxLevels, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 
 const argsSchema = [
     ['install-augmentations', false], // By default, augs will only be purchased. Set this flag to install (a.k.a reset)
@@ -16,6 +17,7 @@ const argsSchema = [
     ['spend-all-before-install', false], // Before installing, spend all practical cash on permanent purchases/upgrades instead of preserving a RAM budget cushion.
     ['cashroot-only', false], // Limit the final augmentation purchase pass to CashRoot Starter Kit.
     ['managed-reset-sweep', false],
+    ['minimum-neuroflux', 0], // An economic reset must queue at least this many NeuroFlux levels.
     ['disable-reset-sweep', false],
     ['sweep-exclusions', "{}"],
     ['skip-faction-manager-purchase', false], // Caller already purchased the intended augmentation batch.
@@ -27,7 +29,7 @@ const argsSchema = [
     ['prioritize-home-ram', false], // If set to true, will spend as much money as possible on upgrading home RAM before buying augmentations
 ];
 
-const ascendVersion = "2026-12-01-protected-infrastructure.1";
+const ascendVersion = "2026-12-01-neuroflux-reset.1";
 const augCashRoot = "CashRoot Starter Kit";
 
 export function autocomplete(data, args) {
@@ -62,6 +64,9 @@ export async function main(ns) {
     } catch(e) { exclusionsValid=false; log(ns,"WARNING: Invalid final sweep exclusions: "+String(e),true,"warning"); }
     const allowFinalNf=installing && reset.currentNode!==8 && !options['cashroot-only'] &&
         exclusionsValid && !options['disable-reset-sweep'] && !exclusions.augs.includes(nfName);
+    const minimumNeuroFlux = options['minimum-neuroflux'];
+    if (minimumNeuroFlux !== 0 && (!Number.isSafeInteger(minimumNeuroFlux) || minimumNeuroFlux < 1 || !allowFinalNf))
+        return log(ns, 'ERROR: Invalid NeuroFlux installation request.', true, 'error');
     const uniqueSweepExclusions=JSON.stringify({...exclusions,augs:[...new Set([...exclusions.augs,nfName])]});
     // If installation fails after stopping autopilot, restart its normal entry point.
     // The faction manager will resume only a same-cycle committed batch, with backoff.
@@ -81,9 +86,10 @@ export async function main(ns) {
 
     // STEP 1: Liquidate Stocks and (SF9) Hacknet Hashes
     log(ns, 'Sell stocks and hashes...', true, 'info');
-    const hashPid=ns.run(getFilePath('spend-hacknet-hashes.js'),1,'--liquidate',...(managed?['--no-capacity-upgrades']:[]));
+    const verifyStocks = managed || minimumNeuroFlux > 0;
+    const hashPid=ns.run(getFilePath('spend-hacknet-hashes.js'),1,'--liquidate',...(verifyStocks?['--no-capacity-upgrades']:[]));
     let verifiedStocks=null;
-    if(managed){
+    if(verifyStocks){
         verifiedStocks=await liquidateAugmentationStocks(ns,Date.now()+30000);
         record("augmentation_stock_liquidation",verifiedStocks);
         if(!verifiedStocks.ok)log(ns,"WARNING: Final augmentation purchases skipped: "+verifiedStocks.reason,true,"warning");
@@ -92,7 +98,7 @@ export async function main(ns) {
     }
 
     // If we do not have tix api access, we cannot automate checking on or selling stocks, so skip this
-    const hasTixApiAccess = !managed && await getNsDataThroughFile(ns, `ns.stock.hasTixApiAccess()`);
+    const hasTixApiAccess = !verifyStocks && await getNsDataThroughFile(ns, `ns.stock.hasTixApiAccess()`);
     if (hasTixApiAccess) {
         const stkSymbols = await getStockSymbols(ns);
         const countOwnedStocks = async () => await getNsDataThroughFile(ns, `ns.args.map(sym => ns.stock.getPosition(sym))` +
@@ -115,7 +121,7 @@ export async function main(ns) {
             options['spend-all-before-install'] ? '1' : '0.8', ...(reset.currentNode===10?['--roi-gate',true]:[]));
         await waitForProcessToComplete(ns, pid, true); // Wait for the script to shut down, indicating it has bought all it can.
     };
-    if (options['prioritize-home-ram']&&!managed) await spendOnHomeRam();
+    if (options['prioritize-home-ram']&&!verifyStocks) await spendOnHomeRam();
 
     // STEP 3: (SF13) STANEK'S GIFT
     // There is now an API to accept stanek's gift without resorting to exploits. We must do this before installing augs for the first time
@@ -137,6 +143,20 @@ export async function main(ns) {
                 options['skip-staneks-gift'] = true; // Nothing we can do, no point in failing our augmentation install
             }
         }
+    }
+
+    if (minimumNeuroFlux) {
+        if (!verifiedStocks.ok) return;
+        const queuePriceMultiplier = queuedAugmentationPriceMultiplier(
+            reset.ownedSF instanceof Map ? reset.ownedSF.get(11) : dictSourceFiles[11]);
+        await sweepNeuroFlux(ns, record, exclusions.factions, minimumNeuroFlux, queuePriceMultiplier);
+        const purchased = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations(true)', '/Temp/player-augs-purchased.txt');
+        const installed = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations()', '/Temp/player-augs-installed.txt');
+        const queued = countQueuedNeuroFlux(installed, purchased);
+        if (queued < minimumNeuroFlux)
+            return log(ns, `WARNING: Only ${queued}/${minimumNeuroFlux} NeuroFlux levels queued. Keeping the current cycle.`, true, 'warning');
+        await finishInstall(ns, options, purchased, false);
+        return;
     }
 
     const facmanArgs = ['--purchase', '--verbose'];
@@ -289,22 +309,8 @@ export async function main(ns) {
     }
 
     // LAST PURCHASE: stop remaining local spenders, then exhaust the real cash/rep budget on NF.
-    // No new reputation grind, donations, speculative purchases, or reset trigger.
-    if (allowFinalNf) {
-        try {
-            const stopPid=await runCommand(ns, `ns.ps().filter(s=>s.pid!==ns.pid&&s.filename!==ns.args[0]).forEach(s=>ns.kill(s.pid))`,
-                '/Temp/final-neuroflux-stop-spenders.js',[ns.getScriptName()]);
-            await waitForProcessToComplete(ns,stopPid,true);
-            const result=await getNsDataThroughFile(ns, `(${finalNeuroFluxSweep.toString()})(ns,JSON.parse(ns.args[0]))`,
-                '/Temp/final-neuroflux-result.txt',[JSON.stringify(exclusions.factions)]);
-            record("neuroflux_policy",{phase:"final-live-sweep",...result});
-            log(ns,"INFO: Final NeuroFlux sweep bought "+result.bought+" level(s); stopped: "+result.reason+
-                "; cash remaining "+result.cashAfter+".",true,"info");
-        } catch(e) {
-            record("neuroflux_policy",{phase:"final-live-sweep",reason:"error",error:String(e)});
-            log(ns,"WARNING: Final NeuroFlux sweep failed: "+String(e),true,"warning");
-        }
-    } else if(installing) record("neuroflux_policy",{phase:"final-live-sweep",reason:"excluded-or-special-mode"});
+    if (allowFinalNf) await sweepNeuroFlux(ns, record, exclusions.factions);
+    else if(installing) record("neuroflux_policy",{phase:"final-live-sweep",reason:"excluded-or-special-mode"});
     if(installing){
         purchasedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations(true)','/Temp/player-augs-purchased.txt');
         installedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations()','/Temp/player-augs-installed.txt');
@@ -312,23 +318,12 @@ export async function main(ns) {
         if(noAugsToInstall&&!options['allow-soft-reset'])return log(ns,"ERROR: No queued augmentations; refusing reset.",true,"error");
     }
 
-    // Clean up our temp folder - it's good to do this once in a while to reduce the save footprint
-    // As well as to ensure that data written out on this bitnode don't confuse scripts in the next one.
-    await waitForProcessToComplete(ns, ns.run(getFilePath('cleanup.js')), true);
-
-    // FINALLY: If configured, soft reset
-    if (options.reset || options['install-augmentations']) {
-        log(ns, '\nCatch you on the flippity-flip\n', true, 'success');
-        await ns.sleep(1000); // Pause for effect?
-        const resetScript = options['on-reset-script'] ??
-            // Default script (if none is specified) is stanek.js if we have it (which in turn will spawn daemon.js when done)
-            (purchasedAugmentations.includes(`Stanek's Gift - Genesis`) ? getFilePath('stanek.js') : getFilePath('daemon.js'));
-        const resetPid=await runCommand(ns,noAugsToInstall?
-            `ns.singularity.softReset(ns.args[0])`:`ns.singularity.installAugmentations(ns.args[0])`,null,[resetScript]);
-        if(resetPid)await waitForProcessToComplete(ns,resetPid,true);
-    } else
+    if (installing) await finishInstall(ns, options, purchasedAugmentations, noAugsToInstall);
+    else {
+        await waitForProcessToComplete(ns, ns.run(getFilePath('cleanup.js')), true);
         log(ns, `SUCCESS: Ready to ascend. In the future, you can run with --reset (or --install-augmentations) ` +
             `to actually perform the reset automatically.`, true, 'success');
+    }
     } finally {
         if(recoveryArmed && ns.getResetInfo().lastAugReset===reset.lastAugReset &&
             ns.getResetInfo().lastNodeReset===reset.lastNodeReset){
@@ -347,14 +342,53 @@ export async function main(ns) {
     }
 }
 
+async function finishInstall(ns, options, purchased, emptyQueue) {
+    await waitForProcessToComplete(ns, ns.run(getFilePath('cleanup.js')), true);
+    log(ns, '\nCatch you on the flippity-flip\n', true, 'success');
+    await ns.sleep(1000);
+    const resetScript = options['on-reset-script'] ??
+        (purchased.includes(`Stanek's Gift - Genesis`) ? getFilePath('stanek.js') : getFilePath('daemon.js'));
+    const resetPid = await runCommand(ns, emptyQueue ?
+        `ns.singularity.softReset(ns.args[0])` : `ns.singularity.installAugmentations(ns.args[0])`, null, [resetScript]);
+    if (resetPid) await waitForProcessToComplete(ns, resetPid, true);
+}
+
+async function sweepNeuroFlux(ns, record, factions, minimum = 0, queuePriceMultiplier = 0) {
+    try {
+        const stopPid = await runCommand(ns, `ns.ps().filter(s=>s.pid!==ns.pid&&s.filename!==ns.args[0]).forEach(s=>ns.kill(s.pid))`,
+            '/Temp/final-neuroflux-stop-spenders.js', [ns.getScriptName()]);
+        await waitForProcessToComplete(ns, stopPid, true);
+        const countAffordable = minimum ? `(offer) => {
+            const queued = (${countQueuedNeuroFlux.toString()})(ns.singularity.getOwnedAugmentations(), ns.singularity.getOwnedAugmentations(true));
+            return queued + (${quoteNeuroFluxLevels.toString()})(offer).levels;
+        }` : 'null';
+        const result = await getNsDataThroughFile(ns, `(${finalNeuroFluxSweep.toString()})(ns, JSON.parse(ns.args[0]), ${countAffordable})`,
+            '/Temp/final-neuroflux-result.txt', [JSON.stringify({ factions, minimum, queuePriceMultiplier })]);
+        record('neuroflux_policy', { phase: 'final-live-sweep', minimum, ...result });
+        log(ns, `INFO: Final NeuroFlux sweep bought ${result.bought} level(s), stopped on ${result.reason}. ` +
+            `Cash remaining ${result.cashAfter}.`, true, 'info');
+    } catch (e) {
+        record('neuroflux_policy', { phase: 'final-live-sweep', reason: 'error', error: String(e) });
+        log(ns, `WARNING: Final NeuroFlux sweep failed: ${String(e)}`, true, 'warning');
+    }
+}
+
 // Runs in one RAM-dodged helper: read actual game values after every successful purchase.
-function finalNeuroFluxSweep(ns, excludedFactions) {
+function finalNeuroFluxSweep(ns, { factions: excludedFactions, minimum, queuePriceMultiplier }, countAffordable) {
     const name="NeuroFlux Governor", cashBefore=ns.getPlayer().money;
     const providers=ns.getPlayer().factions.filter(f=>{
         if(excludedFactions.includes(f))return false;
         try{return ns.singularity.getAugmentationsFromFaction(f).includes(name);}catch{return false;}
     });
     let bought=0, spent=0, reason="no-joined-provider", nextPrice=null, nextRep=null, bestRep=null;
+    if (minimum) {
+        nextPrice = ns.singularity.getAugmentationPrice(name);
+        nextRep = ns.singularity.getAugmentationRepReq(name);
+        bestRep = Math.max(0, ...providers.map(f => ns.singularity.getFactionRep(f)));
+        if (countAffordable({ budget: cashBefore, price: nextPrice, repRequired: nextRep,
+            supplierRep: bestRep, queuePriceMultiplier }) < minimum)
+            return { bought, spent, cashBefore, cashAfter: cashBefore, reason: 'below-break-even', nextPrice, nextRep, bestRep };
+    }
     const failed=new Set();
     while(providers.length){
         nextPrice=ns.singularity.getAugmentationPrice(name);nextRep=ns.singularity.getAugmentationRepReq(name);

@@ -14,7 +14,9 @@ import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
-import { inferNeuroFluxLevels, isNeuroFluxLeftoverPolicy, meetsInstallCount } from './neuroflux-policy.js';
+import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
+
+const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -337,7 +339,7 @@ export async function main(ns) {
         log(ns, `WARNING: This script makes heavy use of singularity functions, which are quite expensive before you have SF4.3. ` +
             `Unless you have a lot of free RAM for temporary scripts, you may get runtime errors.`);
     const sf11Level = ownedSourceFiles[11] || 0;
-    augCountMult = 1.9 * [1, 0.96, 0.94, 0.93][sf11Level];
+    augCountMult = queuedAugmentationPriceMultiplier(sf11Level);
 
     log(ns, `Player has sf11Level ${sf11Level}, so the multiplier after each aug purchased is ${augCountMult}.`);
 
@@ -1208,7 +1210,7 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
     return { faction: augNfFaction.name, currentRep: augNfFaction.reputation, nextRep: nextNfRep, repGap, nextCost: nextNfCost, remainingBudget, budget };
 }
 
-async function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
+async function launchAscendForManagedInstall(ns, status, summary, resetInfo, minimumNeuroFlux = 0) {
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', options['on-reset-script']];
     const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
@@ -1220,7 +1222,9 @@ async function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
         if(options['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
             ascendArgs.push("--disable-reset-sweep");
     }
-    if (summary.pendingAugInclNfCount == 0)
+    if (minimumNeuroFlux)
+        ascendArgs.push("--minimum-neuroflux", minimumNeuroFlux);
+    else if (summary.pendingAugInclNfCount == 0)
         ascendArgs.push("--allow-soft-reset");
     log(ns, `INFO: faction-manager.js invoking ascend.js to install: ${summary.augSummary}`, true, 'info');
     try {
@@ -1242,10 +1246,10 @@ async function launchAscendForManagedInstall(ns, status, summary, resetInfo) {
                     .map(f => ({ name: f.name, rep: f.reputation, favor: f.favor }))
             }, "faction-manager");
         } catch { /* Telemetry must never prevent a reset. */ }
-        if(numAugsAwaitingInstall>0){
+        if(numAugsAwaitingInstall>0 || minimumNeuroFlux){
             const previous=readResetIntent(ns,resetInfo);
             await ns.write("reset-intent.txt",JSON.stringify({nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,
-                requestedAt:Date.now(),attempts:(previous?.attempts||0)+1}),"w");
+                requestedAt:Date.now(),attempts:(previous?.attempts||0)+1,minimumNeuroFlux}),"w");
         }
         ns.spawn(getFilePath('ascend.js'), { threads: 1, spawnDelay: 1000 }, ...ascendArgs);
         return `Invoking ascend.js to install: ${summary.augSummary}`;
@@ -1478,7 +1482,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const installTargetReady = options['install-for-augs'].some(a =>
         !(a == augTRP && bn3DaedalusBlockers.length > 0) &&
         (status.affordable_augs.includes(a) || status.awaiting_install_augs.includes(a)));
-    const nfLeftoverOnly = !bn3FirstInstallNfFallback; // NFG is final residual spending, not a reason for a new cycle.
+    const nfLeftoverOnly = !bn3FirstInstallNfFallback; // Standard batching counts unique augmentations.
     let shouldReset = installTargetReady || meetsInstallCount({
         leftoverOnly: nfLeftoverOnly, unique: summary.pendingAugCount, total: summary.pendingAugInclNfCount,
         uniqueThreshold: augsNeeded, totalThreshold: augsNeededInclNf
@@ -1530,9 +1534,10 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     // A previously committed install is not a new batch decision. Only resume in the
     // same cycle with a real queued batch, after the existing victory/XP checks above.
     const intent=readResetIntent(ns,resetInfo);
-    if(intent && numAugsAwaitingInstall===0)ns.rm("reset-intent.txt");
-    if(intent && numAugsAwaitingInstall>0 && ![3,8,9].includes(bitNode)){
-        const backoff=Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1)));
+    const intentMinimum = intent?.minimumNeuroFlux || 0;
+    const backoff = intent ? Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1))) : 0;
+    if(intent && !intentMinimum && numAugsAwaitingInstall===0)ns.rm("reset-intent.txt");
+    if(intent && numAugsAwaitingInstall>0 && status.awaiting_install_count_nf>=intentMinimum && ![3,8,9].includes(bitNode)){
         const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>p.filename.split("/").pop()==="ascend.js")','/Temp/reset-intent-ascend-active.txt');
         if(active||Date.now()-intent.requestedAt<backoff)return {status:"Committed reset: waiting for ascend handoff/retry cooldown."};
         const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
@@ -1540,7 +1545,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         purchaseableAugs=[];purchaseFactionRepCosts=[];
         const queuedStatus=buildAugmentationStatus();
         benchmarkPurchase(ns,"reset_resume",{attempts:intent.attempts,queued:numAugsAwaitingInstall});
-        return {status:await launchAscendForManagedInstall(ns,queuedStatus,getPendingAugmentationSummary(queuedStatus),resetInfo),installing:true};
+        return {status:await launchAscendForManagedInstall(ns,queuedStatus,getPendingAugmentationSummary(queuedStatus),resetInfo,intentMinimum),installing:true};
     }
     // Keep specialist routes, gang batching, explicit priority installs and established economies unchanged.
     const earlyInput = {
@@ -1630,8 +1635,6 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     }
 
     const quickInstallThreshold = options['player-in-gang'] ? 6 : 4;
-    // ECONOMY-SAFE-V1: ordinary nodes need concrete upgrades, not repeated
-    // NeuroFlux-only resets while the economy is still rebuilding.
     if (!cashRootGateActive && !inFirstBn9Aug && !bn8FrequentInstall &&
         (Date.now() - resetInfo.lastAugReset) < 20 * 60 * 1000 &&
         ((progressionOrdinary || nfLeftoverOnly) ? progressionPending.size : summary.pendingAugInclNfCount) >= quickInstallThreshold) {
@@ -1641,14 +1644,6 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             installCountdown = 30 * 1000;
     }
 
-    if (progressionOrdinary && !installTargetReady && progressionPending.size === 0 &&
-        (Date.now() - resetInfo.lastAugReset < 60 * 60000 ||
-            (status.unpurchased_count || 0) > 1)) {
-        state.reservedPurchase = 0;
-        state.installCountdown = 0;
-        writeInstallState(ns, state);
-        return { status: "Economy recovery: avoiding NeuroFlux-only reset while useful unique augmentations remain or reset is under an hour old." };
-    }
     if (progressionOrdinary && !installTargetReady && !earlyInstallReason &&
         Date.now() - resetInfo.lastAugReset < 60 * 60000 &&
         progressionPending.size < quickInstallThreshold) {
@@ -1656,8 +1651,43 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.installCountdown = 0;
     }
 
-    // Do not make a repeatable-only reset just because many levels are available or queued.
+    // Repeatable-only installs have their own break-even decision.
     if (nfLeftoverOnly && !installTargetReady && summary.pendingAugCount === 0) shouldReset = false;
+    if (!shouldReset && adaptive.eligible && summary.pendingAugCount === 0 && !options['neuroflux-disabled'] &&
+        !options['omit-aug'].some(aug => aug.replaceAll("_", " ") === strNF) &&
+        !installedAugmentations.includes(augTRP) && !daedalus?.joined && getReservedCash() <= 0) {
+        const targetEtas = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
+            .filter(target => !factionWorkIdleStatus || target.updated >= factionWorkIdleStatus.updated)
+            .map(target => target.status === "active" && Number(target.etaMs) > 0 ? Number(target.etaMs) : 0);
+        const nf = augmentationData[strNF];
+        const plan = evaluateNeuroFluxReset({
+            ageMs: Date.now() - resetInfo.lastAugReset,
+            nextEtaMs: targetEtas.length ? Math.min(...targetEtas) : null,
+            queued: status.awaiting_install_count_nf,
+            budget: playerData.money + stockValue,
+            price: nf?.price, repRequired: nf?.reputation,
+            supplierRep: factionData[nf?.getFromJoined()]?.reputation,
+            queuePriceMultiplier: resetInfo.ownedSF instanceof Map
+                ? queuedAugmentationPriceMultiplier(resetInfo.ownedSF.get(11)) : augCountMult,
+            levelGain: nf?.stats?.hacking_exp
+        });
+        if (plan.affordable || plan.queued)
+            benchmarkPurchase(ns, "adaptive_reset_evaluation", { ...plan, batch: "neuroflux-only", version: factionManagerVersion });
+        if (plan.install) {
+            if (intentMinimum && Date.now() - intent.requestedAt < backoff)
+                return { status: "NeuroFlux reset: waiting for the ascend retry cooldown." };
+            const delay = await shouldDelayAutomatedInstall(ns, resetInfo, status, 0, 0, true) ||
+                await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, false);
+            if (delay) return { status: delay };
+            state.reservedPurchase = 0;
+            state.installCountdown = 0;
+            writeInstallState(ns, state);
+            const description = `${plan.queued} queued + ${plan.affordable} affordable NeuroFlux levels; ` +
+                `${plan.minimumLevels} needed to cover ${formatDuration(plan.recoveryMs)} estimated recovery.`;
+            return { status: await launchAscendForManagedInstall(ns, status, { ...summary, augSummary: description },
+                resetInfo, plan.minimumLevels), installing: true };
+        }
+    }
     if (!shouldReset && bn8RedPillMode && !status.affordable_augs.includes(augTRP)) {
         state.reservedPurchase = 0;
         state.installCountdown = 0;
@@ -2847,7 +2877,8 @@ function displayFactionSummary(ns, sortBy, unique, overrideFinishedFactions, exc
 function readResetIntent(ns,reset){
     try{const p=JSON.parse(ns.read("reset-intent.txt")||"null");
         return p?.nodeStart===reset.lastNodeReset&&p?.augStart===reset.lastAugReset&&
-            Number.isFinite(p.requestedAt)&&Number.isFinite(p.attempts)?p:null;
+            Number.isFinite(p.requestedAt)&&Number.isFinite(p.attempts)&&
+            (p.minimumNeuroFlux == null || (Number.isSafeInteger(p.minimumNeuroFlux) && p.minimumNeuroFlux >= 0))?p:null;
     }catch{return null;}
 }
 // This is a bounded heuristic, not a measured time-to-victory model.

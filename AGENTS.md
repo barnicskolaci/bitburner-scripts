@@ -52,7 +52,7 @@ Project guidance for coding agents in `bitburner-scripts`.
 
 ## Augmentations, Reserves, And Stocks
 
-- `NeuroFlux Governor` is not a normal target. Buy NF only as leftover spend after concrete non-NF goals are in the final order; drop it first if budget shrinks. NF rep top-ups are capped final cleanup only, around 25k rep, and must not delay useful early resets.
+- Buy `NeuroFlux Governor` in the final live sweep after concrete non-NF goals. An economic NF-only install can proceed when affordable and queued levels cover estimated reset recovery, with concrete goals and specialist routes protected. Verify the minimum queued levels before installing. Keep NF reputation grinding out of the final sweep.
 - Donations are not a general reputation shortcut. Donate only for `The Red Pill` once it is the active path and post-pill cash is no longer strategic.
 - Purchase/top-up affordability must recompute the full normalized final order with prerequisites and price multipliers; never rely on stale marginal estimates.
 - Outside BN8, protect higher-rep or more expensive concrete non-NF targets before lower fillers. Active/recent faction rep targets that are budget-plausible, including small near-budget gaps, delay lower purchases until a fresh faction-work idle/no-action signal.
@@ -143,7 +143,7 @@ node -e "console.log(require('./darknet-worker.js').runSelfTest())"
 
 The command will output an object in the format `{ total, passed, failures }`. If the `failures` array is empty, all tests passed successfully.
 
-- Ordinary managed augmentation spending must verify stock positions are liquidated before any purchase, protect the selected concrete batch, give justified permanent home RAM a chance before optional spending, and perform a bounded live-price unique-then-NeuroFlux sweep before reset. Preserve specialised routes, explicit exclusions and Red Pill priority; do not create extra reputation grinds or reset solely for filler.
+- Ordinary managed augmentation spending must verify stock positions are liquidated before any purchase, protect the selected concrete batch, give justified permanent home RAM a chance before optional spending, and perform a bounded live-price unique-then-NeuroFlux sweep before reset. Preserve specialised routes, explicit exclusions and Red Pill priority.
 
 - Keep stock influence tied to fresh actual holdings: long grow, short hack, no opposing or XP manipulation. Darknet promotion is volatility only; automatically promote aligned owned exposure, never random unowned symbols. Evaluate home cores separately from RAM, credit only measured workloads and preserve essential augmentation cash.
 
