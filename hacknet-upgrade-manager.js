@@ -12,6 +12,7 @@ const argsSchema = [
     ['reserve', null], // Reserve this much cash (defaults to contents of reserve.txt if not specified)
     ['max-upgrades-per-run', 1], // Bounded batch for periodically scheduled ROI purchases.
     ['calibrated-roi', false], // Enabled by daemon for ordinary routes only.
+    ['income-cap', 0], // A strict per-upgrade cap; bypasses estimated payback.
     ['hash-servers', false],
     ['node-money-multiplier', 1],
 
@@ -74,7 +75,7 @@ function setStatus(ns, logMessage) {
 // Will buy the most effective hacknet upgrade, so long as it will pay for itself in the next {payoffTimeSeconds} seconds.
 /** @param {NS} ns **/
 export function upgradeHacknet(ns, maxSpend, maxPayoffTimeSeconds = 3600 /* 3600 sec == 1 hour */, options) {
-    if(options['calibrated-roi'])return upgradeCalibratedHacknet(ns,maxSpend,maxPayoffTimeSeconds,options);
+    if(options['calibrated-roi']||Number(options['income-cap'])>0)return upgradeCalibratedHacknet(ns,maxSpend,maxPayoffTimeSeconds,options);
     const currentHacknetMult = ns.getPlayer().mults.hacknet_node_money;
     // Get the lowest cache level, we do not consider upgrading the cache level of servers above this until all have the same cache level
     const minCacheLevel = [...Array(ns.hacknet.numNodes()).keys()].reduce((min, i) => Math.min(min, ns.hacknet.getNodeStats(i).cache), Number.MAX_VALUE);
@@ -162,8 +163,14 @@ export function upgradeHacknet(ns, maxSpend, maxPayoffTimeSeconds = 3600 /* 3600
 function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     const player=ns.getPlayer(),reset=ns.getResetInfo();
     const read=p=>{try{return JSON.parse(ns.read(p)||"null");}catch{return null;}};
+    const install=read("/Temp/faction-manager-install-state.txt"), intent=read("reset-intent.txt"), now=Date.now();
+    const incomeCap=Number(options['income-cap'])||0;
+    if(incomeCap>0&&((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
+        (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset))){
+        setStatus(ns,"Income-cap Hacknet purchase deferred: reset imminent.");return false;
+    }
     const reserve=progressionReserve({existing:Math.max(Number(options.reserve)||0,Number(ns.read("reserve.txt"))||0),
-        install:read("/Temp/faction-manager-install-state.txt"),goal:read(infrastructureGoalFile),reset,now:Date.now()});
+        install,goal:read(infrastructureGoalFile),reset,now});
     const hashServers=ns.hacknet.numNodes()>0?ns.hacknet.hashCapacity()>0:options['hash-servers'];
     const mult=player.mults.hacknet_node_money*Number(options['node-money-multiplier']);
     const rate=s=>hacknetProduction(s,hashServers,mult);
@@ -177,13 +184,13 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     }
     if(ns.hacknet.numNodes()<ns.hacknet.maxNumNodes())offers.push({kind:"new",i:-1,cost:ns.hacknet.getPurchaseNodeCost(),
         production:rate({level:1,ram:1,cores:1,ramUsed:0})});
-    const choice=chooseHacknetInvestment({offers,cash:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon});
-    if(!choice){setStatus(ns,"No affordable Hacknet investment meets calibrated payback.");return false;}
+    const choice=chooseHacknetInvestment({offers,cash:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon,incomeCap});
+    if(!choice){setStatus(ns,incomeCap>0?"No productive Hacknet upgrade fits income cap and protected cash.":"No affordable Hacknet investment meets calibrated payback.");return false;}
     const {kind,i,cost}=choice;
     const success=kind==="new"?ns.hacknet.purchaseNode()!==-1:
         kind==="level"?ns.hacknet.upgradeLevel(i,1):kind==="ram"?ns.hacknet.upgradeRam(i,1):ns.hacknet.upgradeCore(i,1);
     if(success){
-        writeBenchmark(ns,{event:"hacknet_roi_purchase",...choice,hashServers,reserve,horizonSeconds:horizon},"hacknet-upgrade-manager",reset);
+        writeBenchmark(ns,{event:"hacknet_roi_purchase",...choice,hashServers,reserve,horizonSeconds:horizon,incomeCap},"hacknet-upgrade-manager",reset);
         if(options.toast)ns.toast("Purchased Hacknet "+kind,"success");
     }
     setStatus(ns,(success?"Purchased ":"Failed to purchase ")+kind+" for "+formatMoney(cost)+
