@@ -2,6 +2,56 @@
 export const infrastructureSnapshotFile = "/Temp/infrastructure-roi.txt";
 export const infrastructurePurchaseFile = "/Temp/infrastructure-last-purchase.txt";
 export const infrastructureGoalFile = "/Temp/infrastructure-progression-goal.txt";
+export const cloudSpendingRevision = "2026-12-01-cloud-spending.1";
+const cloudSpendingFile = "cloud-spending.txt";
+
+export const cloudInventoryQuery = `ns.cloud.getServerNames().map(host => {
+    const { ip, maxRam } = ns.getServer(host);
+    return {id: ip, cost: ns.cloud.getServerCost(maxRam)};
+})`;
+
+function isCurrentCloudLedger(ledger, reset) {
+    return ledger?.nodeStart === reset.lastNodeReset && ledger?.augStart === reset.lastAugReset;
+}
+
+export function observeCloudSpending(prior, reset, inventory) {
+    const byId = isCurrentCloudLedger(prior, reset) ? { ...prior.byId } : {};
+    for (const { id, cost } of inventory) {
+        if (typeof id !== "string" || !id || !Number.isFinite(cost) || cost < 0) continue;
+        // In v3.0.1 an upgrade costs the difference between the two purchase quotes.
+        // An IP survives a rename. Keep previously observed spend after deletion.
+        byId[id] = Math.max(byId[id] || 0, cost);
+    }
+    const spent = Object.values(byId).reduce((sum, cost) => sum + cost, 0);
+    return { nodeStart: reset.lastNodeReset, augStart: reset.lastAugReset, byId, spent };
+}
+
+export async function refreshCloudSpending(ns, getData) {
+    const cycle = ns.getResetInfo();
+    const script = ns.getScriptName().split("/").pop();
+    const inventory = await getData(ns, cloudInventoryQuery, `/Temp/cloud-inventory-${script}.txt`, [], false, 1);
+    const reset = ns.getResetInfo();
+    if (cycle.lastNodeReset !== reset.lastNodeReset || cycle.lastAugReset !== reset.lastAugReset || !Array.isArray(inventory)) return;
+    const prior = readJson(ns, cloudSpendingFile);
+    const ledger = observeCloudSpending(prior, reset, inventory);
+    if (!isCurrentCloudLedger(prior, reset) || ledger.spent !== prior.spent)
+        await ns.write(cloudSpendingFile, JSON.stringify(ledger), "w");
+}
+
+export function getTrackedCloudSpend(ns) {
+    const ledger = readJson(ns, cloudSpendingFile);
+    return isCurrentCloudLedger(ledger, ns.getResetInfo()) && Number.isFinite(ledger.spent) ? ledger.spent : null;
+}
+
+export function remainingCloudBudget(income, spent, hackingFraction, bitNode) {
+    if (!income || !Number.isFinite(spent)) return 0;
+    const hackingAllowance = hackingFraction * Math.max(0, income.hacking || 0);
+    // Exclude the combined server debits from total income before subtracting cloud spend.
+    const totalAllowance = 0.001 * ((income.total || 0) - (income.servers || 0));
+    const seed = [3, 8, 10].includes(bitNode) ? 0 : 0.05 * Math.max(0, income.casino || 0) +
+        0.15 * Math.max(0, income.darknet || 0) + 0.10 * Math.max(0, income.infiltration || 0);
+    return Math.max(0, Math.max(hackingAllowance + seed, totalAllowance) - spent);
+}
 export function classifyInfrastructureWorker(p) {
     const name=String(p.filename??"").replace(/^\//,"");
     if(!/(^|\/)Remote\/(weak|grow|hack|manualhack)-target\.js$/.test(name))return null;

@@ -1,4 +1,6 @@
 import {classifyInfrastructureWorker,measureInfrastructureUsage,evaluateInfrastructure,observeInfrastructure,hacknetProduction,chooseHacknetInvestment,claimInfrastructurePurchase,releaseInfrastructurePurchase} from "../infrastructure-policy.js";
+import { getTrackedCloudSpend, observeCloudSpending, refreshCloudSpending, remainingCloudBudget } from '../infrastructure-policy.js';
+import assert from 'node:assert/strict';
 let n=0;const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(JSON.stringify([a,b]));n++;};
 const ok=a=>{if(!a)throw Error("assertion "+n);n++;};
 const proc=(tag,threads=10,filename="/Remote/weak-target.js")=>({filename,threads,args:["n00dles",0,0,tag]});
@@ -43,3 +45,29 @@ eq(await claimInfrastructurePurchase(mock(1)),true);eq(await claimInfrastructure
 releaseInfrastructurePurchase(mock(2));eq(await claimInfrastructurePurchase(mock(2)),false);
 releaseInfrastructurePurchase(mock(1));eq(await claimInfrastructurePurchase(mock(2)),true);
 console.log(n+" infrastructure ROI tests passed");
+
+const cloudCycle = { lastNodeReset: 200, lastAugReset: 300 };
+const firstCloudPurchase = observeCloudSpending(null, cloudCycle, [{ id: 'server-ip', cost: 900e6 }]);
+const upgradedCloud = observeCloudSpending(firstCloudPurchase, cloudCycle, [{ id: 'server-ip', cost: 1.8e9 }]);
+const deletedCloud = observeCloudSpending(upgradedCloud, cloudCycle, []);
+assert.equal(firstCloudPurchase.spent, 900e6);
+assert.equal(upgradedCloud.spent, 1.8e9, 'upgrades and renames retain a single server identity');
+assert.equal(deletedCloud.spent, 1.8e9, 'deleted capacity was still paid for');
+assert.equal(observeCloudSpending(deletedCloud, { ...cloudCycle, lastAugReset: 400 }, []).spent, 0);
+const cloudIncome = { hacking: 38.705e9, servers: -64.446e9, total: -25.741e9 };
+assert.equal(remainingCloudBudget(cloudIncome, deletedCloud.spent, .25, 10), 7.87625e9);
+assert.equal(remainingCloudBudget({ hacking: 0, servers: -500e9, total: -400e9 }, 0, .25, 10), 100e6);
+assert.equal(remainingCloudBudget({ casino: 10e9 }, 400e6, .25, 1), 100e6);
+assert.equal(remainingCloudBudget(cloudIncome, null, .25, 10), 0, 'wait for an initial inventory');
+
+let cloudFile = '', activeCycle = cloudCycle;
+const cloudNs = { getResetInfo: () => activeCycle, getScriptName: () => 'daemon.js',
+    read: () => cloudFile, write: async (_path, value) => { cloudFile = value; } };
+await refreshCloudSpending(cloudNs, async () => [{ id: 'server-ip', cost: 123 }]);
+assert.equal(getTrackedCloudSpend(cloudNs), 123, 'a new manager reads persisted spend');
+await refreshCloudSpending(cloudNs, async () => {
+    activeCycle = { ...activeCycle, lastAugReset: 400 };
+    return [{ id: 'previous-cycle', cost: 456 }];
+});
+assert.equal(getTrackedCloudSpend(cloudNs), null, 'discard an observation that crossed a reset');
+console.log('10 cloud spending checks passed');

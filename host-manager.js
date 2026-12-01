@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js'
-import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase } from './infrastructure-policy.js';
+import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, refreshCloudSpending } from './infrastructure-policy.js';
 
 // The purpose of the host manager is to buy the best servers it can
 // until it thinks RAM is underutilized enough that you don't need to anymore.
@@ -285,6 +285,10 @@ async function tryToBuyBestServerPossible(ns) {
     } else {
         purchasedServer = await getNsDataThroughFile(ns, `ns.cloud.purchaseServer(ns.args[0], ns.args[1])`, null,
             [purchasedServerName, maxRamPossibleToBuy]);
+    }
+    if (purchasedServer) {
+        try { await refreshCloudSpending(ns, getNsDataThroughFile); }
+        catch (err) { log(ns, `WARNING: Cloud spending refresh failed after purchase. ${String(err)}`, false, 'warning'); }
     }
     if(purchasedServer&&locked)await markInfrastructurePurchase(ns,"cloud",cost,roi);
     }finally{if(locked)releaseInfrastructurePurchase(ns);}

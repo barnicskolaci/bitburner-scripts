@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget } from './infrastructure-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
@@ -1008,25 +1009,8 @@ export async function main(ns) {
 
     /** Periodic scripts helper function: Get how much we're willing to spend on new servers (host-manager.js budget) */
     function getHostManagerBudget() {
-        const serverSpend = -(moneySources?.sinceInstall?.servers ?? 0); // This is given as a negative number (profit), we invert it to get it as a positive expense amount
-        const budget = Math.max(0,
-            // Ensure the total amount of money spent on new servers is less than the configured max spend amount
-            options['max-purchased-server-spend'] * (moneySources?.sinceInstall?.hacking ?? 0) - serverSpend,
-            // Special-case support: In some BNs hack income is severely penalized (or zero) but earning hack exp is still useful.
-            // To support these, always allow a small percentage (0.1%) of our total earnings (including other income sources) to be spent on servers
-            (moneySources?.sinceInstall?.total ?? 0) * 0.001 - serverSpend);
-        //log(ns, `Math.max(0, ${options['max-purchased-server-spend']} * (${formatMoney(moneySources?.sinceInstall?.hacking)} ?? 0) - ${formatMoney(serverSpend)}, ` +
-        //    `(${formatMoney(moneySources?.sinceInstall?.total)} ?? 0) * 0.001 - ${formatMoney(serverSpend)}) = ${formatMoney(budget)}`);
-        // ECONOMY-SAFE-V1: seed useful temporary capacity from non-hacking income too.
-        if (![3, 8, 10].includes(bitNodeN)) {
-            const income = moneySources?.sinceInstall || {};
-            const seed = 0.05 * Math.max(0, income.casino || 0) +
-                0.15 * Math.max(0, income.darknet || 0) +
-                0.10 * Math.max(0, income.infiltration || 0);
-            return Math.max(budget, Math.max(0,
-                options['max-purchased-server-spend'] * Math.max(0, income.hacking || 0) + seed - serverSpend));
-        }
-        return budget;
+        return remainingCloudBudget(moneySources?.sinceInstall, getTrackedCloudSpend(ns),
+            options['max-purchased-server-spend'], bitNodeN);
     }
 
     /** Check running status of scripts on servers
@@ -1290,6 +1274,8 @@ export async function main(ns) {
         have4sApi = have4sApi || await getNsDataThroughFile(ns, `ns.stock.has4SDataTixApi()`);
         // Update our cache of income / expenses by category
         moneySources = await getNsDataThroughFile(ns, 'ns.getMoneySources()');
+        try { await refreshCloudSpending(ns, getNsDataThroughFile); }
+        catch (err) { log(ns, `WARNING: Could not refresh cloud spending. ${getErrorInfo(err)}`, false, 'warning'); }
         // BENCHMARK-V2: record the spending allowance even when no purchasing manager launches.
         try {
             writeBenchmark(ns, {
@@ -1297,6 +1283,7 @@ export async function main(ns) {
                 node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null, augStart: benchmarkResetInfo?.lastAugReset ?? null,
                 cash: getPlayerMoney(ns), globalReserve: Number(ns.read("reserve.txt") || 0),
                 effectiveReserve: reservedMoney(ns), cloudBudget: getHostManagerBudget(),
+                cloudSpentSinceInstall: getTrackedCloudSpend(ns), cloudSpendingRevision,
                 have4sApi, haveTixApi, homePriorityTarget: priorityHomeRam,
                 cloudHackIncomeFraction: options['max-purchased-server-spend'],
                 hacknetEnabled: options['enable-hacknet-upgrade-manager'],
