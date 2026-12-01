@@ -284,3 +284,26 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
     }catch(e){record("home_core_evaluation",{reason:"error",error:String(e)});return false;}
     finally{if(locked)releaseInfrastructurePurchase(ns);}
 }
+
+// Home-only sharing uses a short lease; active shares already count in used RAM.
+export const homeShareLeaseFile="/Temp/home-faction-share-lease.txt";
+export function activeDirectRepTarget(t,now){
+    return t?.status==="active"&&t.method==="direct-work"&&typeof t.factionName==="string"&&
+        Number.isFinite(t.updated)&&now>=t.updated&&now-t.updated<=20000&&t.remainingRep>0;
+}
+export function homeSharePlan({homeRam,workerRam,fraction,freeRam,helperReserve,existingThreads=0,manualThreads=0}){
+    const valid=[homeRam,workerRam,fraction,freeRam,helperReserve,existingThreads,manualThreads].every(Number.isFinite)&&
+        homeRam>0&&workerRam>0&&fraction>0;
+    if(!valid)return {targetThreads:0,launchThreads:0,pendingRam:0};
+    const targetThreads=Math.max(0,Math.floor(homeRam*Math.min(1,fraction)/workerRam)-Math.max(0,manualThreads));
+    const current=Math.max(0,existingThreads);
+    const pendingRam=Math.max(0,targetThreads-current)*workerRam;
+    const launchThreads=Math.min(Math.max(0,targetThreads-current),
+        Math.max(0,Math.floor((freeRam-Math.max(0,helperReserve))/workerRam)));
+    return {targetThreads,launchThreads,pendingRam};
+}
+export function pendingHomeShareRam(lease,target,now){
+    return activeDirectRepTarget(target,now)&&lease?.faction===target.factionName&&
+        Number.isFinite(lease.updated)&&now>=lease.updated&&now-lease.updated<=30000&&
+        Number.isFinite(lease.pendingRam)&&lease.pendingRam>0?lease.pendingRam:0;
+}
