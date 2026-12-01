@@ -9,12 +9,12 @@ import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { reputationForFavor } from './favor-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
-import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks } from './company-policy.js';
+import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks, selectCompanyJob } from './company-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-12-01-cash-fallback.2";
+const workForFactionsVersion = "2026-12-01-company-jobs.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -3338,17 +3338,13 @@ async function ensureParallelCompanyWork(ns) {
             const config=companySpecificConfigs.find(c=>c.name===f),company=config?.companyName||f;
             const rep=await getCompanyReputation(ns,company),backdoored=await checkForBackdoor(ns,company);
             const threshold=backdoored?300000:400000;
-            const role=companyPromotionCandidates(jobs,player.skills,rep,config?.statModifier||0,backdoored)[0]?.role;
-            if (!role) continue;
-            // Applying is also how we promote; false may simply mean already in the best job.
-            await tryApplyToCompany(ns,company,role);
-            player=await getPlayerInfo(ns);
-            if (!player.jobs[company]) continue;
+            const { job } = await ensureBestCompanyJob(ns, company, player, rep, config?.statModifier || 0, backdoored);
+            if (!job) continue;
             if (work.type!=="COMPANY"||work.companyName!==company) {
                 if (!await getNsDataThroughFile(ns,'ns.singularity.workForCompany(ns.args[0],false)',null,[company])) continue;
             }
             if (parallelCompanyFaction!==f) benchmarkWork(ns,"parallel_progression",
-                {phase:"company-selected",faction:f,company,rep,targetRep:threshold,job:player.jobs[company]});
+                {phase:"company-selected",faction:f,company,rep,targetRep:threshold,job});
             parallelCompanyFaction=f;
             recordFocusStop(ns,"COMPANY",company,"Rep ≥ "+formatNumberShort(threshold));
             return true;
@@ -3416,6 +3412,35 @@ async function tryApplyToCompany(ns, company, role) {
     return await getNsDataThroughFile(ns, `ns.singularity.applyToCompany(ns.args[0], ns.args[1])`, null, [company, role])
 }
 
+const companyPositionCache = new Map();
+
+export async function ensureBestCompanyJob(ns, company, player, rep, statModifier, backdoored) {
+    const currentName = player.jobs[company];
+    const key = `${company}:${backdoored}`;
+    let positions = companyPositionCache.get(key);
+    if (!positions) {
+        try {
+            positions = await getNsDataThroughFile(ns,
+                'ns.singularity.getCompanyPositions(ns.args[0]).map(name => ns.singularity.getCompanyPositionInfo(ns.args[0], name))',
+                '/Temp/company-position-info-v1.txt', [company], false, 1);
+            if (Array.isArray(positions)) companyPositionCache.set(key, positions);
+        } catch (error) {
+            ns.print(`Could not read ${company} positions: ${String(error)}`);
+        }
+    }
+    if (!Array.isArray(positions)) {
+        const field = !currentName && companyPromotionCandidates(jobs, player.skills, rep, statModifier, backdoored)[0]?.role;
+        return { job: field ? await tryApplyToCompany(ns, company, field) : currentName };
+    }
+    const { applyField } = selectCompanyJob({ positions, skills: player.skills, rep, currentName });
+    const offered = applyField ? await tryApplyToCompany(ns, company, applyField) : null;
+    const job = offered ?? currentName;
+    const position = positions.find(candidate => candidate.name === job);
+    const next = positions.find(candidate => candidate.name === position?.nextPosition);
+    if (offered) log(ns, `Accepted ${offered} at ${company} for faster company progression.`, false, 'success');
+    return { job, next };
+}
+
 /** Check if the server associated with the specified company has been backdoored. TODO: We could be caching this result once true.
  * @param {NS} ns
  * @returns {Promise<boolean>} True if the company is backdoored */
@@ -3443,13 +3468,8 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
     if (player.factions.includes(factionName)) return false; // Only return true if we did work to earn a new faction invite
     if ((await checkFactionInvites(ns)).includes(factionName))
         return waitForInvite ? await waitForFactionInvite(ns, factionName) : false;
-    // TODO: In some scenarios, the best career path may require combat stats, this hard-codes the optimal path for hack stats
-    const itJob = jobs.find(j => j.name == "IT");
-    const softwareJob = jobs.find(j => j.name == "Software");
-    if (itJob.reqHck[0] + statModifier > player.skills.hacking) // We don't qualify to work for this company yet if we can't meet IT qualifications (lowest there are)
-        return ns.print(`Cannot yet work for "${companyName}": Need Hack ${itJob.reqHck[0] + statModifier} to get hired (current Hack: ${player.skills.hacking});`);
     ns.print(`Going to work for Company "${companyName}" next...`)
-    let currentReputation, currentRole = "", currentJobTier = -1; // TODO: Derive our current position and promotion index based on player.jobs[companyName]
+    let currentReputation;
     let lastStatus = "", lastStatusUpdateTime = 0;
     let isStudying = false, isWorking = false, decidedNotToStudy = false;
     let backdoored = await checkForBackdoor(ns, companyName);
@@ -3458,8 +3478,8 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
     // Membership still requires employment; apply rather than waiting indefinitely for an invite.
     if (factionName !== "Silhouette" && !player.jobs[companyName] &&
         await getCompanyReputation(ns, companyName) >= repRequiredForFaction) {
-        const role = companyPromotionCandidates(jobs, player.skills, repRequiredForFaction, statModifier, backdoored)[0]?.role;
-        if (!role || !await tryApplyToCompany(ns, companyName, role)) return false;
+        const { job } = await ensureBestCompanyJob(ns, companyName, player, repRequiredForFaction, statModifier, backdoored);
+        if (!job) return false;
         player = await getPlayerInfo(ns);
     }
     while (((currentReputation = (await getCompanyReputation(ns, companyName))) < repRequiredForFaction) && !player.factions.includes(factionName)) {
@@ -3467,41 +3487,22 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
             mainLoopStart = 0;
             return ns.print('INFO: Interrupting corporation work to check on high-level priorities.');
         }
-        // Determine the next promotion we're striving for (the sooner we get promoted, the faster we can earn company rep)
-        const getTier = job => Math.min( // Check all requirements for all job (taking into account modifiers) and find the minimum we meet
-            job.reqRep.filter(r => (r * (backdoored ? 0.75 : 1)) <= currentReputation).length,
-            job.reqHck.filter(h => (h === 0 ? 0 : h + statModifier) <= player.skills.hacking).length,
-            job.reqCha.filter(c => (c === 0 ? 0 : c + statModifier) <= player.skills.charisma).length) - 1;
-        // It's generally best to hop back-and-forth between it and software engineer career paths (rep gain is about the same, but better money from software)
-        const qualifyingItTier = getTier(itJob), qualifyingSoftwareTier = getTier(softwareJob);
-        const bestPromotion = companyPromotionCandidates(jobs,player.skills,currentReputation,statModifier,backdoored)[0];
-        const bestJobTier = bestPromotion?.tier ?? Math.max(qualifyingItTier,qualifyingSoftwareTier);
-        const bestRoleName = bestPromotion?.role ?? (qualifyingItTier > qualifyingSoftwareTier ? "IT" : "Software");
-        if (currentJobTier < bestJobTier || currentRole != bestRoleName) { // We are ready for a promotion, ask for one!
-            if (await tryApplyToCompany(ns, companyName, bestRoleName))
-                log(ns, `Successfully applied to "${companyName}" for a '${bestRoleName}' Job or Promotion`, false, 'success');
-            else if (currentJobTier !== -1) // Unless we just restarted "work-for-factions" and lost track of our current job, this is an error
-                log(ns, `Application to "${companyName}" for a '${bestRoleName}' Job or Promotion failed.`, false, 'error');
-            currentJobTier = bestJobTier; // API to apply for a job immediately gives us the highest tier we qualify for
-            currentRole = bestRoleName;
-            player = await getPlayerInfo(ns); // Update player.jobs info after attempted promotion
-        }
-        const currentJob = player.jobs[companyName];
-        const nextJobTier = currentRole == "IT" ? currentJobTier : currentJobTier + 1;
-        const nextJobName = currentRole == "IT" || nextJobTier >= itJob.reqRep.length ? "Software" : "IT";
-        const nextJob = nextJobName == "IT" ? itJob : softwareJob;
-        const requiredRep = nextJob.reqRep[nextJobTier] * (backdoored ? 0.75 : 1); // Rep requirement is decreased when company server is backdoored
-        const requiredHack = nextJob.reqHck[nextJobTier] === 0 ? 0 : nextJob.reqHck[nextJobTier] + statModifier; // Stat modifier only applies to non-zero reqs
-        const requiredCha = nextJob.reqCha[nextJobTier] === 0 ? 0 : nextJob.reqCha[nextJobTier] + statModifier; // Stat modifier only applies to non-zero reqs
-        let status = `Next promotion ('${nextJobName}' #${nextJobTier}) at Hack:${requiredHack} Cha:${requiredCha} Rep:${requiredRep?.toLocaleString('en')}` +
-            (repRequiredForFaction > requiredRep ? '' : `, but we won't need it, because we'll sooner hit ${repRequiredForFaction.toLocaleString('en')} reputation to unlock company faction "${factionName}"!`);
-        if (nextJobTier >= nextJob.reqHck.length) // Special case status message if we're at the maximum promotion, but need additional reputation to unlock the company
-            status = `We've reached the maximum promotion level, but are continuing to work until we hit ${repRequiredForFaction.toLocaleString('en')} reputation to unlock company faction "${factionName}."`;
+        const { job, next } = await ensureBestCompanyJob(ns, companyName, player, currentReputation, statModifier, backdoored);
+        if (!job) return false;
+        if (job !== player.jobs[companyName]) player = await getPlayerInfo(ns);
+        const requiredRep = next?.requiredReputation ?? repRequiredForFaction;
+        const requiredHack = next?.requiredSkills.hacking ?? 0;
+        const requiredCha = next?.requiredSkills.charisma ?? 0;
+        let status = next && requiredRep < repRequiredForFaction
+            ? `Next promotion to ${next.name} at Hack ${requiredHack}, Cha ${requiredCha}, Rep ${requiredRep.toLocaleString('en')}.`
+            : `Working toward ${repRequiredForFaction.toLocaleString('en')} reputation to unlock ${factionName}.`;
         // Monitor that we are still performing the expected work
         let currentWork = await getCurrentWorkInfo(ns);
         // We should only study at university if every other requirement is met but Charisma
         // (assume daemon is grinding hack XP as fast as it can, so no point in studying for that)
-        if (requiredRep < repRequiredForFaction && currentReputation >= requiredRep && player.skills.hacking >= requiredHack && player.skills.charisma < requiredCha && !options['no-studying']) {
+        if (next && requiredRep < repRequiredForFaction && currentReputation >= requiredRep &&
+            Object.entries(next.requiredSkills).every(([skill, value]) => skill === 'charisma' || player.skills[skill] >= value) &&
+            player.skills.charisma < requiredCha && !options['no-studying']) {
             // Check whether we can train stats in a "reasonable amount of time"
             const em = requiredCha / options['training-stat-per-multi-threshold'];
             const chaHeuristic = classHeuristic(player, 'charisma');
@@ -3553,12 +3554,6 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
             }
         }
 
-        // Regardless of the earlier promotion logic, always try for a promotion to make sure we don't miss a promotion due to buggy logic
-        if (await tryApplyToCompany(ns, companyName, currentRole)) {
-            player = await getPlayerInfo(ns); // Find out what our new job is
-            log(ns, `Unexpected '${currentRole}' promotion from ${currentJob} to "${player.jobs[companyName]}. Promotion logic must be off..."`, false, 'warning');
-        }
-
         // If not studying, ensure we are working for this company
         if (!isStudying && (!isWorking || currentWork.companyName != companyName)) {
             if (isWorking) { // Log a warning if we discovered that work we previously began was disrupted
@@ -3589,12 +3584,12 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
                 rep: currentReputation, target: repRequiredForFaction,
                 repPerSec: repGainRate, backdoored, focused: shouldFocus,
                 studying: isStudying, working: isWorking,
-                promotion: { role: nextJobName, tier: nextJobTier,
+                promotion: { role: next?.field ?? null, position: next?.name ?? null,
                     rep: requiredRep, hack: requiredHack, cha: requiredCha }
             });
             const eta = !isWorking || !(repGainRate > 0) ? "?" : formatDuration(1000 * Math.max(0, Math.min(requiredRep || repRequiredForFaction,repRequiredForFaction) - currentReputation) / repGainRate);
             player = await getPlayerInfo(ns);
-            ns.print(`Currently a "${player.jobs[companyName]}" ('${currentRole}' #${currentJobTier}) for "${companyName}" earning ${formatNumberShort(repGainRate)} rep/sec. ` +
+            ns.print(`Currently a "${player.jobs[companyName]}" for "${companyName}" earning ${formatNumberShort(repGainRate)} rep/sec. ` +
                 (hasFocusPenalty && !shouldFocus ? `(after 20% non-focus Penalty)` : '') + `\n` +
                 `${status}\nCurrent player stats are Hack:${player.skills.hacking} ${player.skills.hacking >= (requiredHack || 0) ? '✓' : '✗'} ` +
                 `Cha:${player.skills.charisma} ${player.skills.charisma >= (requiredCha || 0) ? '✓' : '✗'} ` +

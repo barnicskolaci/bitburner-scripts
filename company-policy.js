@@ -1,4 +1,87 @@
-// Company work formula from game v3.0.1 (3162fd2), IT/software tracks only.
+// Entry positions and skill weights from v3.0.1 JobTracks and CompanyPositionsMetadata.
+// Singularity exposes live requirements and wages, but not the reputation weights.
+const jobTrackEntries = {
+    Software: "Software Engineering Intern",
+    "Software Consultant": "Software Consultant",
+    IT: "IT Intern",
+    "Security Engineer": "Security Engineer",
+    "Network Engineer": "Network Engineer",
+    Business: "Business Intern",
+    "Business Consultant": "Business Consultant",
+    Security: "Security Guard",
+    Agent: "Field Agent",
+    Employee: "Employee",
+    "Part-time Employee": "Part-time Employee",
+    Waiter: "Waiter",
+    "Part-time Waiter": "Part-time Waiter",
+};
+const jobWeights = {
+    "Software Engineering Intern": [0.9, 85, 15],
+    "Junior Software Engineer": [1.1, 85, 15],
+    "Senior Software Engineer": [1.3, 80, 20],
+    "Lead Software Developer": [1.5, 75, 25],
+    "Head of Software": [1.6, 75, 25],
+    "Head of Engineering": [1.6, 75, 25],
+    "Vice President of Technology": [1.75, 70, 30],
+    "Chief Technology Officer": [2, 65, 35],
+    "IT Intern": [0.9, 90, 10],
+    "IT Analyst": [1.1, 85, 15],
+    "IT Manager": [1.3, 80, 20],
+    "Systems Administrator": [1.4, 80, 20],
+    "Security Engineer": [1.2, 85, 15],
+    "Network Engineer": [1.2, 85, 15],
+    "Network Administrator": [1.3, 80, 20],
+    "Business Intern": [0.9, 10, 90],
+    "Business Analyst": [1.1, 15, 85],
+    "Business Manager": [1.3, 15, 85],
+    "Operations Manager": [1.5, 15, 85],
+    "Chief Financial Officer": [1.6, 10, 90],
+    "Chief Executive Officer": [1.75, 10, 90],
+    "Security Guard": [1, 5, 15, 20, 20, 20, 20],
+    "Security Officer": [1.1, 10, 10, 20, 20, 20, 20],
+    "Security Supervisor": [1.25, 10, 30, 15, 15, 15, 15],
+    "Head of Security": [1.4, 10, 30, 15, 15, 15, 15],
+    "Field Agent": [1, 10, 20, 15, 15, 20, 20],
+    "Secret Agent": [1.25, 15, 15, 15, 15, 20, 20],
+    "Special Operative": [1.5, 15, 15, 15, 15, 20, 20],
+    Waiter: [1, 0, 70, 10, 0, 10, 10],
+    Employee: [1, 0, 70, 10, 0, 10, 10],
+    "Software Consultant": [1, 80, 20],
+    "Senior Software Consultant": [1.2, 75, 25],
+    "Business Consultant": [1, 20, 80],
+    "Senior Business Consultant": [1.2, 15, 85],
+    "Part-time Waiter": [1, 0, 70, 10, 0, 10, 10],
+    "Part-time Employee": [1, 0, 70, 10, 0, 10, 10],
+};
+const jobSkills = ["hacking", "charisma", "strength", "defense", "dexterity", "agility"];
+
+export function selectCompanyJob({ positions, skills, rep, currentName }) {
+    const byName = new Map(positions.map(position => [position.name, position]));
+    const qualifies = position => position && rep >= position.requiredReputation &&
+        Object.entries(position.requiredSkills).every(([skill, level]) => (skills[skill] ?? 0) >= level);
+    // Intelligence and the player's company rep multipliers are common to all jobs here.
+    const score = position => {
+        const [multiplier, ...weights] = jobWeights[position?.name] ?? [];
+        return multiplier * weights.reduce((sum, weight, index) => sum + weight * (skills[jobSkills[index]] ?? 0), 0);
+    };
+    let position = byName.get(currentName), applyField = null;
+    if (currentName && !Number.isFinite(score(position))) return { position, applyField, next: null };
+    for (const [field, entry] of Object.entries(jobTrackEntries)) {
+        let offer = byName.get(entry);
+        if (!qualifies(offer)) continue;
+        // applyToCompany starts at the entry position and walks the available, qualified promotions.
+        while (qualifies(byName.get(offer.nextPosition))) offer = byName.get(offer.nextPosition);
+        const delta = score(offer) - score(position);
+        if (Number.isFinite(score(offer)) && (!position || delta > 1e-9 ||
+            (Math.abs(delta) <= 1e-9 && offer.salary > position.salary))) {
+            position = offer;
+            applyField = field;
+        }
+    }
+    return { position, applyField, next: byName.get(position?.nextPosition) ?? null };
+}
+
+// Legacy IT/software estimates used for ranking company invitation targets.
 // Estimates hold current skills fixed and include promotions as rep accumulates.
 export function companyPromotionCandidates(jobs, skills, rep, offset, backdoored) {
     return jobs.flatMap(job => job.reqRep.map((req,tier) => {
