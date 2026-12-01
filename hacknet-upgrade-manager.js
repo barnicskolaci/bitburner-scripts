@@ -41,8 +41,9 @@ export async function main(ns) {
     setStatus(ns, `Starting hacknet-upgrade-manager with purchase payoff time limit of ${formatDuration(maxPayoffTime * 1000)} and ` +
         (maxSpend == Number.MAX_VALUE ? 'no spending limit' : `a spend limit of ${formatMoney(maxSpend)}`) +
         `. Current fleet: ${ns.hacknet.numNodes()} nodes...`);
-    let purchases=0;
+    let purchases=0, attempts=0;
     do {
+        attempts++;
         if(!(maxSpend>0))break;
         try {
             const moneySpent = upgradeHacknet(ns, maxSpend, maxPayoffTime, options);
@@ -62,7 +63,7 @@ export async function main(ns) {
                 (typeof err === 'string' ? err : err.message || JSON.stringify(err)), false, 'warning');
         }
         if (continuous) await ns.sleep(interval);
-    } while (continuous || (options['calibrated-roi'] && purchases<Math.max(1,Math.min(64,Number(options['max-upgrades-per-run'])||1))));
+    } while (continuous || (options['calibrated-roi'] && attempts<Math.max(1,Math.min(64,Number(options['max-upgrades-per-run'])||1))));
 }
 
 let lastUpgradeLog = "";
