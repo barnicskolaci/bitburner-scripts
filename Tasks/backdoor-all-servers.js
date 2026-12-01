@@ -33,8 +33,11 @@ export async function main(ns) {
             for (j of (await getNsDataThroughFile(ns, `ns.scan(ns.args[0])`, null, [servers[i]])))
                 if (!servers.includes(j)) servers.push(j), routes[j] = routes[servers[i]].slice(), routes[j].push(j);
 
-        // Filter out servers that cannot or should not be hacked / backdoored
-        const hackableServers = servers.filter(s => s != "home" && !s.includes("hacknet-") && !s.includes("daemon")) /*or whatever you name your purchased servers*/
+        // Keep owned servers in the scan routes and exclude them from the target list.
+        const hackableServers = await getNsDataThroughFile(ns,
+            'ns.args.filter(host => !ns.getServer(host).purchasedByPlayer)',
+            '/Temp/backdoor-unowned-servers.txt', servers);
+        if (hackableServers.length === 0) return;
 
         // Get the required hacking level of each server
         const dictRequiredHackingLevels = await getNsDataThroughFile(ns,
