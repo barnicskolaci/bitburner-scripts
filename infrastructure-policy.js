@@ -307,3 +307,36 @@ export function pendingHomeShareRam(lease,target,now){
         Number.isFinite(lease.updated)&&now>=lease.updated&&now-lease.updated<=30000&&
         Number.isFinite(lease.pendingRam)&&lease.pendingRam>0?lease.pendingRam:0;
 }
+
+// Live hybrid scheduler: allocation applies to usable hacking RAM after helpers/sharing.
+export const hybridCashGoalFile="/Temp/hybrid-cash-goal.txt";
+export function hybridMoneyFraction({cash,stocks=0,cashRequired,passivePerSecond=0,urgentXp=false,previous=null}){
+    const wealth=Math.max(0,Number(cash)||0)+Math.max(0,Number(stocks)||0);
+    const target=Math.max(0,Number(cashRequired)||0);
+    const passive=Math.max(0,Number(passivePerSecond)||0)*60;
+    const coverage=target>0?Math.min(1,(wealth+Math.min(target*.25,passive))/target):null;
+    let desired=coverage===null?.5:.9-.8*coverage;
+    if(urgentXp)desired=Math.min(desired,.1+.4*(1-(coverage??.5)));
+    desired=Math.max(.1,Math.min(.9,desired));
+    const fraction=Number.isFinite(previous)?Math.max(previous-.1,Math.min(previous+.1,desired)):desired;
+    return {fraction:Math.max(.1,Math.min(.9,fraction)),desired,coverage,wealth,target,passivePerSecond};
+}
+export function hybridRamBudget({hosts,moneyFraction,hasXpTarget=true,utilization=.95}){
+    let capacity=0,money=0,xp=0,free=0;
+    for(const h of hosts){
+        const usable=Math.max(0,h.capacity-Math.max(0,h.used-h.money-h.xp));
+        capacity+=usable;money+=h.money;xp+=h.xp;free+=Math.max(0,h.capacity-h.used);
+    }
+    const budget=capacity*Math.max(0,Math.min(1,utilization));
+    const moneyTarget=budget*(hasXpTarget?Math.max(.1,Math.min(.9,moneyFraction)):1);
+    const xpTarget=Math.max(0,budget-moneyTarget);
+    const moneyAllowance=Math.max(0,Math.min(free,moneyTarget-money));
+    // Leave the largest hosts available for whole grow/hack jobs; reserve small free slots first.
+    let withheld=Math.max(0,free-moneyAllowance);
+    const reservations=new Map();
+    for(const h of [...hosts].sort((a,b)=>(a.capacity-a.used)-(b.capacity-b.used))){
+        const amount=Math.min(withheld,Math.max(0,h.capacity-h.used));
+        if(amount>0){reservations.set(h.name,amount);withheld-=amount;}
+    }
+    return {capacity,money,xp,free,budget,moneyTarget,xpTarget,moneyAllowance,reservations};
+}
