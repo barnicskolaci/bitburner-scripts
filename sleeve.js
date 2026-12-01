@@ -45,7 +45,7 @@ const covenantFactionName = "The Covenant";
 let cachedCrimeStats, workByFaction; // Cache of crime statistics and which factions support which work
 let task, lastStatusUpdateTime, lastPurchaseTime, lastPurchaseStatusUpdate, availableAugs, cacheExpiry,
     shockChance, lastRerollTime, bladeburnerCooldown, lastSleeveHp, lastSleeveShock; // State by sleeve
-let numSleeves, ownedSourceFiles, playerInGang, playerInBladeburner, bladeburnerCityChaos, bladeburnerContractChances, bladeburnerContractCounts, followPlayerSleeve;
+let numSleeves, ownedSourceFiles, earnedSourceFiles, playerInGang, playerInBladeburner, bladeburnerCityChaos, bladeburnerContractChances, bladeburnerContractCounts, followPlayerSleeve;
 let options;
 
 export function autocomplete(data, _) {
@@ -66,6 +66,7 @@ export async function main(ns) {
     playerInGang = playerInBladeburner = false;
     // Ensure we have access to sleeves
     ownedSourceFiles = await getActiveSourceFiles(ns);
+    earnedSourceFiles = await getActiveSourceFiles(ns, false);
     if (!(10 in ownedSourceFiles))
         return ns.tprint("WARNING: You cannot run sleeve.js until you do BN10.");
     // Start the main loop
@@ -178,7 +179,7 @@ async function manageSleeveInfrastructure(ns, playerInfo, resetInfo, reserve, cu
     let sleeves = sleeveInfo;
     // BN10 reserve is meant to protect Covenant sleeve purchases from other scripts, not from sleeve.js itself.
     let availableMoney = playerInfo.money - (resetInfo.currentNode == 10 ? 0 : reserve);
-    const targetSleeveCount = Math.min(8, 6 + (ownedSourceFiles[10] || 0));
+    const targetSleeveCount = Math.min(8, 6 + (earnedSourceFiles[10] || 0));
 
     while (numSleeves < targetSleeveCount) {
         const cost = await getNsDataThroughFile(ns, 'ns.sleeve.getSleeveCost()');
@@ -321,7 +322,7 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
     // To time-balance between being useful and recovering from shock more quickly - sleeves have a random chance to be put
     // on shock recovery. To avoid frequently interrupting tasks that take a while to complete, only re-roll every so often.
     if (sleeve.shock > 0 && options['shock-recovery'] > 0) {
-        if (Date.now() - (lastRerollTime[i] || 0) < rerollTime) {
+        if (shockChance[i] === undefined || Date.now() - (lastRerollTime[i] || 0) >= rerollTime) {
             shockChance[i] = Math.random();
             lastRerollTime[i] = Date.now();
         }

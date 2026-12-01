@@ -27,7 +27,7 @@ const argsSchema = [
     ['prioritize-home-ram', false], // If set to true, will spend as much money as possible on upgrading home RAM before buying augmentations
 ];
 
-const ascendVersion = "2026-11-29-reset-sweep.1";
+const ascendVersion = "2026-11-30-final-neuroflux.1";
 const augCashRoot = "CashRoot Starter Kit";
 
 export function autocomplete(data, args) {
@@ -52,6 +52,17 @@ export async function main(ns) {
     const managed=options['managed-reset-sweep']&&usesDaedalusVictoryPriority(reset.currentNode)&&
         (options.reset||options['install-augmentations'])&&!options['cashroot-only'];
     const record=(event,fields)=>writeBenchmark(ns,{event,...fields},"ascend",reset);
+    const installing=!!(options.reset||options['install-augmentations']);
+    const nfName="NeuroFlux Governor";
+    let exclusions={augs:[],factions:[]}, exclusionsValid=true;
+    try {
+        const parsed=JSON.parse(options['sweep-exclusions']);
+        if (!parsed || !Array.isArray(parsed.augs??[]) || !Array.isArray(parsed.factions??[])) throw Error("invalid exclusions");
+        exclusions={augs:parsed.augs??[],factions:parsed.factions??[]};
+    } catch(e) { exclusionsValid=false; log(ns,"WARNING: Invalid final sweep exclusions: "+String(e),true,"warning"); }
+    const allowFinalNf=installing && reset.currentNode!==8 && !options['cashroot-only'] &&
+        exclusionsValid && !options['disable-reset-sweep'] && !exclusions.augs.includes(nfName);
+    const uniqueSweepExclusions=JSON.stringify({...exclusions,augs:[...new Set([...exclusions.augs,nfName])]});
     // Kill every script except this one, since it can interfere with out spending
     let pid = await runCommand(ns, `ns.ps().filter(s => s.filename != ns.args[0]).forEach(s => ns.kill(s.pid));`,
         '/Temp/kill-everything-but.js', [ns.getScriptName()]);
@@ -124,7 +135,7 @@ export async function main(ns) {
     }
 
     const facmanArgs = ['--purchase', '--verbose'];
-    if (options.reset || options['install-augmentations']) facmanArgs.push('--reset-batch');
+    if (installing) facmanArgs.push('--reset-batch', '--neuroflux-disabled');
     if (options['cashroot-only']) facmanArgs.push('--purchase-mode', 'cashroot-only');
     if (options['skip-staneks-gift']) facmanArgs.push('--ignore-stanek');
     if(managed){
@@ -176,7 +187,7 @@ export async function main(ns) {
             const deadline=Date.now()+45000;
             const pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
                 dependencies:["benchmark-policy.js","progression-investment-policy.js","victory-policy.js"].map(getFilePath),
-                args:[deadline-1000,reset.lastNodeReset,"pre-reset",reset.lastAugReset,options['sweep-exclusions']],
+                args:[deadline-1000,reset.lastNodeReset,"pre-reset",reset.lastAugReset,uniqueSweepExclusions],
                 deadline,resultFile:"/Temp/intelligence-harvest-result.txt",
                 expected:{nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,phase:"pre-reset"}});
             const {result,...diagnostic}=pass;
@@ -269,6 +280,30 @@ export async function main(ns) {
         await waitForProcessToComplete(ns, pid, true);
     }
 
+    // LAST PURCHASE: stop remaining local spenders, then exhaust the real cash/rep budget on NF.
+    // No new reputation grind, donations, speculative purchases, or reset trigger.
+    if (allowFinalNf) {
+        try {
+            const stopPid=await runCommand(ns, `ns.ps().filter(s=>s.pid!==ns.pid&&s.filename!==ns.args[0]).forEach(s=>ns.kill(s.pid))`,
+                '/Temp/final-neuroflux-stop-spenders.js',[ns.getScriptName()]);
+            await waitForProcessToComplete(ns,stopPid,true);
+            const result=await getNsDataThroughFile(ns, `(${finalNeuroFluxSweep.toString()})(ns,JSON.parse(ns.args[0]))`,
+                '/Temp/final-neuroflux-result.txt',[JSON.stringify(exclusions.factions)]);
+            record("neuroflux_policy",{phase:"final-live-sweep",...result});
+            log(ns,"INFO: Final NeuroFlux sweep bought "+result.bought+" level(s); stopped: "+result.reason+
+                "; cash remaining "+result.cashAfter+".",true,"info");
+        } catch(e) {
+            record("neuroflux_policy",{phase:"final-live-sweep",reason:"error",error:String(e)});
+            log(ns,"WARNING: Final NeuroFlux sweep failed: "+String(e),true,"warning");
+        }
+    } else if(installing) record("neuroflux_policy",{phase:"final-live-sweep",reason:"excluded-or-special-mode"});
+    if(installing){
+        purchasedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations(true)','/Temp/player-augs-purchased.txt');
+        installedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations()','/Temp/player-augs-installed.txt');
+        noAugsToInstall=purchasedAugmentations.length===installedAugmentations.length;
+        if(noAugsToInstall&&!options['allow-soft-reset'])return log(ns,"ERROR: No queued augmentations; refusing reset.",true,"error");
+    }
+
     // Clean up our temp folder - it's good to do this once in a while to reduce the save footprint
     // As well as to ensure that data written out on this bitnode don't confuse scripts in the next one.
     await waitForProcessToComplete(ns, ns.run(getFilePath('cleanup.js')), true);
@@ -287,4 +322,36 @@ export async function main(ns) {
     } else
         log(ns, `SUCCESS: Ready to ascend. In the future, you can run with --reset (or --install-augmentations) ` +
             `to actually perform the reset automatically.`, true, 'success');
+}
+
+// Runs in one RAM-dodged helper: read actual game values after every successful purchase.
+function finalNeuroFluxSweep(ns, excludedFactions) {
+    const name="NeuroFlux Governor", cashBefore=ns.getPlayer().money;
+    const providers=ns.getPlayer().factions.filter(f=>{
+        if(excludedFactions.includes(f))return false;
+        try{return ns.singularity.getAugmentationsFromFaction(f).includes(name);}catch{return false;}
+    });
+    let bought=0, spent=0, reason="no-joined-provider", nextPrice=null, nextRep=null, bestRep=null;
+    const failed=new Set();
+    while(providers.length){
+        nextPrice=ns.singularity.getAugmentationPrice(name);nextRep=ns.singularity.getAugmentationRepReq(name);
+        const cash=ns.getPlayer().money;
+        if(!Number.isFinite(nextPrice)||nextPrice<=0||!Number.isFinite(nextRep)){reason="invalid-quote";break;}
+        if(nextPrice>cash){reason="cash";break;}
+        const ranked=providers.map(f=>({f,rep:ns.singularity.getFactionRep(f)})).sort((a,b)=>b.rep-a.rep);
+        bestRep=ranked[0].rep;
+        const eligible=ranked.filter(p=>p.rep>=nextRep&&!failed.has(p.f));
+        if(!eligible.length){reason=bestRep<nextRep?"reputation":"purchase-rejected";break;}
+        let ok=false;
+        for(const p of eligible){
+            try{if(ns.singularity.purchaseAugmentation(p.f,name)){ok=true;break;}}catch{}
+            failed.add(p.f);
+        }
+        if(!ok){reason="purchase-rejected";break;}
+        bought++;spent+=nextPrice;
+        // Prevent runaway retries if a game/mod reports success without advancing the price or requirement.
+        if(ns.getPlayer().money>=cash&&ns.singularity.getAugmentationRepReq(name)<=nextRep){reason="no-purchase-progress";break;}
+        failed.clear();
+    }
+    return {bought,spent,cashBefore,cashAfter:ns.getPlayer().money,reason,nextPrice,nextRep,bestRep};
 }
