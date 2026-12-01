@@ -27,7 +27,7 @@ const argsSchema = [
     ['prioritize-home-ram', false], // If set to true, will spend as much money as possible on upgrading home RAM before buying augmentations
 ];
 
-const ascendVersion = "2026-11-30-final-neuroflux.1";
+const ascendVersion = "2026-12-01-protected-infrastructure.1";
 const augCashRoot = "CashRoot Starter Kit";
 
 export function autocomplete(data, args) {
@@ -187,7 +187,8 @@ export async function main(ns) {
                 record("home_ram_upgrade",{phase:"after-core-batch",previousRam:homeRam,ram:homeRam*2,cost});
             }
         }catch(e){record("reset_home_ram_evaluation",{reason:"error",error:String(e)});}
-        await tryUpgradeHomeCore(ns,getNsDataThroughFile,{resetMode:true,record:(event,fields)=>record(event,{phase:"before-final-sweep",...fields})});
+        if(ns.getServerMaxRam("home")>=8192)
+            await tryUpgradeHomeCore(ns,getNsDataThroughFile,{resetMode:true,record:(event,fields)=>record(event,{phase:"before-final-sweep",...fields})});
         if(!options['disable-reset-sweep']&&verifiedStocks?.ok){
             const deadline=Date.now()+45000;
             const pass=await runHarvestPass(ns,{script:getFilePath("intelligence-harvest.js"),
@@ -231,10 +232,10 @@ export async function main(ns) {
         await ns.sleep(500); // Give it time to make its initial purchases. Note that we do not block on the process shutting down - it will keep running.
     }
 
-    // STEP 8: Buy whatever home CPU upgrades we can afford
-    log(ns, 'Try Upgrade Home Cores...', true, 'info');
-    pid = await runCommand(ns, `while(ns.singularity.upgradeHomeCores()); { await ns.sleep(10); }`, '/Temp/upgrade-home-ram.js');
-    await waitForProcessToComplete(ns, pid, true); // Wait for the script to shut down, indicating it has bought all it can.
+    // CPU cores are optional ROI investments, never unconditional spend-all upgrades.
+    // Managed resets already evaluate one core after their RAM decision.
+    if (!managed && !options['spend-all-before-install'] && ns.getServerMaxRam("home") >= 8192)
+        await tryUpgradeHomeCore(ns,getNsDataThroughFile,{resetMode:true,record});
 
     // STEP 9: Join every faction we've been invited to (gives a little INT XP)
     let invites = await getNsDataThroughFile(ns, 'ns.singularity.checkFactionInvitations()');
@@ -280,9 +281,11 @@ export async function main(ns) {
 
     if (options['spend-all-before-install']) {
         log(ns, 'Spend-all mode: making one final pass over permanent upgrades before installing...', true, 'info');
-        if(!managed)await spendOnHomeRam();
-        pid = await runCommand(ns, `while(ns.singularity.upgradeHomeCores()); { await ns.sleep(10); }`, '/Temp/upgrade-home-cores-final.js');
-        await waitForProcessToComplete(ns, pid, true);
+        if(!managed){
+            await spendOnHomeRam();
+            if(ns.getServerMaxRam("home")>=8192)
+                await tryUpgradeHomeCore(ns,getNsDataThroughFile,{resetMode:true,record});
+        }
     }
 
     // LAST PURCHASE: stop remaining local spenders, then exhaust the real cash/rep budget on NF.
