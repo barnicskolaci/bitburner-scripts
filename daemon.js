@@ -1,5 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
-import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap } from './infrastructure-policy.js';
+import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan } from './infrastructure-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
@@ -31,6 +31,7 @@ const argsSchema = [
     ['preserve-hacknet-servers', false], // Keep Hacknet server RAM free for hash production instead of money-focus batch workers.
     ['money-focus-cycle-timing-delay', 100], // Relay to hack.js for high-throughput money-focus batch spacing.
 
+    ['home-faction-share-fraction', 0.05], // Home RAM allocated to sharing during direct faction reputation work.
     ['reserved-ram', 32], // Keep this much home RAM free when scheduling hack/grow/weaken cycles on home.
     ['double-reserve-threshold', 512], // in GB of RAM. Double our home RAM reserve once there is this much home max RAM.
 
@@ -174,6 +175,7 @@ export async function main(ns) {
     let loopInterval = 1000; //ms
     // Allows some home ram to be reserved for ad-hoc terminal script running and when home is explicitly set as the "preferred server" for starting a helper
     let homeReservedRam = 0; // (Set in command line args)
+    let lastHomeShareCheck = 0, lastHomeShareSignature = "";
 
     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
@@ -319,6 +321,52 @@ export async function main(ns) {
         }
 
         return ram;
+    }
+
+    async function reconcileHomeFactionShare(ns) {
+        if(daemonHost!=="home"||Date.now()-lastHomeShareCheck<10000)return;
+        lastHomeShareCheck=Date.now();
+        const file=getFilePath("share-home-worker.js"), tag="--home-faction-lease";
+        const processes=ns.ps("home").filter(p=>p.filename===file);
+        const managed=processes.filter(p=>p.args.includes(tag));
+        const stopManaged=()=>{for(const p of managed)ns.kill(p.pid);};
+        const release=()=>{stopManaged();if(ns.fileExists(homeShareLeaseFile,"home"))ns.rm(homeShareLeaseFile,"home");};
+        let target=null;
+        try{target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");}catch{}
+        const fraction=Number(options['home-faction-share-fraction']);
+        if(!(fraction>0)||options['money-focus']||isScriptDisabled(file)||!activeDirectRepTarget(target,Date.now())){
+            release();lastHomeShareSignature="";return;
+        }
+        // Check actual player focus, not just the worker's most recent requested activity.
+        let work=null;
+        try{work=await getCurrentWorkInfo(ns);}catch{}
+        if(work?.type!=="FACTION"||work.factionName!==target.factionName){
+            release();lastHomeShareSignature="";return;
+        }
+        const workerRam=ns.getScriptRam(file,"home"),homeRam=ns.getServerMaxRam("home");
+        const manualThreads=processes.filter(p=>!p.args.includes(tag)).reduce((n,p)=>n+p.threads,0);
+        let existingThreads=managed.reduce((n,p)=>n+p.threads,0);
+        const makePlan=()=>homeSharePlan({homeRam,workerRam,fraction,existingThreads,manualThreads,
+            freeRam:homeRam-ns.getServerUsedRam("home"),
+            helperReserve:homeReservedRam+(options['autopilot-mode']&&!options['disable-darknet']?darknetPendingHomeRam(ns):0)});
+        let plan=makePlan();
+        if(existingThreads>plan.targetThreads){stopManaged();existingThreads=0;plan=makePlan();}
+        if(plan.targetThreads===0){release();lastHomeShareSignature="";return;}
+        // Announce pending RAM before launching so the hack scheduler leaves it available.
+        const publish=()=>ns.write(homeShareLeaseFile,JSON.stringify({faction:target.factionName,
+            updated:Date.now(),targetThreads:plan.targetThreads,pendingRam:plan.pendingRam}),"w");
+        await publish();
+        if(plan.launchThreads>0){
+            const pid=ns.exec(file,"home",plan.launchThreads,tag,ns.pid,Date.now());
+            if(pid>0){existingThreads+=plan.launchThreads;plan=makePlan();await publish();}
+        }
+        const signature=JSON.stringify([target.factionName,plan.targetThreads,existingThreads,manualThreads,plan.pendingRam]);
+        if(signature!==lastHomeShareSignature){
+            lastHomeShareSignature=signature;
+            writeBenchmark(ns,{event:"home_faction_share",faction:target.factionName,homeRam,fraction,workerRam,
+                targetThreads:plan.targetThreads,managedThreads:existingThreads,manualThreads,pendingRam:plan.pendingRam,
+                sharingRam:(existingThreads+manualThreads)*workerRam},"daemon",benchmarkResetInfo);
+        }
     }
 
     function getManagedHackArgs(ns) {
@@ -1223,6 +1271,7 @@ export async function main(ns) {
             await updateCachedServerData(ns);
             refreshHomeReservedRam(ns);
             await getPlayerInfo(ns);
+            try{await reconcileHomeFactionShare(ns);}catch(error){ns.print("WARN: Home faction sharing: "+getErrorInfo(error));}
             if (studying && Date.now() >= focusReservedUntil)
                 studying = false;
             const hackRunner = asynchronousHelpers.find(tool => scriptBaseName(tool.name) == 'hack.js');
