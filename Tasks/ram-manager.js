@@ -65,8 +65,9 @@ export async function main(ns) {
             }
         }
     }
-    // Core ROI is independent of whether the next RAM doubling passes its gate.
-    if(options['roi-gate']&&await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record}))return;
+    // Complete the permanent RAM bootstrap before investing in optional CPU cores.
+    if(options['roi-gate']&&ns.getServerMaxRam("home")>=8192&&
+        await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record}))return;
     // Quickly buy as many upgrades as we can within the budget
     do {
         const cost = await getNsDataThroughFile(ns, `ns.singularity.getUpgradeHomeRamCost()`);
@@ -76,13 +77,19 @@ export async function main(ns) {
         if (currentRam < options['priority-target'] &&
             Number.isFinite(cost) && cost > 0) {
 
+            // Publish the protected batch/victory reserve as well as the RAM quote.
+            const protectedReserve=options['roi-gate']?
+                checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),
+                    reserve,homeRam:currentRam}).progressionReserve:reserve;
+            const cycle=ns.getResetInfo();
             await ns.write(
                 "/Temp/home-ram-priority.txt",
                 JSON.stringify({
                     homeRam: currentRam,
                     cost,
-                    reserve,
-                    updated: Date.now()
+                    reserve: Math.max(0,Number(protectedReserve)||0),
+                    updated: Date.now(),
+                    nodeStart:cycle.lastNodeReset,augStart:cycle.lastAugReset
                 }), "w"
             );
         }
