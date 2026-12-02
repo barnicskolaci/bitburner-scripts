@@ -1186,7 +1186,7 @@ export async function main(ns) {
             return this._isPrepping;
         }
         async isTargeting(useCache = true) {
-            this._isTargeting ??= await this.isSubjectOfRunningScript(process => process.args.length > 3 && process.args[3].startsWith('Batch'), useCache);
+            this._isTargeting ??= await this.isSubjectOfRunningScript(process => typeof process.args?.[3] === 'string' && process.args[3].startsWith('Batch'), useCache);
             return this._isTargeting;
         }
         async isXpFarming(useCache = true) {
