@@ -11,7 +11,7 @@ import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 
-const autopilotVersion = "2026-12-01-protected-infrastructure.1";
+const autopilotVersion = "2026-12-02-conditional-bootstrap.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
@@ -20,8 +20,7 @@ const preCasinoInfiltrationFile = "/Temp/autopilot-pre-casino-infiltration.txt";
 const preCasinoInfiltrationResultFile = "/Temp/autopilot-pre-casino-infiltration-result.txt";
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
 const earlyBootstrapPurchasesFile = `/Temp/early-bootstrap-purchases-${autopilotVersion}.txt`;
-const earlyHomeRamTarget = 1024;
-const bn3EarlyHomeRamTarget = 4096;
+const minimumBootstrapRam = 32; // Only a capacity floor, not a spending or progression target.
 const casinoEarningsLimit = 10e9;
 const casinoSkipMoneyThreshold = 10e9;
 
@@ -1237,40 +1236,18 @@ export async function main(ns) {
         }
 
         const earlyHomeRamTargetForCurrentBn = getEarlyHomeRamTarget();
-        if (homeRam >= earlyBootstrapHelperRam + getCriticalAutopilotRamReserve() && homeRam < earlyHomeRamTargetForCurrentBn) {
-            const bootstrapResult = await tryEarlyPermanentBootstrapPurchases(ns, earlyHomeRamTargetForCurrentBn);
-            const bootstrapRan = !!bootstrapResult;
-            if (homeRam < earlyHomeRamTargetForCurrentBn) {
-                const nextHomeRamCost = Number(bootstrapResult?.nextHomeRamCost || 0);
-                const bootstrapCash = Number(bootstrapResult?.cash ?? player.money);
-                if (nextHomeRamCost > 0 && bootstrapCash < nextHomeRamCost) {
-                    const bootstrapStockValue = Math.max(0, Number(cachedStocksValue) || 0);
-                    const bootstrapNetWorth = bootstrapCash + bootstrapStockValue;
-                    if (bootstrapNetWorth >= nextHomeRamCost * 1.001) {
-                        forceStockLiquidation = true;
-                        log_once(ns, `INFO: BN${resetInfo.currentNode} home RAM bootstrap can afford the next upgrade from net worth. ` +
-                            `Liquidating stocks for a concrete ${formatMoney(nextHomeRamCost)} RAM purchase ` +
-                            `(cash ${formatMoney(bootstrapCash)}, stock ${formatMoney(bootstrapStockValue)}).`);
-                    }
-                } else {
-                    const killedCount = stopEarlyBootstrapBlockersDirect(ns, runningScripts);
-                    if (killedCount > 0)
-                        log(ns, `INFO: Stopped ${killedCount} home script${killedCount == 1 ? '' : 's'} so autopilot can buy ${formatRam(earlyHomeRamTargetForCurrentBn)} home RAM before relaunching workers.`, true, 'info');
-                    else
-                        log_once(ns, `INFO: Waiting to reach ${formatRam(earlyHomeRamTargetForCurrentBn)} home RAM before launching workers. ` +
-                            `Current home RAM is ${formatRam(homeRam)}; keeping bootstrap cash available for the next RAM upgrade.`);
-                    return;
-                }
-            }
-            if (!bootstrapRan) {
-                const killedCount = stopEarlyBootstrapBlockersDirect(ns, runningScripts);
-                if (killedCount > 0) {
-                    log(ns, `INFO: Stopped ${killedCount} home script${killedCount == 1 ? '' : 's'} so autopilot can buy permanent home RAM before relaunching workers.`, true, 'info');
-                    return;
-                }
-                log_once(ns, `INFO: Waiting to buy permanent home RAM before launching workers. ` +
-                    `Needs about ${formatRam(earlyBootstrapHelperRam)} free RAM, free ${formatRam(getHomeFreeRam(ns))}.`);
-                return;
+        // Bootstrap is opportunistic. Never stop a functioning economy or faction
+        // worker just because home has not reached a fixed RAM target.
+        if(singularityAvailable&&homeRam<earlyHomeRamTargetForCurrentBn&&
+            getHomeFreeRam(ns)>=earlyBootstrapHelperRam){
+            const result=await tryEarlyPermanentBootstrapPurchases(ns,earlyHomeRamTargetForCurrentBn);
+            if(result&&homeRam<earlyHomeRamTargetForCurrentBn){
+                const cost=Number(result.nextHomeRamCost)||0;
+                // Liquidate only to fund a concrete capacity shortfall, not a luxury target.
+                const cash=Number(result.cash??player.money),reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
+                if(cost>0&&cash-reserve<cost&&cash+Math.max(0,Number(cachedStocksValue)||0)-reserve>=cost*1.001&&
+                    homeRam<getRequiredProgressionHomeRam())
+                    forceStockLiquidation=true;
             }
         }
 
@@ -1291,14 +1268,13 @@ export async function main(ns) {
         const pursueNetburnersLateGame = player.factions.includes("Netburners") || player.money >= lateGameNetburnersMoneyThreshold;
         const pursueCompanyFactionsLateGame = player.money >= lateGameCompanyWorkMoneyThreshold;
         const facmanOutput = getFactionManagerOutput(ns);
-        const bn3RamBootstrap = resetInfo.currentNode == 3 && homeRam < bn3EarlyHomeRamTarget;
         const bn3FirstAugReset = resetInfo.currentNode == 3 &&
             Math.abs(resetInfo.lastAugReset - resetInfo.lastNodeReset) < 1000;
         const bn3FirstInstall = bn3FirstAugReset &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length == 0;
-        const shouldPrioritizeSoa = resetInfo.currentNode == 3 && !bn3RamBootstrap &&
+        const shouldPrioritizeSoa = resetInfo.currentNode == 3 &&
             !installedAugmentations.includes(augSoaWksHarmonizer);
-        const shouldForceSector12 = resetInfo.currentNode == 3 && !bn3RamBootstrap && !shouldPrioritizeSoa &&
+        const shouldForceSector12 = resetInfo.currentNode == 3 && !shouldPrioritizeSoa &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length > 0 &&
             !installedAugmentations.includes(augCashRoot);
         const moneyFocus = isMoneyFocusActive(runningScripts);
@@ -1634,11 +1610,12 @@ export async function main(ns) {
             const targetHomeRam = Number(ns.args[0]);
             const portCrackerCosts = JSON.parse(ns.args[1]);
             const portCrackerNames = JSON.parse(ns.args[2]);
+            const reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
             const result = { homeRamUpgrades: [], tor: false, programs: [] };
             let cash = ns.getServerMoneyAvailable("home");
             while (ns.getServerMaxRam("home") < targetHomeRam) {
                 const cost = ns.singularity.getUpgradeHomeRamCost();
-                if (!Number.isFinite(cost) || cash < cost) break;
+                if (!Number.isFinite(cost) || cash-reserve < cost) break;
                 const before = ns.getServerMaxRam("home");
                 if (!ns.singularity.upgradeHomeRam()) break;
                 const after = ns.getServerMaxRam("home");
@@ -1646,14 +1623,14 @@ export async function main(ns) {
                 cash = ns.getServerMoneyAvailable("home");
             }
             const hadTor = ns.hasTorRouter ? ns.hasTorRouter() : ns.scan("home").includes("darkweb");
-            if (!hadTor && cash >= 200000 && ns.singularity.purchaseTor()) {
+            if (!hadTor && cash-reserve >= 200000 && ns.singularity.purchaseTor()) {
                 result.tor = true;
                 cash = ns.getServerMoneyAvailable("home");
             }
             for (const program of portCrackerNames) {
                 if (ns.fileExists(program, "home")) continue;
                 const cost = portCrackerCosts[program];
-                if (cash < cost) continue;
+                if (cash-reserve < cost) continue;
                 if (ns.singularity.purchaseProgram(program)) {
                     result.programs.push(program);
                     cash = ns.getServerMoneyAvailable("home");
@@ -1684,33 +1661,29 @@ export async function main(ns) {
         return result;
     }
 
-    function getEarlyHomeRamTarget() {
-        return resetInfo.currentNode == 3 ? bn3EarlyHomeRamTarget : earlyHomeRamTarget;
+    // Capacity, not transient free RAM: avoid toggling modes as helpers start/stop.
+    // Only essential home-side orchestration and its reserve belong in the floor.
+    // Corporation and faction workers can be admitted on other rooted RAM hosts.
+    function getRequiredProgressionHomeRam(){
+        const quote=name=>Math.max(0,Number(ns.getScriptRam(getFilePath(name),"home"))||0);
+        const required=quote("autopilot.js")+quote("daemon.js")+
+            (singularityAvailable?quote("faction-manager.js"):0)+
+            getCriticalAutopilotRamReserve()+earlyBootstrapHelperRam;
+        return Math.max(minimumBootstrapRam,Math.pow(2,Math.ceil(Math.log2(Math.max(1,required)))));
     }
-
-    function isBn3RamBootstrapActive() {
-        return resetInfo.currentNode == 3 && homeRam < bn3EarlyHomeRamTarget;
+    function getEarlyHomeRamTarget(){return getRequiredProgressionHomeRam();}
+    function isBn3RamBootstrapActive(){
+        return resetInfo.currentNode===3&&homeRam<getRequiredProgressionHomeRam();
     }
-
-    function isMoneyFocusActive(runningScripts = null) {
-        if (resetInfo.currentNode != 3)
-            return false;
-        if (isBn3RamBootstrapActive())
-            return true;
-        if (!options['money-focus'])
-            return false;
-        if (homeRam < bn3EarlyHomeRamTarget)
-            return true;
-        if (options['disable-corporation'])
-            return false;
-        runningScripts ??= getRunningScriptsDirect(ns);
-        return !findScriptHelper('corporation.js', runningScripts);
+    function isMoneyFocusActive(runningScripts=null){
+        // Only explicit money-focus is exclusive. A RAM shortfall is not a
+        // reason to prohibit sleeves, training, factions or corporation startup.
+        if(resetInfo.currentNode!==3||!options["money-focus"]||options["disable-corporation"])return false;
+        runningScripts??=getRunningScriptsDirect(ns);
+        return !findScriptHelper("corporation.js",runningScripts);
     }
-
-    function getBn3MoneyFocusStatusPrefix() {
-        return isBn3RamBootstrapActive() ? "BN3 RAM bootstrap" : "BN3 --money-focus";
-    }
-
+    function getBn3MoneyFocusStatusPrefix(){return "BN3 --money-focus";}
+    
     /** Retrieves the last faction manager output file, parses, and provides type-hints for it.
      * @returns {{ installed_augs: string[], installed_count: number, installed_count_nf: number, installed_count_ex_nf: number,
      *             owned_augs: string[], owned_count: number, owned_count_nf: number, owned_count_ex_nf: number,
@@ -1730,7 +1703,7 @@ export async function main(ns) {
     }
 
     function getFactionManagerManageArgs() {
-        const shouldPrioritizeSoa = resetInfo.currentNode == 3 && !isBn3RamBootstrapActive() &&
+        const shouldPrioritizeSoa = resetInfo.currentNode == 3 &&
             !installedAugmentations.includes(augSoaWksHarmonizer);
         const args = [
             "--manage-installs",
@@ -1786,9 +1759,7 @@ export async function main(ns) {
             const runningScripts = getRunningScriptsDirect(ns);
             const corporationRunning = !!findScriptHelper('corporation.js', runningScripts);
             const statusPrefix = getBn3MoneyFocusStatusPrefix();
-            if (homeRam < bn3EarlyHomeRamTarget)
-                return setStatus(ns, `${statusPrefix} is active. Waiting for ${formatRam(bn3EarlyHomeRamTarget)} home RAM ` +
-                    `before buying/installing augmentations. Current home RAM: ${formatRam(homeRam)}.`);
+
             if (!options['disable-corporation'] && !corporationRunning)
                 return setStatus(ns, `${statusPrefix} is active. Waiting for corporation.js to start before buying/installing augmentations.`);
             return setStatus(ns, `${statusPrefix} is active. Waiting for money engine bootstrap before buying/installing augmentations.`);
