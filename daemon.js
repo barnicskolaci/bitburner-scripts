@@ -158,7 +158,6 @@ export async function main(ns) {
     const purchasedServersName = "daemon";
     // The name of the server to try running scripts on if home RAM is <= 16GB (early BN1)
     const backupServerName = 'harakiri-sushi'; // Somewhat arbitrarily chosen. It's one of several servers with 16GB which requires no open ports to crack.
-    const corporationMinHomeRam = 4096;
     const corporationSelfFundingCost = 150e9;
     const priorityHomeRam = 8192;
     const helperBurstRam = {
@@ -610,14 +609,13 @@ export async function main(ns) {
         }
 
         function shouldBypassCorporationHomeRamGate() {
-            return options['money-focus'] && bitNodeN == 3;
+            return bitNodeN === 3; // Seed-funded corporation is a priority, regardless of home capacity.
         }
 
         async function shouldRunCorporationAutomation(ns) {
             if (!options['casino-complete'] || options['disable-corporation']) return false;
             if (!(bitNodeN == 3 || (dictSourceFiles[3] ?? 0) >= 3)) return false;
             if (whichServerIsRunning(ns, 'corporation.js', false)[0] != null) return false;
-            if (!shouldBypassCorporationHomeRamGate() && !reqRam(corporationMinHomeRam)) return false;
             if (!hasFreeRamForScript(ns, getFilePath('corporation.js'), shouldBypassCorporationHomeRamGate())) return false;
             if (bitNodeN == 3) return true; // BN3 can seed-fund a corporation.
             const status = await getCorporationLaunchGateStatus(ns);
@@ -701,7 +699,9 @@ export async function main(ns) {
         }
 
         function shouldUseRushGangFactionMode() {
-            return (bitNodeN == 2 || bitNodeN == 3) &&
+            // In BN3, do not divert the entire player progression into a long karma grind.
+            // Sleeves accumulate karma in parallel when available; rush only when close.
+            return (bitNodeN == 2 || (bitNodeN == 3 && ns.heart.break()<=-45000 && !_cachedPlayerInfo?.factions?.includes('Daedalus'))) &&
                 !options['bn3-first-install'] && !options['cashroot-priority'] &&
                 !options['disable-rush-gangs'] && !playerInGang;
         }
@@ -718,7 +718,7 @@ export async function main(ns) {
             const args = ["--fast-crimes-only"];
             if (hasSingularityAccess()) args.push("--singularity-confirmed");
             if (!options['late-company-work']) args.push("--no-company-work");
-            if (![3,6,7,8].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
+            if (![6,7,8].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
             // BN10 retains its sleeve/Covenant strategy; pursue Syndicate before new company grinds.
             if (bitNodeN === 10 && !options["money-focus"]) args.push("--first", "The_Syndicate");
             if (!options['late-netburners'] && !_cachedPlayerInfo?.factions?.includes("Netburners")) args.push("--skip", "Netburners");
@@ -750,7 +750,8 @@ export async function main(ns) {
         }
 
         async function shouldRunAutopilotGrafting(ns) {
-            if (bitNodeN == 3) return false;
+            if (_cachedPlayerInfo?.factions?.includes("Daedalus") && ![6,7,8].includes(bitNodeN)) return false;
+            // Grafting has its own live price, usefulness, duration and focus checks.
             if (bitNodeN == 8 && getPlayerMoney(ns) < 100e9) return false;
             try {
                 return (await getCurrentWorkInfo(ns))?.type != "GRAFTING";
@@ -809,7 +810,7 @@ export async function main(ns) {
         const canRunWorkForFactionsAfterFocus = async () => !isWorkForFactionsDisabled() &&
             (!isMoneyFocusSpendingLocked() || options['cashroot-priority']) &&
             hasSingularityAccess() && (options['autopilot-mode'] ? options['casino-complete'] : true) &&
-            reqRam(256 / (2 ** getEffectiveSf4Level()));
+            hasFreeRamForScript(ns,getFilePath('work-for-factions.js'),shouldPrioritizeFactionWork());
         const shouldRunWorkForFactions = async () => await canRunWorkForFactionsAfterFocus() && !studying;
         const isWorkForFactionsPending = async () => {
             const workHelper = asynchronousHelpers?.find(helper => String(helper.name).split('/').pop() == 'work-for-factions.js');
@@ -933,6 +934,11 @@ export async function main(ns) {
             );
             asynchronousHelpers = asynchronousHelpers.filter(helper => !isMoneyFocusBlockedHelper(helper));
         }
+        // Prioritize the free BN3 seed opportunity over launching the hacking engine.
+        if(bitNodeN===3){
+            const corpIndex=asynchronousHelpers.findIndex(h=>h.name==="run-corporation.js");
+            if(corpIndex>=0)asynchronousHelpers.unshift(...asynchronousHelpers.splice(corpIndex,1));
+        }
         const dnetIndex = asynchronousHelpers.findIndex(
             h => h.name === "Tasks/darknet-manager.js");
 
@@ -1011,21 +1017,20 @@ export async function main(ns) {
             // Automatic upgrades always have a finite calibrated payoff horizon.
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
-                    const bn3Bootstrap = bitNodeN == 3;
                     const priority = ![3, 8].includes(bitNodeN) &&
                         (bitNodeN!==10||have4sApi) &&
                         ns.getServerMaxRam("home") < priorityHomeRam;
 
                     return [
-                        '--budget', bn3Bootstrap || priority ? 1 : 0.5,
-                        '--reserve', bn3Bootstrap ? 0 : priority ?
+                        '--budget', priority ? 1 : 0.5,
+                        '--reserve', priority ?
                             Number(ns.read("reserve.txt") || 0) :
                             reservedMoney(ns,false),
                         '--priority-target',
                             priority ? priorityHomeRam : 0,
                         '--cash-fraction', cashFraction(),
                         '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi,
-                        '--roi-gate', ![3, 6, 7, 8].includes(bitNodeN) && !options['money-focus']
+                        '--roi-gate', ![6, 7, 8].includes(bitNodeN) && !options['money-focus']
                     ];
                 },
                 ignoreReservedRam: true,
@@ -1034,8 +1039,8 @@ export async function main(ns) {
             {   // Periodically check for new faction invites and join if deemed useful to be in that faction. Also determines how many augs we could afford if we installed right now
                 interval: 31000, name: "faction-manager.js", args: ['--verbose', 'false'],
                 // Don't start auto-joining factions until we're holding 1 billion (so coding contracts returning money is probably less critical) or we've joined one already
-                shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && (_cachedPlayerInfo.factions.length > 0 || getPlayerMoney(ns) > 1e9) &&
-                    reqRam(128 / (2 ** dictSourceFiles[4])) // Uses singularity functions, and higher SF4 levels result in lower RAM requirements
+                shouldRun: () => !isMoneyFocusSpendingLocked() && hasSingularityAccess() &&
+                    hasFreeRamForScript(ns,getFilePath('faction-manager.js')) // Uses singularity functions, and higher SF4 levels result in lower RAM requirements
             },
             {   // Periodically look to purchase new servers, but note that these are often not a great use of our money (hack income isn't everything) so we may hold-back.
                 interval: 32000, name: "host-manager.js", minRamReq: 6.55, ignoreReservedRam: true,
@@ -1049,7 +1054,7 @@ export async function main(ns) {
                     '--utilization-trigger', [3, 8].includes(bitNodeN) ? 0 : 0.85,
                     '--compare-to-home-threshold', [3, 8, 10].includes(bitNodeN) ? 0.25 : 0.0625,
                     '--compare-to-network-ram-threshold', [3, 8, 10].includes(bitNodeN) ? 0.02 : 0.01,
-                    '--roi-gate', ![3, 6, 7, 8].includes(bitNodeN) && !options['money-focus']],
+                    '--roi-gate', ![6, 7, 8].includes(bitNodeN) && !options['money-focus']],
             },
             // Check if any new servers can be backdoored. If there are many, this can eat up a lot of RAM, so make this the last script scheduled at startup.
             { interval: 33000, name: "/Tasks/backdoor-all-servers.js", shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && playerHackSkill() > 10 }, // Don't do this until we reach hack level 10. If we backdoor too early, it's very slow and eats up RAM for a long time,
