@@ -5,7 +5,7 @@ import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
 } from './helpers.js'
-import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { reputationForFavor } from './favor-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
@@ -14,7 +14,7 @@ import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
 
 let options;
-const workForFactionsVersion = "2026-12-01-faction-milestones.1";
+const workForFactionsVersion = "2026-12-02-graft-parallel.1";
 const factionRepHashTargetFile = "/Temp/work-for-factions-rep-target.txt";
 const factionRepTargetHistoryFile = "/Temp/work-for-factions-rep-target-history.txt";
 const factionWorkIdleStatusFile = "/Temp/work-for-factions-idle-status.txt";
@@ -404,7 +404,8 @@ function shouldBypassPrioritizeInvitesForFaction(factionName) {
 }
 
 function shouldTreatGraftingAsBackground(factionName = null) {
-    return currentBitnode == 3 && (!factionName || factionName == "Daedalus" || factionName == "Slum Snakes");
+    return currentBitnode === 3 ? (!factionName || factionName === "Daedalus" || factionName === "Slum Snakes") :
+        ![6,7,8].includes(currentBitnode);
 }
 
 function shouldFinishFactionRepTargetBeforePriorityRefresh(etaMs, remainingRuns) {
@@ -649,6 +650,16 @@ async function mainLoop(ns) {
     for (const invite of invitesToAccept)
         await tryJoinFaction(ns, invite);
     await closeTransientGameWindows(ns);
+    // Grafting occupies focus, not infiltration. Run a dedicated safe path before
+    // gang invites, training, company work or any other action that can replace it.
+    const graftWork=await getCurrentWorkInfo(ns);
+    if(graftWork.type==="GRAFTING"){
+        wasGrafting=true;
+        if(shouldTreatGraftingAsBackground()&&!options['invites-only']&&!options['get-invited-to-every-faction'])
+            await tryGraftBackgroundInfiltration(ns,graftWork);
+        await ns.sleep(loopSleepInterval);
+        return;
+    }
     // Get some information about gangs (if unlocked)
     if (2 in dictSourceFiles) {
         if (!playerGang) { // Check if we've joined a gang since our last iteration
@@ -976,7 +987,7 @@ async function earnFactionInvite(ns, factionName) {
         return await tryJoinFaction(ns, factionName);
 
     // Avoid spending focus on impossible Daedalus invitations while useful augs remain uninstalled.
-    if (factionName === "Daedalus" && usesDaedalusVictoryPriority(currentBitnode) && !hasRedPillPurchased) {
+    if (factionName === "Daedalus" && usesRedPillPriority(currentBitnode) && !hasRedPillPurchased) {
         let installed = null;
         try {
             installed = await getNsDataThroughFile(ns,
@@ -1697,6 +1708,81 @@ function parallelProgressionEnabled() {
         !options['get-invited-to-every-faction'];
 }
 
+// One infiltration at a time while a paid graft continues. No focus probes,
+ // gym, company work, crime, or stopAction calls in this path.
+async function tryGraftBackgroundInfiltration(ns,graftWork){
+    if(!graftWork?.augmentation)return false;
+    const p=await getPlayerInfo(ns);
+    const state=await getNsDataThroughFile(ns,`({
+        owned:ns.singularity.getOwnedAugmentations(true),
+        rep:Object.fromEntries(ns.getPlayer().factions.map(f=>[f,ns.singularity.getFactionRep(f)])),
+        pillPrice:ns.singularity.getAugmentationPrice("The Red Pill")
+    })`,"/Temp/graft-parallel-input.txt");
+    if(!state||!Array.isArray(state.owned))return false;
+    const owned=new Set(state.owned);
+    const victory=shouldPrioritizeDaedalus(currentBitnode,p.factions,owned.has("The Red Pill"));
+    const threshold=Math.floor(150*(bitNodeMults?.FavorToDonateToFaction??1));
+    const wealth=p.money+await getStocksValue(ns);
+    const reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
+    let target=null,location=null,takeCash=false,fundingGap=0;
+    if(victory){
+        const rep=state.rep.Daedalus,targetRep=redPillRepRequirement;
+        if(!(Number.isFinite(rep)&&targetRep>0))return false;
+        const donation=(dictFactionFavors.Daedalus||0)>=threshold?
+            1e6*Math.max(0,targetRep-rep)/Math.max(.000001,p.mults.faction_rep*(bitNodeMults?.FactionWorkRepGain??1)):Infinity;
+        if(rep<targetRep&&wealth-reserve<state.pillPrice+donation)
+            target={faction:"Daedalus",currentRep:rep,targetRep,victory:true};
+        else {
+            // Once the Pill is fundable, don't consume rep elsewhere or spend its
+            // reserved money. Let the existing graft finish and the manager install.
+            fundingGap=Math.max(0,state.pillPrice+(rep>=targetRep?0:donation)+reserve-wealth);
+            if(!(fundingGap>0&&Number.isFinite(fundingGap)))return false;
+        }
+    }else{
+        const rows=p.factions.filter(f=>!skipFactions.includes(f)&&!passiveInfiltrationFactions.includes(f)&&
+            !cannotWorkForFactions.includes(f)&&f!==playerGang&&shouldTreatGraftingAsBackground(f))
+            .flatMap((f,order)=>{
+                const rep=state.rep[f],goal=chooseFactionRepMilestone(factionRepGoals[f]??[],rep,owned);
+                if(!goal)return [];
+                const favor=dictFactionFavors[f]||0;
+                const donation=1e6*Math.max(0,goal.requiredRep-rep)/
+                    Math.max(.000001,p.mults.faction_rep*(bitNodeMults?.FactionWorkRepGain??1));
+                if(![3,8].includes(currentBitnode)&&favor>=threshold&&wealth-reserve>=donation+goal.cost)return [];
+                return [{faction:f,currentRep:rep,targetRep:goal.requiredRep,order}];
+            });
+        target=chooseParallelRepTarget(rows);
+    }
+    if(target)location=await pickBestInfiltrationLocation(ns,target.targetRep-target.currentRep,p.money);
+    if(!location&&(!victory||fundingGap>0)&&(bitNodeMults?.InfiltrationMoney||0)>0){
+        location=await pickBestMoneyInfiltrationLocation(ns,p.money,fundingGap>0?{fundingGap}:null);
+        takeCash=!!location;
+    }
+    if(!location||isLocationCoolingDown(location.location.name))return false;
+    if(!takeCash){
+        if(!(location.reward?.tradeRep>0))return false;
+        writeFactionRepTargetStatus(ns,{status:"active",method:"infiltration",factionName:target.faction,
+            currentRep:target.currentRep,targetRep:target.targetRep,remainingRep:target.targetRep-target.currentRep,
+            infiltrationLocation:location.location.name,infiltrationCity:location.location.city,
+            etaMs:estimateRepInfiltrationEtaMs(location,target.targetRep-target.currentRep,p.city!==location.location.city)});
+    }else if(!(location.reward?.sellCash>0))return false;
+    const result=await runInfiltrationRunner(ns,location.location.city,location.location.name,
+        takeCash?null:target.faction,takeCash,true,location,null,graftWork.augmentation);
+    recordObservedInfiltrationRunTime(location,result);
+    if(result.launched)await healAfterInfiltrationIfNeeded(ns,"graft-background infiltration");
+    const after=await getCurrentWorkInfo(ns);
+    if(!takeCash){
+        const rep=await getFactionReputation(ns,target.faction);
+        writeFactionRepTargetStatus(ns,{status:rep>=target.targetRep?"complete":result.launched?"active":"deferred",
+            method:"infiltration",factionName:target.faction,currentRep:rep,targetRep:target.targetRep,
+            remainingRep:Math.max(0,target.targetRep-rep),reason:result.reason});
+    }
+    benchmarkWork(ns,"parallel_progression",{phase:"graft-infiltration",augmentation:graftWork.augmentation,
+        faction:takeCash?null:target.faction,takeCash,company:location.location.name,success:result.success,
+        reason:result.reason,stillGrafting:after.type==="GRAFTING"&&after.augmentation===graftWork.augmentation});
+    if(!result.success&&result.launched)noteFailedInfiltration(location,result.reason);
+    return result.success;
+}
+
 async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement, companyName = null) {
     let pendingRepTarget = null;
     try {
@@ -1727,8 +1813,8 @@ async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement,
             const victory = f==="Daedalus"&&!hasRedPillPurchased;
             const goal = chooseFactionRepMilestone(factionRepGoals[f], currentRep, owned);
             if (!goal) return [];
-            const donationEligible = ![3,8,10].includes(currentBitnode);
-            if (donationEligible && !victory && favor>=favorThreshold) return []; // Leave unlocked donations to the purchase manager.
+            const donationEligible = ![3,8].includes(currentBitnode);
+            // A donation is not guaranteed affordable. Keep a grind option available.
             const next = goal.requiredRep;
             const milestone = donationEligible ? reputationForFavor(favor,favorThreshold) : next;
             const targetRep = victory ? redPillRepRequirement : Math.min(next,milestone>currentRep?milestone:next);
@@ -2219,8 +2305,9 @@ let lastInterruptionNotice = "";
 async function isValidInterruption(ns, currentWork = null) {
     let interruptionNotice = "";
     currentWork ??= await getCurrentWorkInfo(ns); // Retrieve current work (unless it was passed in)
-    // Never interrupt grafting except in BN3 where faction progression toward The Red Pill is higher priority.
-    if (currentWork.type == "GRAFTING" && !shouldTreatGraftingAsBackground()) {
+    // Focus-changing work must always yield to a graft. Infiltration uses the
+    // dedicated path in the main loop, which never enters focus-changing code.
+    if (currentWork.type == "GRAFTING") {
         interruptionNotice = "Grafting in progress. Pausing all activity to avoid interrupting...";
         wasGrafting = true;
     }
@@ -2282,12 +2369,12 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     let targetAugCost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
     let targetAugmentation = null;
     const incremental = !forceBestAug && forceRep !== true && usesIncrementalFactionRepTargets(currentBitnode, options, factionName);
-    const donationEligible = ![3, 8, 10].includes(currentBitnode) &&
+    const donationEligible = ![3, 8].includes(currentBitnode) &&
         factionName !== playerGang && !cannotWorkForFactions.includes(factionName) &&
         !passiveInfiltrationFactions.includes(factionName);
     const favorThreshold = Math.floor(150 * (bitNodeMults?.FavorToDonateToFaction ?? 1));
     const favorRepRequired = reputationForFavor(startingFavor, favorThreshold);
-    const daedalusPriority = usesDaedalusVictoryPriority(currentBitnode) && factionName === "Daedalus" && !hasRedPillPurchased;
+    const daedalusPriority = usesRedPillPriority(currentBitnode) && factionName === "Daedalus" && !hasRedPillPurchased;
     if (daedalusPriority && redPillRepRequirement > 0)
         factionRepRequired = redPillRepRequirement;
     if (forceBestAug)// If forced, ensure we earn enough rep to buy the highest rep augmentation
@@ -3166,7 +3253,7 @@ function formatFactionInfiltrationSelection(bestLocation, factionName, remaining
 
 /** @param {NS} ns */
 async function runInfiltrationRunner(ns, city, company, factionName = null, takeCash = false, allowTravel = true, expected = null,
-    companyWork = null) {
+    companyWork = null, graftAugmentation = null) {
     // BENCHMARK-V1: record attempts without adding a monitor or API calls.
     const marketPlan=expected?.marketPlan;
     if(marketPlan?.waitMs>0){
@@ -3208,9 +3295,9 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     if (takeCash) args.push('--cash');
     else args.push('--faction', factionName);
     if (options['infiltration-debug']) args.push('--debug');
-    const locationPrep = await prepareInfiltrationLocation(ns, city, company, shouldTreatGraftingAsBackground(factionName), companyWork);
+    const locationPrep = await prepareInfiltrationLocation(ns, city, company, shouldTreatGraftingAsBackground(factionName), companyWork, graftAugmentation);
     if (!locationPrep.opened) {
-        if (locationPrep.blocked === "background-company-changed")
+        if (["background-company-changed","background-graft-changed"].includes(locationPrep.blocked))
             return recordAttempt({ success: false, reason: locationPrep.blocked });
         if (locationPrep.blocked == "grafting") {
             const result = { success: false, reason: 'grafting-active' };
@@ -3242,6 +3329,14 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         if (launch?.reason) return recordAttempt({ success: false, reason: launch.reason });
         backgroundRepBefore = launch?.rep;
         pid = launch?.pid;
+    } else if(graftAugmentation){
+        const launch=await getNsDataThroughFile(ns,`(() => {
+            const w=ns.singularity.getCurrentWork();
+            if(w?.type!=="GRAFTING"||w.augmentation!==ns.args[2])return {reason:"background-graft-changed"};
+            return {pid:ns.run(ns.args[0],1,...JSON.parse(ns.args[1]))};
+        })()`,"/Temp/graft-infiltration-launch.txt",[...launchArgs,graftAugmentation]);
+        if(launch?.reason)return recordAttempt({success:false,reason:launch.reason});
+        pid=launch?.pid;
     } else {
         backgroundRepBefore = backgroundCompany ? await getCompanyReputation(ns, backgroundCompany) : null;
         pid = await getNsDataThroughFile(ns, 'ns.run(ns.args[0], 1, ...JSON.parse(ns.args[1]))', null, launchArgs);
@@ -3284,7 +3379,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
 }
 
 /** @param {NS} ns */
-async function prepareInfiltrationLocation(ns, city, company, allowGraftingBackground = false, companyWork = null) {
+async function prepareInfiltrationLocation(ns, city, company, allowGraftingBackground = false, companyWork = null, graftAugmentation = null) {
     const result = await getNsDataThroughFile(ns, `(() => {
         const city = ns.args[0];
         const company = ns.args[1];
@@ -3305,6 +3400,8 @@ async function prepareInfiltrationLocation(ns, city, company, allowGraftingBackg
             afterCity: beforePlayer.city,
             afterWork: beforeWork,
         };
+        if(ns.args[6]&&(beforeWork?.type!=="GRAFTING"||beforeWork.augmentation!==ns.args[6]))
+            return {...result,blocked:"background-graft-changed"};
         if (beforeWork?.type == "GRAFTING" && (backgroundCompany || !allowGraftingBackground))
             return { ...result, blocked: "grafting" };
         if (backgroundCompany && (beforeWork?.type !== "COMPANY" || beforeWork.companyName !== backgroundCompany ||
@@ -3325,7 +3422,7 @@ async function prepareInfiltrationLocation(ns, city, company, allowGraftingBackg
         result.afterWork = ns.singularity.getCurrentWork();
         return result;
     })()`, `/Temp/infiltration-location-prep-v2-${ns.pid}.txt`,
-        [city, company, allowGraftingBackground, parallelProgressionEnabled(), companyWork?.companyName ?? "", companyWork?.job ?? ""]);
+        [city, company, allowGraftingBackground, parallelProgressionEnabled(), companyWork?.companyName ?? "", companyWork?.job ?? "", graftAugmentation??""]);
     if (!result?.opened)
         devConsoleLog(`Direct infiltration location prep failed: ${JSON.stringify(result || {})}.`);
     return result || { opened: false, error: "missing-result" };
