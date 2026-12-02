@@ -481,3 +481,34 @@ export function hybridReclaimPlan({workers,xpRam,xpTarget,moneyRam,moneyTarget,f
     }
     return {pids,reclaimed,deficit,missing};
 }
+
+// Conservative packer for one admission window. Hack/grow must fit on one
+// host; weaken can split. Round split chunks to whole worker threads.
+export function fitHybridBatches({freeRam,jobs,weakCost,limit}){
+    const free=freeRam.filter(v=>Number.isFinite(v)&&v>0).slice();
+    if(!Number.isFinite(weakCost)||weakCost<=0||!Number.isFinite(limit)||limit<=0||
+        jobs.some(j=>!Number.isFinite(j.ram)||j.ram<0))return 0;
+    const whole=jobs.filter(j=>!j.split).sort((a,b)=>b.ram-a.ram);
+    const split=jobs.filter(j=>j.split);
+    let batches=0;
+    for(;batches<Math.min(80,Math.floor(limit));batches++){
+        for(const job of whole){
+            if(job.ram===0)continue;
+            let idx=-1;
+            for(let i=0;i<free.length;i++)if(free[i]>=job.ram&&(idx===-1||free[i]<free[idx]))idx=i;
+            if(idx===-1)return batches;
+            free[idx]-=job.ram;
+        }
+        for(const job of split){
+            let threads=Math.ceil(job.ram/weakCost-1e-8);
+            // largest first, as in the real split-weaken executor.
+            free.sort((a,b)=>b-a);
+            for(let i=0;i<free.length&&threads>0;i++){
+                const take=Math.min(threads,Math.floor(free[i]/weakCost));
+                free[i]-=take*weakCost;threads-=take;
+            }
+            if(threads>0)return batches;
+        }
+    }
+    return batches;
+}
