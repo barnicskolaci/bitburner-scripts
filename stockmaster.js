@@ -190,7 +190,7 @@ export async function main(ns) {
         `This script is designed to buy stocks that are most likely to surpass that loss and turn a profit, but it will take a few minutes to see the progress.\n\n` +
         `If you choose to stop the script, make sure you SELL all your stocks (can go 'run ${ns.getScriptName()} --liquidate') to get your money back.\n\nGood luck!\n~ Insight\n\n`)
 
-    let pre4s = true;
+    let pre4s = true,lastCapacityLog=0;
     while (true) {
         try {
             const playerStats = await getPlayerInfo(ns);
@@ -231,6 +231,46 @@ export async function main(ns) {
             // Be more conservative with our decisions if we don't have 4S data
             const thresholdToBuy = pre4s ? options['pre-4s-buy-threshold-return'] : options['buy-threshold'];
             const thresholdToSell = pre4s ? options['pre-4s-sell-threshold-return'] : options['sell-threshold'];
+            // Capacity and exclusive first-rejection reasons are sampled once a minute.
+            // No extra stock API calls; use the live quotes already retrieved by refresh.
+            if(!mock&&Date.now()-lastCapacityLog>=60000){
+                lastCapacityLog=Date.now();
+                const estTick=Math.max(detectedCycleTick,marketCycleLength-(!marketCycleDetected?10:inversionAgreementThreshold<=8?20:inversionAgreementThreshold<=10?30:marketCycleLength));
+                const ticks=marketCycleLength-estTick;
+                const reasons={};let fullCapacity=0,eligibleCapacity=0,eligibleOwned=0,remainingCapacity=0,eligibleRemaining=0;
+                const cashBudget=Math.max(0,Math.min(playerStats.money-reserve,maxHoldings-holdings));
+                for(const stk of allStocks){
+                    const price=stk.bullish()?stk.ask_price:stk.bid_price;
+                    const owned=stk.ownedShares(),remaining=Math.max(0,stk.maxShares-owned);
+                    const capacity=stk.maxShares*price,available=remaining*price;
+                    if(!Number.isFinite(capacity)||capacity<0)continue;
+                    fullCapacity+=capacity;remainingCapacity+=available;
+                    let reason=null;
+                    if(stk.absReturn()<=thresholdToBuy)reason="forecast";
+                    else if(disableShorts&&stk.bearish())reason="shorts-unavailable";
+                    else if(pre4s&&(stk.priceHistory.length<minTickHistory||stk.lastInversion<minTickHistory||Math.abs(stk.prob-.5)<pre4sBuyThresholdProbability))reason="pre4s-confidence";
+                    else if(stk.blackoutWindow()>=ticks||(pre4s&&Math.max(pre4sMinHoldTime,pre4sMinBlackoutWindow)>=ticks))reason="cycle-spread";
+                    else{
+                        const profitTicks=ticks-stk.timeToCoverTheSpread();
+                        if(profitTicks<1||(remaining>0&&available*((1+stk.absReturn())**profitTicks-1)<=2*commission))reason="commission";
+                    }
+                    if(!reason){
+                        eligibleCapacity+=capacity;eligibleOwned+=owned*price;eligibleRemaining+=available;
+                        if(remaining===0)reason="share-limit";
+                        else if(Date.now()<Number(ns.read(liquidationPauseFile)||0))reason="liquidation-pause";
+                        else if(playerStats.money/corpus<=fracB)reason="liquidity-trigger";
+                        else if(cashBudget<=commission)reason=reserve>=playerStats.money?"reserve":"portfolio-budget";
+                        else if(maxHoldings*(diversification+stk.spread_pct)-stk.positionValue()*(1.01+stk.spread_pct)<=commission)reason="diversification";
+                        else reason="available";
+                    }
+                    const row=reasons[reason]??={symbols:0,remainingValue:0};row.symbols++;row.remainingValue+=available;
+                }
+                const report={event:"stock_capacity",cash:playerStats.money,holdings,corpus,reserve,cashBudget,fullCapacity,remainingCapacity,
+                    eligibleCapacity,eligibleOwned,eligibleRemaining,eligibleFill:eligibleCapacity>0?eligibleOwned/eligibleCapacity:null,
+                    ticksRemaining:ticks,marketCycleDetected,pre4s,disableShorts,reasons};
+                writeBenchmark(ns,report,"stockmaster",resetInfo);
+                await ns.write("/Temp/stock-capacity.txt",JSON.stringify({...report,ts:Date.now(),nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset}),"w");
+            }
             if (myStocks.length > 0)
                 doStatusUpdate(ns, allStocks, myStocks, hudElement);
             else if (hudElement) hudElement.innerText = "$0.000 ";
