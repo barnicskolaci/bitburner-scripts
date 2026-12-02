@@ -33,7 +33,12 @@ export async function main(ns) {
     progressionSample = null;
     progressionAt = 0;
     progressionFaction = "";
+    taskPopupRequested = false;
+    taskButton = null;
+    taskRefreshAt = 0;
     doc = eval('document');
+    doc.getElementById('progression-task-popup')?.remove();
+    taskPopup = null; taskFields = null;
     hook0 = doc.getElementById('overview-extra-hook-0');
     hook1 = doc.getElementById('overview-extra-hook-1');
 
@@ -41,9 +46,6 @@ export async function main(ns) {
     ns.atExit(() => { closeTaskPopup(); if(hook0)hook0.innerHTML=""; if(hook1)hook1.innerHTML=""; });
 
     addCSS(doc);
-
-    const initialData = await getHudData(ns, bitNode, dictSourceFiles, options);
-    if (hook0 && hook1) prepareHudElements(initialData);
 
     // Main stats update loop
     while (true) {
@@ -56,8 +58,6 @@ export async function main(ns) {
                 hook0=h0; hook1=h1; hook0.innerHTML=""; hook1.innerHTML=""; nodeMap={};
                 prepareHudElements(hudData);
             }
-            if(h0 && h1) ensureTaskButton(ns, resetInfo);
-            if(taskPopup?.isConnected) refreshTaskPopup(ns,resetInfo);
             // update HUD elements with info collected above.
             for (const [header, show, formattedValue, toolTip] of (h0&&h1?hudData:[])) {
                 // Ensure values are never shown glued to the header by adding a non-breaking space to the left of each. 
@@ -68,6 +68,20 @@ export async function main(ns) {
             // Might run out of ram from time to time, since we use it dynamically
             log(ns, `WARNING: stats.js Caught (and suppressed) an unexpected error in the main loop. Update Skipped:\n` +
                 (typeof err === 'string' ? err : err.message || JSON.stringify(err)), false, 'warning');
+        }
+        // Keep the optional popup isolated from the ordinary HUD update and the
+        // game's infiltration UI. Only this script loop may call Netscript APIs.
+        try {
+            if(hook0?.isConnected && hook1?.isConnected) {
+                ensureTaskButton();
+                if(taskPopupRequested && !taskPopup?.isConnected)openTaskPopup();
+                if(!taskPopupRequested && taskPopup?.isConnected)closeTaskPopup();
+                if(taskPopupRequested && taskPopup?.isConnected)refreshTaskPopup(ns,resetInfo);
+            }
+        } catch(err) {
+            taskPopupRequested=false;
+            try { closeTaskPopup(); } catch {}
+            ns.print("WARN: Tasks popup unavailable: "+String(err));
         }
         await ns.sleep(1000);
     }
@@ -343,11 +357,12 @@ async function getHudData(ns, bitNode, dictSourceFiles, options) {
 
 // Task popup: read existing controller telemetry; no extra manager or gameplay actions.
 let taskPopup = null, taskButton = null, taskFields = null, taskRefreshAt = 0;
+let taskPopupRequested = false;
 function closeTaskPopup() {
     taskPopup?.remove(); taskPopup = null; taskFields = null;
     if(taskButton?.isConnected)taskButton.setAttribute("aria-expanded","false");
 }
-function ensureTaskButton(ns,reset) {
+function ensureTaskButton() {
     if(taskButton?.isConnected && hook1.contains(taskButton))return;
     const label=doc.createElement("p"); label.textContent="Tasks"; label.style.margin="0";
     const line=doc.createElement("p"); line.style.margin="0";
@@ -357,13 +372,17 @@ function ensureTaskButton(ns,reset) {
     button.setAttribute("aria-expanded",String(!!taskPopup?.isConnected));
     Object.assign(button.style,{font:"inherit",color:"inherit",background:"transparent",
         border:"1px solid currentColor",padding:"0 4px",cursor:"pointer",lineHeight:"inherit"});
+    // DOM callbacks must never call Netscript APIs while ns.sleep or a
+    // RAM-dodged helper is running. Queue intent for the next normal loop.
+    button.addEventListener("mousedown",event=>{event.preventDefault();event.stopPropagation();});
     button.addEventListener("click",event=>{
-        event.stopPropagation();
-        if(taskPopup?.isConnected)closeTaskPopup(); else openTaskPopup(ns,reset);
+        event.preventDefault(); event.stopPropagation();
+        taskPopupRequested = !taskPopupRequested;
+        button.setAttribute("aria-expanded",String(taskPopupRequested));
     });
     line.appendChild(button); hook0.appendChild(label); hook1.appendChild(line); taskButton=button;
 }
-function openTaskPopup(ns,reset) {
+function openTaskPopup() {
     closeTaskPopup();
     const host=doc.createElement("div");
     host.id="progression-task-popup";
@@ -381,7 +400,8 @@ function openTaskPopup(ns,reset) {
     const title=doc.createElement("strong");title.textContent="AUTOMATION TASKS";
     const close=doc.createElement("button");close.type="button";close.textContent="×";close.title="Close tasks";
     close.setAttribute("aria-label","Close tasks");Object.assign(close.style,{font:"inherit",color:"inherit",background:"transparent",border:"1px solid currentColor",cursor:"pointer"});
-    close.addEventListener("click",event=>{event.stopPropagation();closeTaskPopup();});
+    close.addEventListener("mousedown",event=>{event.preventDefault();event.stopPropagation();});
+    close.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();taskPopupRequested=false;});
     header.append(title,close);panel.append(header);
     taskFields={};
     for(const [key,label] of [["current","CURRENT ACTIVITY"],["next","NEXT OBJECTIVE"],["progress","PROGRESS / STOP CONDITION"],["planner","AUTOPILOT / AUGMENTATION PLAN"],["updated",""]]){
@@ -390,7 +410,7 @@ function openTaskPopup(ns,reset) {
         const value=doc.createElement("div");value.textContent="Reading telemetry…";box.append(value);panel.append(box);taskFields[key]=value;
     }
     root.append(panel);doc.body.append(host);taskPopup=host;
-    taskButton?.setAttribute("aria-expanded","true");taskRefreshAt=0;refreshTaskPopup(ns,reset);
+    taskButton?.setAttribute("aria-expanded","true");taskRefreshAt=0;
 }
 function taskTime(ms) {
     if(!Number.isFinite(ms)||ms<0)return "unknown";
@@ -465,7 +485,7 @@ let progressionFaction = "";
 
 function progressionJson(ns, file) {
     try {
-        return JSON.parse(ns.read(file));
+        return JSON.parse(ns.read(file)) ?? {};
     } catch {
         return {};
     }
