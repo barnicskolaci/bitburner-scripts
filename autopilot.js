@@ -1271,9 +1271,8 @@ export async function main(ns) {
             Math.abs(resetInfo.lastAugReset - resetInfo.lastNodeReset) < 1000;
         const bn3FirstInstall = bn3FirstAugReset &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length == 0;
-        const shouldPrioritizeSoa = resetInfo.currentNode == 3 &&
-            !installedAugmentations.includes(augSoaWksHarmonizer);
-        const shouldForceSector12 = resetInfo.currentNode == 3 && !shouldPrioritizeSoa &&
+        const shouldForceSector12 = resetInfo.currentNode == 3 &&
+            !player.factions.includes("Daedalus") && player.money>=15e6 &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length > 0 &&
             !installedAugmentations.includes(augCashRoot);
         const moneyFocus = isMoneyFocusActive(runningScripts);
@@ -1712,8 +1711,9 @@ export async function main(ns) {
         ];
         for (const aug of options['install-for-augs'])
             args.push("--install-for-augs", aug);
-        if (shouldPrioritizeSoa)
-            args.push("--purchase-mode", "soa-only", "--install-for-augs", augSoaWksHarmonizer);
+        // Prioritize an available harmonizer without blocking other affordable augs.
+        if(shouldPrioritizeSoa)args.push("--priority-aug",augSoaWksHarmonizer,
+            "--aug-desired",augSoaWksHarmonizer,"--install-for-augs",augSoaWksHarmonizer);
         if (options['disable-early-cycle-policy'])
             args.push("--disable-early-cycle-policy");
         if (options['disable-intelligence-harvest'])
