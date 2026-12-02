@@ -17,7 +17,10 @@ export async function main(ns) {
     const suppressNoReductionToast = suppressMisfireToasts || description.startsWith("Batch ");
 
     // We may need to sleep before we start the operation to align ourselves properly with other batch cycle (HGW) operations
-    let sleepDuration = start_time - Date.now();
+    // Hybrid batches use an absolute completion deadline. Account for skill
+    // changes between planning and execution, rather than reusing stale duration.
+    let sleepDuration = description.startsWith("Batch hybrid-") ?
+        start_time + duration - Date.now() - ns.getWeakenTime(target) : start_time - Date.now();
     if (sleepDuration < 0) {
         if (!suppressMisfireToasts)
             ns.toast(`Misfire: Weaken started ${-sleepDuration} ms too late. ${JSON.stringify(ns.args)}`, 'warning');
