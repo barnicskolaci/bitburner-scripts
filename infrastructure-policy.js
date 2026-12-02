@@ -286,7 +286,7 @@ export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snap
     if(out.paybackMs>3600000)return deny("payback-too-long");
     return {...out,allow:true,reason:"estimated-core-payback-acceptable"};
 }
-export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,resetMode=false,cashFraction=0,record=()=>{}}={}){
+export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,resetMode=false,cashFraction=0,cashOnly=false,record=()=>{}}={}){
     let locked=false;
     try{
         const reset=ns.getResetInfo(),now=Date.now(),s=readJson(ns,infrastructureSnapshotFile),lastCore=readJson(ns,corePurchaseFile);
@@ -298,11 +298,11 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
             goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore,sleeveGoal:resetMode?null:readSleeveFunding(ns),cashFraction:resetMode?0:cashFraction});
         let decision=evaluate();
         record("home_core_evaluation",decision);
-        if(!decision.allow)return false;
+        if(!decision.allow||(cashOnly&&decision.reason!=="cash-fraction-purchase"))return false;
         locked=await claimInfrastructurePurchase(ns);
         if(!locked)return false;
         decision=evaluate();
-        if(!decision.allow)return false;
+        if(!decision.allow||(cashOnly&&decision.reason!=="cash-fraction-purchase"))return false;
         // Recheck live count and quote before buying; no extra cost beyond the approved amount.
         const protectedCash=resetMode?Math.max(reserve,protectedCost):readSleeveFunding(ns)?Math.max(0,protectedCost):Math.max(protectedCost,progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
