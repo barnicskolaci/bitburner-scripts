@@ -7,7 +7,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan, fitHybridBatches } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
@@ -123,7 +123,7 @@ export async function main(ns) {
     let hybridXpTarget=null, hybridXpTargets=new Set(), hybridMoneyTargets=new Set();
     let hybridSampleAt=0, hybridPassiveSample=null, hybridLastXpLaunch=0;
     let hybridRolling=false, hybridDensity=null, hybridPipelines=new Map(), hybridActive=new Map(), hybridOwnedXp=[], hybridLate=0, hybridLastTune=0, hybridReclaimed=0, hybridLastReclaim=0, hybridFailures=0, hybridRegressions=0, hybridExplicitSpacing=null, hybridExplicitCap=null;
-    let hybridLaunchPids=null, hybridSeq=0,hybridLoopDeadline=0;
+    let hybridLaunchPids=null, hybridSeq=0,hybridLoopDeadline=0,hybridPriorMoneyDemand=false;
 
     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
@@ -299,7 +299,7 @@ export async function main(ns) {
             bitNodeN!==8&&ns.getServerMaxRam("home")>=32;
         hybridMoneyPhase=false;hybridAllocation=null;hybridBudget=null;hybridXpTarget=null;
         hybridSampleAt=0;hybridPassiveSample=null;hybridLastXpLaunch=0;
-        hybridRolling=false;hybridDensity=null;hybridPipelines=new Map();hybridActive=new Map();hybridOwnedXp=[];hybridLate=0;hybridLastTune=0;hybridReclaimed=0;hybridLastReclaim=0;hybridFailures=0;hybridRegressions=0;hybridLaunchPids=null;hybridSeq=0;
+        hybridPriorMoneyDemand=false;hybridRolling=false;hybridDensity=null;hybridPipelines=new Map();hybridActive=new Map();hybridOwnedXp=[];hybridLate=0;hybridLastTune=0;hybridReclaimed=0;hybridLastReclaim=0;hybridFailures=0;hybridRegressions=0;hybridLaunchPids=null;hybridSeq=0;
         recoveryThreadPadding = options['recovery-thread-padding'];
         maxLoopTime = moneyFocus ? Math.max(defaultMaxLoopTime, options['money-focus-max-loop-time']) : defaultMaxLoopTime;
         moneyFocusCycleWindowMultiplier = moneyFocus ? Math.max(1, options['money-focus-cycle-window-multiplier']) : 1;
@@ -605,7 +605,7 @@ export async function main(ns) {
                 }
                 let targetingOrder = await getAllServersByTargetOrder(homeRam);
                 if(hybridEnabled)prepareHybridAllocation(ns,targetingOrder);
-                if(hybridRolling&&hybridBudget&&Date.now()-hybridLastReclaim>=5000&&hybridMoneyTargets.size>0){
+                if(hybridRolling&&hybridBudget&&Date.now()-hybridLastReclaim>=5000&&hybridPriorMoneyDemand){
                     const plan=hybridReclaimPlan({workers:hybridOwnedXp,xpRam:hybridBudget.xp,xpTarget:hybridBudget.xpTarget,moneyRam:hybridBudget.money,moneyTarget:hybridBudget.moneyTarget,free:hybridBudget.free,capacity:hybridBudget.capacity});
                     if(plan.pids.length){
                         hybridLastReclaim=Date.now();const killer=await killProcessIds(ns,plan.pids);
@@ -669,7 +669,7 @@ export async function main(ns) {
                 // If this gets set to true, the loop will continue (e.g. to gather information), but no more work will be scheduled
                 let workCapped = false;
                 // Function to assess whether we've hit some cap that should prevent us from scheduling any more work
-                let isWorkCapped = () => workCapped = workCapped || failed.length > 0 // Scheduling fails when there's insufficient RAM. We've likely encountered a "soft cap" on ram utilization e.g. due to fragmentation
+                let isWorkCapped = () => workCapped = workCapped || (!hybridRolling&&failed.length > 0) || (hybridRolling&&hybridLoopDeadline===0) // Scheduling fails when there's insufficient RAM. We've likely encountered a "soft cap" on ram utilization e.g. due to fragmentation
                     || (hybridMoneyPhase&&hybridBudget&&hybridMoneyAfter()>=hybridBudget.moneyTarget)
                     || getTotalNetworkUtilization() >= maxUtilization // "hard cap" on ram utilization, can be used to reserve ram or reduce the rate of encountering the "soft cap"
                     || targeting.length >= maxTargets // variable cap on the number of simultaneous targets
@@ -866,6 +866,7 @@ export async function main(ns) {
                     hybridMoneyPhase=false;
                     const moneyDemand=failed.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled||skipped.some(s=>!hybridXpTargets.has(s.name)&&
                         s.canHack()&&s.hasRoot()&&isViableMoneyTarget(s));
+                    hybridPriorMoneyDemand=moneyDemand;
                     await farmHybridXp(ns,moneyDemand);
                 } else if (!moneyFocus && !isWorkCapped() &&
                     allowSpareXp({xpOnly,hackOnly,failed:failed.length,idleIterations:lowUtilizationIterations,
@@ -1325,6 +1326,13 @@ export async function main(ns) {
         const weaken2Cost = currentTarget.getWeakenThreadsNeededAfterGrowth() * getTool("weak").cost;
         const growCost = currentTarget.getGrowThreadsNeededAfterTheft() * getTool("grow").cost;
         const hackCost = currentTarget.getHackThreadsNeeded() * getTool("hack").cost;
+        if(hybridRolling){
+            const optimalPacedCycles=Math.min(80,getOptimalPacedCycles(currentTarget));
+            const fit=fitHybridBatches({freeRam:networkStats.listOfServersFreeRam,
+                jobs:[{ram:hackCost,split:false},{ram:growCost,split:false},{ram:weaken1Cost,split:true},{ram:weaken2Cost,split:true}],
+                weakCost:getTool("weak").cost,limit:Math.min(80,Math.max(12,optimalPacedCycles+1))});
+            return {percentageToSteal:currentTarget.actualPercentageToSteal(),canBeScheduled:fit>0,optimalPacedCycles,maxCompleteCycles:fit};
+        }
         // Simulate how many times we could schedule this batch given current server ram availability
         // (and hope that whatever executes the tasks in this batch is clever enough to slot them in as such (TODO: simulate using our actual executor logic?)
         const jobs = (hackOnly ? [hackCost] : [weaken1Cost, weaken2Cost, growCost, hackCost]).sort((a, b) => b - a); // Sort jobs largest to smallest
@@ -1371,7 +1379,7 @@ export async function main(ns) {
 
     // Adjusts the "percentage to steal" for a target based on its respective cost and the current network RAM available
     function optimizePerformanceMetrics(ns, currentTarget) {
-        const maxAdjustments = 1000;
+        const maxAdjustments = hybridRolling?64:1000;
         const start = Date.now();
         const networkStats = getNetworkStats();
         const percentPerHackThread = currentTarget.percentageStolenPerHackThread();
@@ -1426,6 +1434,12 @@ export async function main(ns) {
             log(ns, `WARNING: Big difference between %ToSteal (${formatNumber(currentTarget.percentageToSteal * 100)}%) ` +
                 `and actual%ToSteal (${formatNumber(currentTarget.actualPercentageToSteal() * 100)}%) after ${attempts} attempts. ` +
                 `Min is: ${formatNumber(currentTarget.percentageStolenPerHackThread() * 100)}%`, false, 'warning');
+        if(hybridRolling){
+            if(currentTarget.getHackThreadsNeeded()<=0&&percentPerHackThread<=maxStealPercentage){
+                currentTarget.percentageToSteal=percentPerHackThread;
+            }
+            return getPerformanceSnapshot(currentTarget,networkStats);
+        }
         return performanceSnapshot;
     }
 
@@ -1539,14 +1553,14 @@ export async function main(ns) {
             const batch=getScheduleObject(ns,timing,target,++hybridSeq);
             let ok=true;hybridLaunchPids=[];
             try{
-                for(const job of batch.scheduleItems){
+                try{for(const job of batch.scheduleItems){
                     const args=[target.name,job.start.getTime(),job.end-job.start,
                         "Batch hybrid-"+ns.pid+"-"+batch.batchNumber+"-"+job.description,
                         ...getFlagsArgs(job.toolShortName,target.name)];
                     if(Date.now()>start-50||!await arbitraryExecution(ns,getTool(job.toolShortName),job.threadsNeeded,args)){
                         ok=false;break;
                     }
-                }
+                }}catch(e){ok=false;ns.print('Rolling admission failed: '+String(e));}
                 if(!ok){
                     hybridFailures++;hybridLoopDeadline=0;
                     if(hybridLaunchPids.length){const killer=await killProcessIds(ns,hybridLaunchPids);
