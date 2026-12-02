@@ -1720,6 +1720,7 @@ async function tryGraftBackgroundInfiltration(ns,graftWork){
     })`,"/Temp/graft-parallel-input.txt");
     if(!state||!Array.isArray(state.owned))return false;
     const owned=new Set(state.owned);
+    if(owned.has("The Red Pill"))return false;
     const victory=shouldPrioritizeDaedalus(currentBitnode,p.factions,owned.has("The Red Pill"));
     const threshold=Math.floor(150*(bitNodeMults?.FavorToDonateToFaction??1));
     const wealth=p.money+await getStocksValue(ns);
@@ -3261,7 +3262,11 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         const waitUntil=Date.now()+marketPlan.waitMs;
         while(Date.now()<waitUntil){
             await ns.sleep(Math.min(5000,Math.max(1,waitUntil-Date.now())));
-            await enforceBackgroundCombatPlan(ns);
+            if(graftAugmentation){
+                const work=await getCurrentWorkInfo(ns);
+                if(work.type!=="GRAFTING"||work.augmentation!==graftAugmentation)
+                    return {success:false,reason:"background-graft-changed",launched:false};
+            }else await enforceBackgroundCombatPlan(ns);
         }
         if(marketPlan.nextReward<=0)return {success:false,reason:"market-recovery",launched:false};
     }
@@ -3350,11 +3355,11 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         if(Date.now()>=nextCombatCheck){
             nextCombatCheck=Date.now()+5000;
             // Stop only the planned gym class. Never navigate or start a different job inside a solver run.
-            try{await enforceBackgroundCombatPlan(ns);}catch{}
+            if(!graftAugmentation)try{await enforceBackgroundCombatPlan(ns);}catch{}
         }
         await ns.sleep(100);
     }
-    try{await enforceBackgroundCombatPlan(ns);}catch{}
+    if(!graftAugmentation)try{await enforceBackgroundCombatPlan(ns);}catch{}
     const result = ns.read(resultFile);
     let parsedResult;
     try { parsedResult = result ? JSON.parse(result) : { success: false, reason: 'missing-result' }; }
