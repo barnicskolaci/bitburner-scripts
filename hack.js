@@ -981,6 +981,7 @@ export async function main(ns) {
                 keyUpdates += `\n > Targeting: ${targeting.length} servers, Prepping: ${prepping.length + cantHackButPrepping.length}`;
                 if(hybridEnabled&&hybridAllocation)keyUpdates+=
                     `\n > Hybrid money/XP budget: ${Math.round(hybridAllocation.fraction*100)}%/${100-Math.round(hybridAllocation.fraction*100)}%; XP target: ${hybridXpTarget??"waiting"}`;
+                if(hybridRolling)keyUpdates+=`\n > Rolling: ${moneyFocusTopUpScheduled}/${moneyFocusTopUpRequested} refills; ${cycleTimingDelay}ms spacing, ${maxBatches} active batch cap; ${hybridLate} late workers.`;
                 if (xpOnly)
                     keyUpdates += targeting.length > 0 ? `\n > Grinding XP from ${targeting.map(s => s.name).join(", ")}` :
                         prepping.length > 0 ? `\n > Prepping to grind XP from ${prepping.map(s => s.name).join(", ")}` :
@@ -1549,7 +1550,7 @@ export async function main(ns) {
             const start=plan.start+i*spacing;
             if(Date.now()>=hybridLoopDeadline)break;
             if(Date.now()>start-100){hybridFailures++;break;}
-            const timing=getScheduleTiming(new Date(start),target);
+            const timing=getScheduleTiming(new Date(start),target,start+duration);
             const batch=getScheduleObject(ns,timing,target,++hybridSeq);
             let ok=true;hybridLaunchPids=[];
             try{
@@ -1557,7 +1558,7 @@ export async function main(ns) {
                     const args=[target.name,job.start.getTime(),job.end-job.start,
                         "Batch hybrid-"+ns.pid+"-"+batch.batchNumber+"-"+job.description,
                         ...getFlagsArgs(job.toolShortName,target.name)];
-                    if(Date.now()>start-50||!await arbitraryExecution(ns,getTool(job.toolShortName),job.threadsNeeded,args)){
+                    if(Date.now()>Math.min(start,job.start.getTime())-50||!await arbitraryExecution(ns,getTool(job.toolShortName),job.threadsNeeded,args)){
                         ok=false;break;
                     }
                 }}catch(e){ok=false;ns.print('Rolling admission failed: '+String(e));}
@@ -1630,14 +1631,14 @@ export async function main(ns) {
     }
 
     // returns an object that contains all 4 timed events start and end times as dates
-    function getScheduleTiming(fromDate, currentTarget) {
+    function getScheduleTiming(fromDate, currentTarget, absoluteHackEnd=null) {
         const delayInterval = cycleTimingDelay / 4; // spacing interval used to pace our script resolution
         const hackTime = currentTarget.timeToHack(); // first to fire
         const weakenTime = currentTarget.timeToWeaken(); // second to fire
         const growTime = currentTarget.timeToGrow(); // third to fire
         const slowestTool = Math.max(hackTime, weakenTime, growTime);
         // Determine the times we want tasks to complete at, working backwards, and plan the execution start time accordingly
-        const t4_secondWeakenResolvesAt = new Date(fromDate.getTime() + slowestTool + delayInterval * 3); // step 4 - weaken after grow fires last
+        const t4_secondWeakenResolvesAt = new Date((absoluteHackEnd??fromDate.getTime()+slowestTool) + delayInterval * 3); // step 4 - weaken after grow fires last
         const t4_fireSecondWeakenAt = new Date(t4_secondWeakenResolvesAt.getTime() - weakenTime);
         const t3_growResolvesAt = new Date(t4_secondWeakenResolvesAt.getTime() - delayInterval); // step 3 (grow back) should resolve "delay" before the final weaken
         const t3_fireGrowAt = new Date(t3_growResolvesAt.getTime() - growTime);
