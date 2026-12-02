@@ -128,11 +128,10 @@ function getReqDonationForRep(repNeeded, factionOrFactionName) {
 }
 
 function shouldAllowDonationForAug(aug) {
-    if (![3, 8].includes(bitNode) && aug?.desired &&
+    if (bitNode !== 8 && aug?.desired &&
         aug.name !== strNF && aug.name !== augTRP &&
         !ownedAugmentations.includes(aug.name)) return true;
-    return aug?.name == augTRP && !ownedAugmentations.includes(augTRP) &&
-        !shouldDeferBn3TrpForDaedalusBatch();
+    return aug?.name == augTRP && !ownedAugmentations.includes(augTRP);
 }
 
 function getAugName(augOrName) {
@@ -146,7 +145,7 @@ function formatAugList(augs, limit = 4) {
 }
 
 function getBn3DaedalusBatchBlockers(plannedAugs = []) {
-    if (bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP)) return [];
+    if (usesRedPillPriority(bitNode) || bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP)) return [];
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
     if (!daedalus?.joined || !trp) return [];
@@ -163,7 +162,7 @@ function shouldDeferBn3TrpForDaedalusBatch(plannedAugs = []) {
 }
 
 function isBn3DaedalusBatchTarget(aug) {
-    if (!aug || bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP))
+    if (!aug || usesRedPillPriority(bitNode) || bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP))
         return false;
     const daedalus = factionData["Daedalus"];
     return daedalus?.joined && aug.name != strNF && !aug.owned && daedalus.augmentations.includes(aug.name);
@@ -1518,7 +1517,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     });
     let installCountdown = Number(options['install-countdown']) || 0;
 
-    const progressionOrdinary = ![3, 8, 10].includes(bitNode) &&
+    const progressionOrdinary = ![8, 10].includes(bitNode) &&
         !inFirstBn9Aug && !installedAugmentations.includes(augTRP);
 
     const progressionPending = new Set(
@@ -1566,7 +1565,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const intentMinimum = intent?.minimumNeuroFlux || 0;
     const backoff = intent ? Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1))) : 0;
     if(intent && !intentMinimum && numAugsAwaitingInstall===0)ns.rm("reset-intent.txt");
-    if(intent && numAugsAwaitingInstall>0 && status.awaiting_install_count_nf>=intentMinimum && ![3,8,9].includes(bitNode)){
+    if(intent && numAugsAwaitingInstall>0 && status.awaiting_install_count_nf>=intentMinimum && bitNode!==8 && !inFirstBn9Aug){
         const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>p.filename.split("/").pop()==="ascend.js")','/Temp/reset-intent-ascend-active.txt');
         if(active||Date.now()-intent.requestedAt<backoff)return {status:"Committed reset: waiting for ascend handoff/retry cooldown."};
         const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
@@ -2925,7 +2924,7 @@ function adaptiveResetDecision({ageMs,queued,ready,gain,nextEtaMs,eligible}){
     return {...result,reason:"continue collecting value"};
 }
 async function evaluateCurrentReset(ns,reset,status,idleStatus){
-    const eligible=![3,6,7,8,9].includes(bitNode)&&!options['disable-early-cycle-policy']&&
+    const eligible=![6,7,8].includes(bitNode)&&!(bitNode===9&&Math.abs(reset.lastNodeReset-reset.lastAugReset)<1000)&&!options['disable-early-cycle-policy']&&
         !options['reserving-money-for-daedalus']&&!options['bn10-sleeves-incomplete']&&
         !installedAugmentations.includes(augTRP)&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
     const names=[...new Set([...status.awaiting_install_augs,...status.affordable_augs])].filter(n=>n!==strNF&&!n.startsWith("SoA - "));
