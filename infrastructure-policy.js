@@ -52,6 +52,9 @@ export function incomePurchaseCap(income, fraction) {
     return Number.isFinite(fraction)&&fraction>0?currentIncome(income)*fraction:0;
 }
 // Strict per-purchase fraction of live liquid cash, independent of earned income.
+export function remainingIncomeBudget(allowance, spent) {
+    return Number.isFinite(allowance)&&Number.isFinite(spent)?Math.max(0,allowance-Math.max(0,spent)):0;
+}
 export function cashFractionPurchase({cost,cash,fraction=0,reserve=0,sleeveGoal=null}){
     const cap=Number.isFinite(cash)&&Number.isFinite(fraction)&&fraction>0&&fraction<=1?cash*fraction:0;
     const out={allow:false,reason:"cash-fraction-limit",cashCap:cap,cost};
@@ -235,7 +238,7 @@ export function chooseHacknetInvestment({offers,cash,cap,hashServers,horizonSeco
     return offers.flatMap(o=>{
         if(!Number.isFinite(o.cost)||o.cost<=0||o.cost>Math.min(cash,cap)||!Number.isFinite(o.production)||o.production<=0)return [];
         const income=o.production*(hashServers?250000:1),payoffSeconds=o.cost/income;
-        return cheap ? (o.cost<incomeCap?[{...o,income,payoffSeconds,reason:"income-fraction-purchase"}]:[]) :
+        return cheap ? (o.cost<incomeCap&&(hashServers||payoffSeconds<=horizonSeconds)?[{...o,income,payoffSeconds,reason:"income-fraction-purchase"}]:[]) :
             payoffSeconds<=horizonSeconds?[{...o,income,payoffSeconds}]:[];
     }).sort((a,b)=>a.payoffSeconds-b.payoffSeconds||a.cost-b.cost)[0]??null;
 }
