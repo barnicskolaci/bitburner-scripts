@@ -241,13 +241,13 @@ export function homeWeakThreads(threads,cores){
     return Math.max(1,Math.ceil(threads/(1+(cores-1)/16)));
 }
 const corePurchaseFile="/Temp/home-core-last-purchase.txt";
-export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snapshot:s,reset,now,lastCore}){
+export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snapshot:s,reset,now,lastCore,sleeveGoal=null}){
     const out={allow:false,reason:null,cores,cost,homeWeakenRam:s?.homeWeakenRam??null,homeGrowRam:s?.homeGrowRam??null,
         estimatedRamSaved:null,estimatedExtraIncome:null,paybackMs:null};
     const deny=reason=>({...out,reason});
     if(![cash,reserve,protectedCost,cost,cores].every(Number.isFinite)||cost<=0||cores<1||cores>=8)return deny("invalid-or-max-core");
     const surplus=cash-Math.max(0,reserve,protectedCost);
-    if(surplus<cost)return deny("protected-cash");
+    if(!sleeveGoal&&surplus<cost)return deny("protected-cash");
     if(lastCore?.nodeStart===reset.lastNodeReset&&lastCore?.augStart===reset.lastAugReset&&now-lastCore.ts<120000)return deny("recent-core-upgrade");
     if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||!Number.isFinite(s.ts)||now<s.ts||now-s.ts>150000||s.homeCores!==cores)
         return deny("stale-or-mismatched-sample");
@@ -258,6 +258,8 @@ export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snap
     out.estimatedRamSaved=s.homeWeakenRam/(cores+16);
     out.estimatedExtraIncome=.5*income*out.estimatedRamSaved/s.networkRam;
     out.paybackMs=1000*cost/out.estimatedExtraIncome;
+    if(sleeveGoal)return {...out,...sleeveInvestmentDecision({goal:sleeveGoal,cash,cost,
+        extraIncome:out.estimatedExtraIncome,baseIncome:income})};
     if(cost>.30*surplus)return deny("cash-fraction-limit");
     if(out.paybackMs>3600000)return deny("payback-too-long");
     return {...out,allow:true,reason:"estimated-core-payback-acceptable"};
@@ -271,7 +273,7 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         const [cores,cost]=current;
         const evaluate=()=>evaluateHomeCore({cash:ns.getServerMoneyAvailable("home"),reserve:resetMode?reserve:progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
-            goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore});
+            goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore,sleeveGoal:resetMode?null:readSleeveFunding(ns)});
         let decision=evaluate();
         record("home_core_evaluation",decision);
         if(!decision.allow)return false;
@@ -280,7 +282,7 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         decision=evaluate();
         if(!decision.allow)return false;
         // Recheck live count and quote before buying; no extra cost beyond the approved amount.
-        const protectedCash=resetMode?Math.max(reserve,protectedCost):Math.max(protectedCost,progressionReserve({
+        const protectedCash=resetMode?Math.max(reserve,protectedCost):readSleeveFunding(ns)?Math.max(0,protectedCost):Math.max(protectedCost,progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
             goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}));
         const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && ns.singularity.upgradeHomeCores()','/Temp/home-core-upgrade-purchase-v1.txt',[cores,cost,protectedCash]);
@@ -379,7 +381,7 @@ export function observeSleeveFunding(prior,{reset,now,target,cash,stocks,income}
     return g;
 }
 export function sleeveInvestmentDecision({goal,cash,cost,extraIncome,baseIncome,delaySeconds=60}){
-    const stocks=Math.max(0,Number(goal?.stocks)||0),gap=Math.max(0,(goal?.target||0)-cash-stocks);
+    const stocks=Math.max(0,Number(goal?.stocks)||0),gap=Math.max(0,(goal?.target||0)-Math.max(cash,Number(goal?.cash)||0)-stocks);
     const rate=Math.max(Number(goal?.rate)||0,Number(baseIncome)||0);
     const out={allow:false,reason:"sleeve-funding-no-measured-return",gap,rate,cost,estimatedExtraIncome:extraIncome};
     if(!goal||!Number.isFinite(cash)||!Number.isFinite(cost)||cost<=0||cost>cash*.25)return {...out,reason:"sleeve-investment-cash-limit"};
