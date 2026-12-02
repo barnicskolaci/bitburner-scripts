@@ -549,19 +549,21 @@ export async function main(ns) {
             ["--calibrated-roi","--max-upgrades-per-run",32,"--hash-servers",bitNodeN===9||9 in dictSourceFiles,
                 "--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
         const useIncomePurchasePolicy = () => !options['money-focus'] && bitNodeN!==8;
-        const cashFraction = () => useIncomePurchasePolicy()?Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0)):0;
+        const cashFraction = () => Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0));
         const hardCashReserve = () => Math.max(0,Number(ns.read("reserve.txt"))||0);
         const hacknetIncomeCap = () => incomePurchaseCap(moneySources?.sinceInstall,options['hacknet-income-fraction']);
         const hacknetPurchaseArgs = (horizon,legacyFraction) => useIncomePurchasePolicy() ?
             ["--max-payoff-time",horizon,"--max-spend",Math.max(hacknetIncomeCap(),getPlayerMoney(ns)*cashFraction()),"--income-cap",hacknetIncomeCap(),"--cash-fraction",cashFraction(),
                 "--reserve",hardCashReserve(),...ordinaryHacknetRoiArgs()] :
-            ["--max-payoff-time",horizon,"--max-spend",getPlayerMoney(ns)*legacyFraction,"--reserve",hacknetReserve(ns),...ordinaryHacknetRoiArgs()];
+            ["--max-payoff-time",horizon,"--max-spend",getPlayerMoney(ns)*legacyFraction,"--reserve",hacknetReserve(ns),
+                "--cash-fraction",cashFraction(),"--cash-only",true,"--calibrated-roi","--max-upgrades-per-run",32,
+                "--hash-servers",bitNodeN===9||9 in dictSourceFiles,"--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
         const shouldUpgradeHacknet = () =>
-            options['enable-hacknet-upgrade-manager'] && !options['money-focus'] &&
-            bitNodeMults.HacknetNodeMoney > 0 && // Ensure hacknet is not disabled in this BN
+            options['enable-hacknet-upgrade-manager'] &&
+            (bitNodeMults.HacknetNodeMoney > 0 || cashFraction()>0) && // Cheap infrastructure also supports non-cash hash uses.
             reqRam(Math.min(64, homeReservedRam + 6.1)) && // These scripts consume 6.1 GB and keep running a long time, so we want to ensure we have more than the home reservered RAM amount available if home reserved RAM is a small number
             (useIncomePurchasePolicy()?Math.max(hacknetIncomeCap(),getPlayerMoney(ns)*cashFraction())>0&&(!!readSleeveFunding(ns)||getPlayerMoney(ns)>hardCashReserve()):
-                getPlayerMoney(ns) > hacknetReserve(ns)); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
+                (cashFraction()>0?getPlayerMoney(ns)>hardCashReserve():getPlayerMoney(ns)>hacknetReserve(ns))); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
         if (options['enable-hacknet-upgrade-manager']) {
             const fullReserve = reservedMoney(ns);
             const effectiveReserve = hacknetReserve(ns);
@@ -1004,7 +1006,7 @@ export async function main(ns) {
             { interval: 27000, name: "/Tasks/contractor.js", minRamReq: 14.2 }, // Periodically look for coding contracts that need solving
             // Ordinary routes use tighter finite Hacknet horizons. Specialist routes retain their existing policy.
             { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => hacknetPurchaseArgs("30m",0.1) },
-            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: () => !useIncomePurchasePolicy() && shouldUpgradeHacknet(), args: () => hacknetPurchaseArgs("1h",0.01) },
+            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: () => !useIncomePurchasePolicy() && cashFraction()===0 && shouldUpgradeHacknet(), args: () => hacknetPurchaseArgs("1h",0.01) },
             // Automatic upgrades always have a finite calibrated payoff horizon.
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
@@ -1026,7 +1028,7 @@ export async function main(ns) {
                     ];
                 },
                 ignoreReservedRam: true,
-                shouldRun: () => hasSingularityAccess() && shouldImproveHacking()
+                shouldRun: () => hasSingularityAccess() && (shouldImproveHacking()||cashFraction()>0)
             },
             {   // Periodically check for new faction invites and join if deemed useful to be in that faction. Also determines how many augs we could afford if we installed right now
                 interval: 31000, name: "faction-manager.js", args: ['--verbose', 'false'],
@@ -1037,10 +1039,10 @@ export async function main(ns) {
             {   // Periodically look to purchase new servers, but note that these are often not a great use of our money (hack income isn't everything) so we may hold-back.
                 interval: 32000, name: "host-manager.js", minRamReq: 6.55, ignoreReservedRam: true,
                 // Restrict spending on new servers (i.e. temporary RAM for the current augmentation only) to be a % of total earned hack income.
-                shouldRun: () => shouldImproveHacking() && getHostManagerBudget() > 0,
+                shouldRun: () => (shouldImproveHacking()||cashFraction()>0) && getHostManagerBudget() > 0,
                 args: () => useIncomePurchasePolicy() ?
                     ['--income-cap',incomePurchaseCap(moneySources?.sinceInstall,options['cloud-income-fraction']),'--cash-fraction',cashFraction(),'--absolute-reserve',hardCashReserve(),'--min-ram-exponent',1] :
-                    ['--budget', getHostManagerBudget(), '--absolute-reserve', reservedMoney(ns),
+                    ['--budget', remainingCloudBudget(moneySources?.sinceInstall,getTrackedCloudSpend(ns),options['max-purchased-server-spend'],bitNodeN), '--cash-fraction',cashFraction(),'--legacy-budget-fallback',true,'--absolute-reserve', reservedMoney(ns),
                     // Mechanic to reserve more of our money the longer we've been in the BN. Starts at 0%, after 24h we should be reserving 92%.
                     '--reserve-by-time', true, '--reserve-by-time-decay-factor', 0.1, '--reserve-percent', 0,
                     '--utilization-trigger', [3, 8].includes(bitNodeN) ? 0 : 0.85,
@@ -1082,8 +1084,8 @@ export async function main(ns) {
     function getHostManagerBudget() {
         if (!options['money-focus'] && bitNodeN!==8)
             return Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['cloud-income-fraction']),getPlayerMoney(ns)*Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0)));
-        return remainingCloudBudget(moneySources?.sinceInstall, getTrackedCloudSpend(ns),
-            options['max-purchased-server-spend'], bitNodeN);
+        return Math.max(getPlayerMoney(ns)*Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0)),
+            remainingCloudBudget(moneySources?.sinceInstall, getTrackedCloudSpend(ns),options['max-purchased-server-spend'], bitNodeN));
     }
 
     /** Check running status of scripts on servers
