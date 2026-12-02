@@ -1373,8 +1373,7 @@ export async function main(ns) {
                 }
             }
             if(options['legacy-timed-xp'])daemonArgs.push("--disable-hybrid-allocation");
-            if (!moneyFocus && resetInfo.currentNode !== 8)
-                daemonArgs.push('--enable-hacknet-upgrade-manager'); // Payback, not the Netburners cash gate, governs investing.
+            daemonArgs.push('--enable-hacknet-upgrade-manager'); // All BitNodes support cheap infrastructure purchases.
             // Don't run the script to join and manage bladeburner if it is explicitly disabled
             if (options['disable-bladeburner']) daemonArgs.push('--disable-script', getFilePath('bladeburner.js'));
             if (disableStockmasterForDaedalus) daemonArgs.push('--disable-script', getFilePath('stockmaster.js'));
