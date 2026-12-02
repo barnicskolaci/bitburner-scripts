@@ -447,6 +447,10 @@ export async function main(ns) {
                         nodes: ns.hacknet.numNodes(),
                         hashes: ns.hacknet.numHashes(),
                         capacity: ns.hacknet.hashCapacity(),
+                        fleet: Array.from({length:ns.hacknet.numNodes()},(_,i)=>{
+                            const n=ns.hacknet.getNodeStats(i);
+                            return {ram:n.ram,ramUsed:n.ramUsed??0,production:n.production};
+                        }),
                     };
                 } catch {
                     return { nodes: 0, hashes: 0, capacity: 0, unavailable: true };
@@ -1370,6 +1374,24 @@ export async function main(ns) {
         moneySources = await getNsDataThroughFile(ns, 'ns.getMoneySources()');
         try { await refreshCloudSpending(ns, getNsDataThroughFile); }
         catch (err) { log(ns, `WARNING: Could not refresh cloud spending. ${getErrorInfo(err)}`, false, 'warning'); }
+        // Compare observed hacking economics against cash-equivalent hash production.
+        // This is diagnostic only; a hash can have higher progression value than cash.
+        if(9 in dictSourceFiles){
+            try{
+                const hash=await getHacknetHashStatus(ns);
+                const sample=JSON.parse(ns.read('/Temp/infrastructure-roi.txt')||'null');
+                const now=Date.now();
+                if(hash?.capacity>0&&sample?.nodeStart===resetInfo.lastNodeReset&&sample?.augStart===resetInfo.lastAugReset&&now>=sample.ts&&now-sample.ts<=150000){
+                    const fleet=hash.fleet??[];
+                    const ram=fleet.reduce((n,v)=>n+Math.max(0,Number(v.ram)||0),0);
+                    const used=fleet.reduce((n,v)=>n+Math.max(0,Number(v.ramUsed)||0),0);
+                    const hashesPerSecond=fleet.reduce((n,v)=>n+Math.max(0,Number(v.production)||0),0);
+                    const hashCashPerFreeGbSecond=ram>used?hashesPerSecond*250000/(ram-used):null;
+                    const hackingCashPerProductiveGbSecond=sample.productiveRam>0&&Number.isFinite(sample.conservativeIncomeRate)?sample.conservativeIncomeRate/sample.productiveRam:null;
+                    writeBenchmark(ns,{event:'hacknet_ram_opportunity',ram,used,hashesPerSecond,hashCashPerFreeGbSecond,hackingCashPerProductiveGbSecond,productiveUtilization:sample.productiveUtilization,estimated:true},'daemon',resetInfo);
+                }
+            }catch{}
+        }
         // BENCHMARK-V2: record the spending allowance even when no purchasing manager launches.
         try {
             writeBenchmark(ns, {
