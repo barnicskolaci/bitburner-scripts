@@ -604,7 +604,7 @@ export async function main(ns) {
                 }
                 let targetingOrder = await getAllServersByTargetOrder(homeRam);
                 if(hybridEnabled)prepareHybridAllocation(ns,targetingOrder);
-                if(hybridRolling&&hybridBudget&&Date.now()-hybridLastReclaim>=5000){
+                if(hybridRolling&&hybridBudget&&Date.now()-hybridLastReclaim>=5000&&hybridMoneyTargets.size>0){
                     const plan=hybridReclaimPlan({workers:hybridOwnedXp,xpRam:hybridBudget.xp,xpTarget:hybridBudget.xpTarget,moneyRam:hybridBudget.money,moneyTarget:hybridBudget.moneyTarget,free:hybridBudget.free,capacity:hybridBudget.capacity});
                     if(plan.pids.length){
                         hybridLastReclaim=Date.now();const killer=await killProcessIds(ns,plan.pids);
@@ -1517,7 +1517,8 @@ export async function main(ns) {
         const now=Date.now(),running=hybridActive.get(target.name),prior=hybridPipelines.get(target.name);
         if(active&&(!prior||!running||prior.blocked))return {requested:0,scheduled:0};
         if(!active)hybridPipelines.delete(target.name);
-        if(target.getSecurity()>target.getMinSecurity()+.00001)return {requested:0,scheduled:0};
+        // On active pipelines avoid admitting work during a transient HWGW security spike.
+        if(active&&target.getSecurity()>target.getMinSecurity()+.00001)return {requested:0,scheduled:0};
         if(target.getMoney()<target.getMaxMoney()*.99||target.getHackThreadsNeeded()<=0)return {requested:0,scheduled:0};
         if(hybridBudget&&hybridMoneyAfter()>=hybridBudget.moneyTarget)return {requested:0,scheduled:0};
         const duration=target.timeToWeaken(),spacing=cycleTimingDelay;
@@ -1531,7 +1532,7 @@ export async function main(ns) {
         let completed=0,lastEnd=active?prior.lastEnd:0;
         for(let i=0;i<count;i++){
             const start=plan.start+i*spacing;
-            if(Date.now()>start-100)break;
+            if(Date.now()>start-100){hybridFailures++;break;}
             const timing=getScheduleTiming(new Date(start),target);
             const batch=getScheduleObject(ns,timing,target,++hybridSeq);
             let ok=true;hybridLaunchPids=[];
@@ -1556,7 +1557,7 @@ export async function main(ns) {
             completed++;lastEnd=batch.batchFinish.getTime();
             hybridPipelines.set(target.name,{lastEnd,spacing,blocked:false});
         }
-        if(completed)target.previousCycle=completed+" rolling batches";
+        if(completed){target.previousCycle=completed+" rolling batches";target.previouslyPrepped=true;}
         return {requested:plan.count,scheduled:completed};
     }
 
@@ -1933,7 +1934,7 @@ export async function main(ns) {
 
     /** A money batch must contain at least one hack thread without violating the configured steal cap. */
     function isViableMoneyTarget(server) {
-        return server.shouldHack() && (!moneyFocus || server.percentageStolenPerHackThread() <= maxStealPercentage);
+        return server.shouldHack() && (!(moneyFocus||hybridRolling) || server.percentageStolenPerHackThread() <= maxStealPercentage);
     }
 
     function prepareHybridAllocation(ns,targetingOrder){
@@ -2027,8 +2028,19 @@ export async function main(ns) {
         if(threads<=0||threads*weak.cost<Math.max(weak.cost,hybridBudget.capacity*.005))return;
         hybridLastXpLaunch=Date.now();
         const start=Date.now()+queueDelay;
-        await arbitraryExecution(ns,weak,threads,[target.name,start,target.timeToWeaken(),"weakenForXp",
-            ...getFlagsArgs("weak",target.name,false,true),"hybrid-xp-"+ns.pid],null,true,true);
+        if(!hybridRolling){
+            await arbitraryExecution(ns,weak,threads,[target.name,start,target.timeToWeaken(),"weakenForXp",
+                ...getFlagsArgs("weak",target.name,false,true)],null,true,true);return;
+        }
+        // Chunk XP so excess workers can be reclaimed without sacrificing the XP floor.
+        const chunk=Math.max(1,Math.floor(hybridBudget.capacity*.025/weak.cost));
+        let remaining=threads,part=0;
+        while(remaining>0&&part<40){
+            const n=Math.min(remaining,chunk);
+            if(!await arbitraryExecution(ns,weak,n,[target.name,start,target.timeToWeaken(),"weakenForXp",
+                ...getFlagsArgs("weak",target.name,false,true),"hybrid-xp-"+ns.pid,part++],null,true,true))break;
+            remaining-=n;
+        }
     }
 
     /** Fill genuinely spare money-focus RAM with weaken-only XP without changing target money or security. */
