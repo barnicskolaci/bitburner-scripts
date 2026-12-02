@@ -491,6 +491,20 @@ export async function main(ns) {
         if (installStatus) output.install_status = installStatus;
         ns.write(output_file, JSON.stringify(output, undefined, 2), "w");
         if(options['manage-installs']){
+            try {
+                const status = String(installStatus?.status || "");
+                const blocker = status.split("\n").map(line=>line.trim()).find(line=>/^(?:Next concrete desired aug|Bladeburner augmentation blocker|No remaining concrete desired augmentation)/i.test(line));
+                const install = readInstallState(ns, resetInfo);
+                ns.write("/Temp/faction-task-plan.txt", JSON.stringify({
+                    nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset, updated: Date.now(),
+                    status, blocker: blocker || null, installing: !!installStatus?.installing,
+                    countdown: install.installCountdown || 0,
+                    affordable: output.affordable_augs, awaiting: output.awaiting_install_augs,
+                    cost: output.total_aug_cost + output.total_rep_cost
+                }), "w");
+            } catch { /* Optional UI telemetry. */ }
+        }
+        if(options['manage-installs']){
             try{
                 const planned=new Set(purchaseableAugs.map(a=>a.name));
                 const available=new Set([...ownedAugmentations,...planned]);
