@@ -23,11 +23,11 @@ const argsSchema = [
     ['money-focus', false], // Prioritize money over hack-XP kickstarts. Overrides --xp-only and startup study/XP bursts.
     ['initial-study-time', 10], // Seconds. Set to 0 to not do any studying at startup. By default, if early in an augmentation, will start with a little study to boost hack XP
     ['initial-hack-xp-time', 10], // Seconds. Set to 0 to not do any hack-xp grinding at startup. By default, if early in an augmentation, will start with a little study to boost hack XP
-    ['money-focus-max-loop-time', 5000], // (ms) Main-loop scheduling budget for --money-focus, allowing abundant-RAM runs to schedule more targets per pass.
+    ['money-focus-max-loop-time', 1000], // (ms) Main-loop scheduling budget for --money-focus, allowing abundant-RAM runs to schedule more targets per pass.
     ['money-focus-cycle-window-multiplier', 4], // Multiplier over one weaken-time scheduling horizon for --money-focus continuous batch pipelines.
-    ['money-focus-min-batches', 400], // Rolling lookahead cycles for --money-focus; longer queues did not improve stabilized realized income.
-    ['money-focus-initial-batches', 400], // Limit the initial per-target burst; the rolling top-up fills the remaining lookahead gradually.
-    ['money-focus-max-top-up-batches-per-target', 50], // Bound each target's refill work per coordinator pass.
+    ['money-focus-min-batches', 40], // Rolling lookahead cycles for --money-focus; longer queues did not improve stabilized realized income.
+    ['money-focus-initial-batches', 8], // Limit the initial per-target burst; the rolling top-up fills the remaining lookahead gradually.
+    ['money-focus-max-top-up-batches-per-target', 8], // Bound each target's refill work per coordinator pass.
     ['money-focus-spare-xp-utilization', 0.90], // Fill otherwise-idle RAM with harmless weaken XP after all money pipelines are healthy.
     ['disable-stock-influence', false],
     ['preserve-hacknet-servers', false], // Keep Hacknet server RAM unused to preserve hash production, even in --money-focus.
@@ -38,14 +38,14 @@ const argsSchema = [
     // Batch script fine-tuning flags
     ['initial-max-targets', undefined], // Initial number of servers to target / prep (default is 2 + 1 for every 500 TB of RAM on the network)
     ['cycle-timing-delay', 4000], // (ms) Length of a hack cycle. The smaller this is, the more batches (HWGW) we can schedule before the first cycle fires, but the greater the chance of a misfire
-    ['money-focus-cycle-timing-delay', 100], // (ms) Batch spacing for --money-focus when --cycle-timing-delay is left at its conservative default.
+    ['money-focus-cycle-timing-delay', 2000], // (ms) Batch spacing for --money-focus when --cycle-timing-delay is left at its conservative default.
     ['queue-delay', 1000], // (ms) Delay before the first script begins, to give time for all scripts to be scheduled
     ['money-focus-queue-delay', 5000], // (ms) Scheduling headroom for high-density money-focus batches when --queue-delay is left at its default.
     ['recovery-thread-padding', 1], // Multiply the number of grow/weaken threads needed by this amount to automatically recover more quickly from misfires.
     ['max-batches', 40], // Maximum overlapping cycles to schedule in advance. Note that once scheduled, we must wait for all batches to complete before we can schedule mor
-    ['money-focus-max-batches', 1200], // Higher default --max-batches for --money-focus when RAM is abundant and --max-batches was not explicitly set.
+    ['money-focus-max-batches', 80], // Higher default --max-batches for --money-focus when RAM is abundant and --max-batches was not explicitly set.
     ['max-steal-percentage', 0.75], // Don't steal more than this in case something goes wrong with timing or scheduling, it's hard to recover frome
-    ['money-focus-max-steal-percentage', 0.98], // Higher default steal cap for --money-focus when --max-steal-percentage was not explicitly set.
+    ['money-focus-max-steal-percentage', 0.75], // Higher default steal cap for --money-focus when --max-steal-percentage was not explicitly set.
 
     ['looping-mode', false], // Set to true to attempt to schedule perpetually-looping tasks.
 
@@ -124,6 +124,9 @@ export async function main(ns) {
     let hybridSampleAt=0, hybridPassiveSample=null, hybridLastXpLaunch=0;
     let hybridRolling=false, hybridDensity=null, hybridPipelines=new Map(), hybridActive=new Map(), hybridOwnedXp=[], hybridLate=0, hybridLastTune=0, hybridReclaimed=0, hybridLastReclaim=0, hybridFailures=0, hybridRegressions=0, hybridExplicitSpacing=null, hybridExplicitCap=null;
     let hybridLaunchPids=null, hybridSeq=0,hybridLoopDeadline=0,hybridPriorMoneyDemand=false;
+    // Limit game-engine process overhead, not only in-game RAM usage.
+    const rollingWorkerLimit=384,rollingPassLimit=8;
+    let rollingWorkers=0,rollingAdmitted=0,rollingRollbacks=0,rollingLastWarning=0;
 
     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
@@ -378,13 +381,19 @@ export async function main(ns) {
 
         await establishMultipliers(ns); // figure out the various bitNode and player multipliers
         hybridEnabled=hybridEnabled&&bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain>0;
-        hybridRolling=hybridEnabled&&!options['disable-hybrid-rolling'];
+        hybridRolling=(hybridEnabled&&!options['disable-hybrid-rolling'])||
+            (moneyFocus&&!hackOnly&&!loopingMode&&!options.i&&bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain>0);
         hybridExplicitSpacing=options['cycle-timing-delay']!==4000?Math.max(100,Number(options['cycle-timing-delay'])):null;
         hybridExplicitCap=options['max-batches']!==40?Math.max(1,Number(options['max-batches'])):null;
         if(hybridRolling){
             hybridDensity=tuneHybridDensity(null,{now:Date.now(),homeRam:ns.getServerMaxRam('home'),explicitSpacing:hybridExplicitSpacing,explicitCap:hybridExplicitCap});
-            cycleTimingDelay=hybridDensity.spacing;maxBatches=hybridDensity.cap;
-            queueDelay=Math.max(queueDelay,2500);maxLoopTime=2500;
+            if(moneyFocus){
+                hybridDensity.spacing=Math.max(2000,cycleTimingDelay);
+                hybridDensity.cap=Math.min(80,maxBatches);
+            }
+            cycleTimingDelay=Math.max(1000,hybridDensity.spacing);maxBatches=hybridDensity.cap;
+            queueDelay=Math.max(queueDelay,2500);maxLoopTime=Math.min(1500,Math.max(1000,maxLoopTime));
+            log(ns,"INFO: Bounded rolling scheduler: "+cycleTimingDelay+"ms spacing, "+rollingWorkerLimit+" batch workers network-wide, "+rollingPassLimit+" new batches per pass.");
         }
 
 
@@ -604,7 +613,9 @@ export async function main(ns) {
                     stockDirections.set(p.server,{grow:stockDirection(stockPositions,p.server,"grow"),hack:stockDirection(stockPositions,p.server,"hack")});
                 }
                 let targetingOrder = await getAllServersByTargetOrder(homeRam);
+                rollingAdmitted=0;rollingWorkers=0;
                 if(hybridEnabled)prepareHybridAllocation(ns,targetingOrder);
+                else if(hybridRolling)scanRollingWorkers(ns);
                 if(hybridRolling&&hybridBudget&&Date.now()-hybridLastReclaim>=5000&&hybridPriorMoneyDemand){
                     const plan=hybridReclaimPlan({workers:hybridOwnedXp,xpRam:hybridBudget.xp,xpTarget:hybridBudget.xpTarget,moneyRam:hybridBudget.money,moneyTarget:hybridBudget.moneyTarget,free:hybridBudget.free,capacity:hybridBudget.capacity});
                     if(plan.pids.length){
@@ -861,7 +872,7 @@ export async function main(ns) {
                 } else if (hybridEnabled) {
                     if(hybridRolling&&Date.now()-hybridLastTune>=15000){
                         hybridDensity=tuneHybridDensity(hybridDensity,{now:Date.now(),pressure:hybridMoneyUtilization()<.85&&targeting.length>0,late:hybridLate,failures:hybridFailures,regressions:hybridRegressions,loopMs:Date.now()-start,explicitSpacing:hybridExplicitSpacing,explicitCap:hybridExplicitCap});
-                        cycleTimingDelay=hybridDensity.spacing;maxBatches=hybridDensity.cap;hybridLastTune=Date.now();hybridFailures=0;hybridRegressions=0;
+                        cycleTimingDelay=Math.max(1000,hybridDensity.spacing);maxBatches=hybridDensity.cap;hybridLastTune=Date.now();hybridFailures=0;hybridRegressions=0;
                     }
                     hybridMoneyPhase=false;
                     const moneyDemand=failed.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled||skipped.some(s=>!hybridXpTargets.has(s.name)&&
@@ -954,7 +965,7 @@ export async function main(ns) {
                                  moneyRam:previousInfrastructureSample?.productiveRam??hybridBudget.money,
                                   xpRam:previousInfrastructureSample?.xpRam??hybridBudget.xp,moneyTarget:hybridBudget.moneyTarget,
                                  xpTargetRam:hybridBudget.xpTarget,capacity:hybridBudget.capacity}:null,
-                            rolling:hybridRolling?{...hybridDensity,lateWorkers:hybridLate,reclaimedXpRam:hybridReclaimed,activeTargets:hybridActive.size,activeBatches:[...hybridActive.values()].reduce((n,v)=>n+v.ids.size,0)}:null,
+                            rolling:hybridRolling?{...hybridDensity,spacing:cycleTimingDelay,workerLimit:rollingWorkerLimit,activeWorkers:rollingWorkers,admittedThisPass:rollingAdmitted,rollbacks:rollingRollbacks,lateWorkers:hybridLate,reclaimedXpRam:hybridReclaimed,activeTargets:hybridActive.size,activeBatches:[...hybridActive.values()].reduce((n,v)=>n+v.ids.size,0)}:null,
                             prepRegressions: targeting.reduce((total, t) => total + (t.prepRegressions || 0), 0)
                         };
                         writeBenchmark(ns,{...sampleFields,infrastructureSampleMs,
@@ -1529,9 +1540,36 @@ export async function main(ns) {
 
     // Admit small, bounded complete batches only when security is at its minimum.
     // Old/foreign pipelines drain rather than trying to infer their timing.
+    function observeRollingWorker(p,now){
+        const tag=String(p.args?.[3]??"");
+        if(!tag.startsWith("Batch "))return;
+        rollingWorkers++;
+        const match=tag.match(/^Batch hybrid-(\d+)-(\d+)-/);
+        if(!match)return;
+        const name=p.args[0],active=hybridActive.get(name)??{ids:new Set(),lastEnd:0};
+        active.ids.add(match[1]+":"+match[2]);
+        const end=Number(p.args[1])+Number(p.args[2]);
+        if(Number.isFinite(end)){
+            active.lastEnd=Math.max(active.lastEnd,end);
+            if(now>end+Math.max(100,cycleTimingDelay/2))hybridLate++;
+        }
+        hybridActive.set(name,active);
+    }
+    function scanRollingWorkers(ns){
+        hybridActive=new Map();hybridLate=0;
+        const now=Date.now();
+        for(const host of getAllServers().filter(h=>h.hasRoot()))
+            for(const p of processList(ns,host.name))
+                if(classifyInfrastructureWorker(p)==="money")observeRollingWorker(p,now);
+    }
     async function scheduleHybridPipeline(ns,target,active,snapshot=null){
         const now=Date.now(),running=hybridActive.get(target.name),prior=hybridPipelines.get(target.name);
         if(active&&(!prior||!running||prior.blocked))return {requested:0,scheduled:0};
+        if(rollingWorkers>=rollingWorkerLimit-3||rollingAdmitted>=rollingPassLimit||Date.now()>=hybridLoopDeadline)
+            return {requested:0,scheduled:0};
+        // If the target has fallen behind, let the existing batch workers drain
+        // before preparing it again. Do not compound timing failures.
+        if(active&&running.lastEnd<now-Math.max(500,cycleTimingDelay))return {requested:0,scheduled:0};
         if(!active)hybridPipelines.delete(target.name);
         // On active pipelines avoid admitting work during a transient HWGW security spike.
         if(active&&target.getSecurity()>target.getMinSecurity()+.00001)return {requested:0,scheduled:0};
@@ -1540,7 +1578,7 @@ export async function main(ns) {
         const duration=target.timeToWeaken(),spacing=cycleTimingDelay;
         const plan=rollingBatchPlan({now,queueDelay,duration,spacing,cap:maxBatches,
             active:active?running.ids.size:0,lastEnd:active?Math.max(prior.lastEnd,running.lastEnd):0,
-            lastSpacing:prior?.spacing??spacing,maxPerPass:12});
+            lastSpacing:prior?.spacing??spacing,maxPerPass:Math.min(rollingPassLimit-rollingAdmitted,Math.floor((rollingWorkerLimit-rollingWorkers)/4))});
         if(!plan.count)return {requested:0,scheduled:0};
         snapshot??=getPerformanceSnapshot(target,getNetworkStats());
         if(!snapshot.canBeScheduled)return {requested:plan.count,scheduled:0};
@@ -1548,7 +1586,7 @@ export async function main(ns) {
         let completed=0,lastEnd=active?prior.lastEnd:0;
         for(let i=0;i<count;i++){
             const start=plan.start+i*spacing;
-            if(Date.now()>=hybridLoopDeadline)break;
+            if(Date.now()>=hybridLoopDeadline||rollingAdmitted>=rollingPassLimit||rollingWorkers>=rollingWorkerLimit-3)break;
             if(Date.now()>start-100){hybridFailures++;break;}
             const timing=getScheduleTiming(new Date(start),target,start+duration);
             const batch=getScheduleObject(ns,timing,target,++hybridSeq);
@@ -1557,21 +1595,29 @@ export async function main(ns) {
                 try{for(const job of batch.scheduleItems){
                     const args=[target.name,job.start.getTime(),job.end-job.start,
                         "Batch hybrid-"+ns.pid+"-"+batch.batchNumber+"-"+job.description,
-                        ...getFlagsArgs(job.toolShortName,target.name)];
+                        ...getFlagsArgs(job.toolShortName,target.name,false,true)];
                     if(Date.now()>Math.min(start,job.start.getTime())-50||!await arbitraryExecution(ns,getTool(job.toolShortName),job.threadsNeeded,args)){
                         ok=false;break;
                     }
                 }}catch(e){ok=false;ns.print('Rolling admission failed: '+String(e));}
                 if(!ok){
                     hybridFailures++;hybridLoopDeadline=0;
-                    if(hybridLaunchPids.length){const killer=await killProcessIds(ns,hybridLaunchPids);
-                        if(killer)await waitForProcessToComplete_Custom(ns,getHomeProcIsAlive(ns),killer);}
+                    // Direct PID rollback works even when home has no free RAM
+                    // for a separate kill-helper script.
+                    let killed=0;
+                    for(const pid of hybridLaunchPids)if(ns.kill(pid))killed++;
+                    rollingWorkers=Math.max(0,rollingWorkers-killed);
+                    rollingRollbacks++;
+                    if(Date.now()-rollingLastWarning>=60000){
+                        rollingLastWarning=Date.now();
+                        ns.print("Rolling batch admission failed on "+target.name+"; rolled back "+killed+"/"+hybridLaunchPids.length+" workers. Total rollbacks: "+rollingRollbacks);
+                    }
                     psCache={};
                     hybridPipelines.set(target.name,{lastEnd,spacing,blocked:true});
                     break;
                 }
             }finally{hybridLaunchPids=null;}
-            completed++;lastEnd=batch.batchFinish.getTime();
+            completed++;rollingAdmitted++;lastEnd=batch.batchFinish.getTime();
             hybridPipelines.set(target.name,{lastEnd,spacing,blocked:false});
         }
         if(completed){target.previousCycle=completed+" rolling batches";target.previouslyPrepped=true;}
@@ -1769,7 +1815,7 @@ export async function main(ns) {
             preferredServerOrder.push(...anyHacknetNodes.sort((a, b) => b.totalRam(igRes) != a.totalRam(igRes) ? b.totalRam(igRes) - a.totalRam(igRes) : a.name.localeCompare(b.name)));
         }
 
-        if(hybridRolling&&hybridMoneyPhase&&!preferredServerName&&["hack","grow"].includes(tool.shortName)){
+        if(hybridRolling&&hybridLaunchPids&&!preferredServerName&&["hack","grow"].includes(tool.shortName)){
             const required=threads*tool.cost;
             preferredServerOrder.sort((a,b)=>{
                 const af=a.ramAvailable(igRes),bf=b.ramAvailable(igRes);
@@ -1781,7 +1827,7 @@ export async function main(ns) {
             });
         }
         // Allow for an overriding "preferred" server to be used in the arguments, and slot it to the front regardless of the above
-        if (preferredServerName && preferredServerName != "home" /*home is handled above*/ && preferredServerOrder[0].name != preferredServerName) {
+        if (preferredServerName && preferredServerName != "home" /*home is handled above*/ && preferredServerOrder[0]?.name != preferredServerName) {
             const preferredServerIndex = preferredServerOrder.findIndex(i => i.name == preferredServerName);
             if (preferredServerIndex != -1)
                 preferredServerOrder.unshift(preferredServerOrder.splice(preferredServerIndex, 1)[0]);
@@ -1800,6 +1846,8 @@ export async function main(ns) {
             return Math.floor((ramAvailable / tool.cost)/*.toPrecision(14)*/);
         };
 
+        // An indivisible job that cannot fit must not launch a partial hack/grow.
+        if(!(allowThreadSplitting||tool.isThreadSpreadingAllowed)&&!rootedServersByFreeRam.some(h=>computeMaxThreads(h)>=threads))return false;
         let targetServer = null;
         let remainingThreads = threads;
         let splitThreads = false;
@@ -1810,10 +1858,10 @@ export async function main(ns) {
             (tag==="prep"||tag.startsWith("Batch "));
         const scaled=canScale?homeWeakThreads(threads,homeCoreCount):threads;
         const homeCandidate=rootedServersByFreeRam.find(s=>s.name==="home");
-        if(scaled<threads&&homeCandidate&&computeMaxThreads(homeCandidate)>=scaled){
+        if(scaled<threads&&homeCandidate&&computeMaxThreads(homeCandidate)>=scaled&&(!hybridLaunchPids||rollingWorkers<rollingWorkerLimit)){
             let pid=0;
             try{pid=await exec(ns,tool.name,"home",{threads:scaled,temporary:(tool.runOptions.temporary??true)},...(args||[]));}catch{}
-            if(pid){if(hybridLaunchPids)hybridLaunchPids.push(pid);consumeHybridMoneyRam("home",scaled*tool.cost);homeWeakThreadsSaved+=threads-scaled;return true;}
+            if(pid){if(hybridLaunchPids){hybridLaunchPids.push(pid);rollingWorkers++;}consumeHybridMoneyRam("home",scaled*tool.cost);homeWeakThreadsSaved+=threads-scaled;return true;}
         }
         for (let i = 0; i < rootedServersByFreeRam.length && remainingThreads > 0; i++) {
             targetServer = rootedServersByFreeRam[i];
@@ -1851,12 +1899,15 @@ export async function main(ns) {
                 //await ns.sleep(5); // Workaround for Bitburner bug https://github.com/danielyxie/bitburner/issues/1714 - newly created/copied files sometimes need a bit more time, even if awaited
             }
             // By default, tools executed in this way will be marked as "temporary" (not to be included in the save file or recent scripts history)
+            if(hybridLaunchPids&&rollingWorkers>=rollingWorkerLimit)return false;
+            // Recheck live free RAM after any asynchronous file copy.
+            if(computeMaxThreads(targetServer)<maxThreadsHere)return false;
             const pid = await exec(ns, tool.name, targetServer.name, { threads: maxThreadsHere, temporary: (tool.runOptions.temporary ?? true) }, ...(args || []));
             if (pid == 0) {
-                log(ns, `ERROR: Failed to exec ${tool.name} on server ${targetServer.name} with ${maxThreadsHere} threads`, false, 'error');
+                if(!hybridLaunchPids)log(ns, `ERROR: Failed to exec ${tool.name} on server ${targetServer.name} with ${maxThreadsHere} threads`, false, 'error');
                 return false;
             }
-            if(hybridLaunchPids)hybridLaunchPids.push(pid);
+            if(hybridLaunchPids){hybridLaunchPids.push(pid);rollingWorkers++;}
             if((tool.shortName==="hack"||tool.shortName==="grow")&&args?.[4]){
                 influenceScheduled[tool.shortName]+=maxThreadsHere;
                 const target=String(args[0]),row=influenceScheduled.byTarget[target]??={grow:0,hack:0};
@@ -1872,7 +1923,7 @@ export async function main(ns) {
             }
         }
         // The run failed if there were threads left to schedule after we exhausted our pool of servers
-        if (remainingThreads > 0 && threads < Number.MAX_SAFE_INTEGER) {
+        if (remainingThreads > 0 && threads < Number.MAX_SAFE_INTEGER && !hybridLaunchPids) {
             const keepItQuiet = options['silent-misfires'] || homeServer.ramAvailable(true) <= 16; // Don't confuse new users with transient errors when first getting going
             log(ns, `${keepItQuiet ? 'WARN' : 'ERROR'}: Ran out of RAM to run ${tool.name} on ${splitThreads ? 'all servers (split)' : `${targetServer?.name} `}- ` +
                 `${threads - remainingThreads} of ${threads} threads were spawned.`, false, keepItQuiet ? undefined : 'error');
@@ -2006,13 +2057,7 @@ export async function main(ns) {
                 const cost=costs[String(p.filename).split("/").pop()]||0;
                 if(kind==="money"){
                     money+=cost*p.threads;hybridMoneyTargets.add(p.args[0]);
-                    const tag=String(p.args[3]),match=tag.match(/^Batch hybrid-(\d+)-(\d+)-/);
-                    if(match){
-                        const active=hybridActive.get(p.args[0])??{ids:new Set(),lastEnd:0};
-                        active.ids.add(match[1]+":"+match[2]);active.lastEnd=Math.max(active.lastEnd,Number(p.args[1])+Number(p.args[2]));
-                        hybridActive.set(p.args[0],active);
-                        if(now>Number(p.args[1])+Number(p.args[2])+Math.max(100,cycleTimingDelay/2))hybridLate++;
-                    }
+                    if(hybridRolling)observeRollingWorker(p,now);
                 }
                 if(kind==="xp"){xp+=cost*p.threads;hybridXpTargets.add(p.args[0]);
                     if(String(p.args[3])==="weakenForXp"&&p.args[6]==="hybrid-xp-"+ns.pid)
