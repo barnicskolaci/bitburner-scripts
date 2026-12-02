@@ -23,6 +23,7 @@ const argsSchema = [
     ['interval', 10000], // Update interval (in milliseconds) when running continuously
     ['min-ram-exponent', 5], // the minimum amount of ram to purchase
     ['roi-gate', false], // Enabled by daemon for ordinary hacking nodes.
+    ['legacy-budget-fallback', false], // Specialist routes keep their former larger-purchase budget.
     ['cash-fraction', 0], // Independent strict per-purchase live cash threshold.
     ['income-cap', 0], // Strict per-purchase cap based on current-cycle earned income; bypasses speculative ROI gates.
     ['utilization-trigger', 0.80], // the percentage utilization that will trigger an attempted purchase
@@ -144,7 +145,7 @@ async function buyWithinIncomeCap(ns) {
         for(const offer of inventory.offers.sort((a,b)=>b.addedRam-a.addedRam||a.cost-b.cost)){
             roi=checkInfrastructure(ns,{kind:"cloud",...offer,cash,reserve,incomeCap:cap,cashFraction:Number(options['cash-fraction'])});
             Object.assign(benchmarkHostDecision,{roi,candidateCost:offer.cost,addedRam:offer.addedRam,cash});
-            if(roi.allow){chosen=offer;break;}
+            if(roi.allow&&(!options['legacy-budget-fallback']||roi.reason==='cash-fraction-purchase')){chosen=offer;break;}
             if(roi.reason==="reset-imminent")break;
         }
         if(!chosen)return setStatus(ns,"INFO: Income-cap cloud purchase deferred: "+(roi?.reason??"no-valid-increment"));
@@ -183,7 +184,12 @@ function setStatus(ns, logMessage) {
 /** @param {NS} ns
   * Attempts to buy a server at or better than your home machine. **/
 async function tryToBuyBestServerPossible(ns) {
-    if (Number(options['income-cap'])>0||Number(options['cash-fraction'])>0) return await buyWithinIncomeCap(ns);
+    if(Number(options['income-cap'])>0||Number(options['cash-fraction'])>0){
+        await buyWithinIncomeCap(ns);
+        if(benchmarkHostDecision.purchased||!options['legacy-budget-fallback']||
+            ["reset-imminent","sleeve-purchase-fundable"].includes(benchmarkHostDecision.roi?.reason)||
+            /Another infrastructure purchase|recheck|purchase failed|inventory unavailable|quotes unavailable/.test(benchmarkHostDecision.reason||""))return;
+    }
     // Scan the set of all servers on the network that we own (or rooted) to get a sense of current RAM utilization
     let rootedServers = await getNsDataThroughFile(ns, 'scanAllServers(ns).filter(s => ns.hasRootAccess(s))', '/Temp/rooted-servers.txt');
     // Gether the list of all purchased servers.
