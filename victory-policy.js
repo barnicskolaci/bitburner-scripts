@@ -1,7 +1,8 @@
 // Shared policy for the ordinary hacking victory path. Preserve specialised
-// BN3 economy, BN6/7 Bladeburner, BN8 stock, BN10 sleeve policies.
+// BN3 corporation runs alongside ordinary hacking victory; preserve BN6/7,
+// BN8 stock, and BN10 sleeve specializations.
 export function usesDaedalusVictoryPriority(node) {
-    return Number.isInteger(node) && node > 0 && ![3, 6, 7, 8, 10].includes(node);
+    return Number.isInteger(node) && node > 0 && ![6, 7, 8, 10].includes(node);
 }
 
 // BN10 shares the pre-Pill goal but retains its separate post-victory sleeve economy.
