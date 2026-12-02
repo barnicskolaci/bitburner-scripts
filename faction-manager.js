@@ -10,13 +10,13 @@ import {
     getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
     formatDuration, getErrorInfo, devConsole
 } from './helpers.js'
-import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 
-const factionManagerVersion = "2026-12-01-economic-reset.1";
+const factionManagerVersion = "2026-12-02-graft-victory.1";
 
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
@@ -1356,13 +1356,10 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     // Ordinary hacking victory path: preserve reputation and purchase the Red Pill first.
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
-    const favorObservation = usesDaedalusVictoryPriority(bitNode) && !installedAugmentations.includes(augTRP)
+    const favorObservation = usesRedPillPriority(bitNode) && !installedAugmentations.includes(augTRP)
         ? getDaedalusFavorObservation(ns, resetInfo, daedalus) : null;
-    if (usesDaedalusVictoryPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
+    if (usesRedPillPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
         (daedalus?.joined || ownedAugmentations.includes(augTRP))) {
-        if (await checkIfGrafting(ns))
-            return { status: "Daedalus priority: waiting for grafting to finish." };
-
         const trpDonation = getReqDonationForAug(trp, daedalus);
         // Infrastructure-only reserve: cash needed for the imminent victory purchase.
         // If donations are still locked, do not hoard hypothetical donation money.
@@ -1382,6 +1379,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             cash: playerData.money, stocks: stockValue, ready: trpReady,
             queued: ownedAugmentations.includes(augTRP)
         });
+        const graftActive=await checkIfGrafting(ns);
+        if (graftActive) {
+            // Keep the Pill reserve and rep observations fresh during grafting;
+            // the faction worker may continue infiltration without changing focus.
+            return { status: trpReady || ownedAugmentations.includes(augTRP)?
+                "Daedalus priority: Red Pill ready, waiting for the existing paid graft to finish.":
+                "Daedalus priority: continue Red Pill infiltration while grafting in the background." };
+        }
         if (trpReady || ownedAugmentations.includes(augTRP)) {
             if (!ownedAugmentations.includes(augTRP)) {
                 purchaseableAugs = [trp];
@@ -1445,7 +1450,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.installCountdown = 0;
         writeInstallState(ns, state);
         // Only on the continue-grinding branch, never when the Red Pill or favour reset is ready.
-        const soaBought=await tryOpportunisticSoa(ns,resetInfo,ownedSourceFiles,trp,trpDonation);
+        const soaBought=bitNode===10?0:await tryOpportunisticSoa(ns,resetInfo,ownedSourceFiles,trp,trpDonation);
         return { status: `Daedalus priority: continuing current reset (${plan.reason}).`+
             (soaBought? ` Purchased ${soaBought} surplus SoA augmentation(s); no extra reset.`:"") };
     }
@@ -2578,7 +2583,7 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         playerData=await getPlayerInfo(ns);
         stockValue=0;settled=true;
     }
-    const victoryOnly = options['manage-installs'] && usesDaedalusVictoryPriority(bitNode) &&
+    const victoryOnly = options['manage-installs'] && usesRedPillPriority(bitNode) &&
         !installedAugmentations.includes(augTRP) &&
         purchaseableAugs.length === 1 && purchaseableAugs[0].name === augTRP;
     if(deferTopUps){
