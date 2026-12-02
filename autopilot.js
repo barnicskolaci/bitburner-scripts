@@ -113,7 +113,8 @@ const argsSchema = [ // The set of all command line arguments
     ['xp-mode-duration-minutes', 5], // The number of minutes to keep daemon.js in --xp-only mode before switching back to normal money-earning mode.
     ['money-focus', false], // In BN3 money mode, prioritize earning money and buying RAM over focus/side activities.
     ['no-tail-windows', false], // Set to true to prevent the default behaviour of opening a tail window for certain launched scripts. (Doesn't affect scripts that open their own tail windows)
-    ['tail-x', 675], // Default autopilot.js tail window x position.
+    ['fixed-tail-layout', false], // Opt out of automatic top-centre docking and use the tail coordinates below.
+    ['tail-x', 675], // Fallback/manual autopilot.js tail window x position.
     ['tail-y', 0], // Default autopilot.js tail window y position.
     ['tail-width', 1400], // Default autopilot.js tail window width.
     ['tail-height', 377], // Default autopilot.js tail window height.
@@ -531,6 +532,7 @@ export async function main(ns) {
                 }
             }
         } catch {}
+        if (!options['no-tail-windows']) applyAutopilotTailLayout(ns);
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
         if (handlePreCasinoBootstrap(ns, player)) {
@@ -1831,7 +1833,7 @@ export async function main(ns) {
     function launchScriptHelper(ns, baseScriptName, args = [], convertFileName = true, { silentSuccess = false } = {}) {
         if (!options['no-tail-windows']) {
             tail(ns); // If we're going to be launching scripts, show our tail window so that we can easily be killed if the user wants to interrupt.
-            applyAutopilotTailLayout(ns);
+            applyAutopilotTailLayout(ns, true);
         }
         const scriptName = convertFileName ? getFilePath(baseScriptName) : baseScriptName;
         let pid, err;
@@ -1866,15 +1868,34 @@ export async function main(ns) {
         return ns.getServerMaxRam('home') - ns.getServerUsedRam('home');
     }
 
-    function applyAutopilotTailLayout(ns) {
-        const width = Number(options['tail-width']);
+    let lastTailLayout = "";
+    function applyAutopilotTailLayout(ns, force = false) {
+        let width = Number(options['tail-width']);
         const height = Number(options['tail-height']);
-        const x = Number(options['tail-x']);
-        const y = Number(options['tail-y']);
-        if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0)
+        let x = Number(options['tail-x']), y = Number(options['tail-y']);
+        if (!options['fixed-tail-layout']) {
+            try {
+                const doc = eval("document"), win = eval("window");
+                const overview = doc.getElementById("overview-extra-hook-0")?.closest(".MuiCollapse-root")?.parentElement ??
+                    doc.querySelector('[aria-label="expand or collapse character overview"]')?.closest(".MuiPaper-root");
+                const viewport = win.innerWidth;
+                const edge = Math.min(viewport, overview?.getBoundingClientRect().left ?? viewport - 265);
+                if (Number.isFinite(edge) && edge > 0 && viewport > 0) {
+                    // Start at the midpoint unless a narrow viewport requires shifting left.
+                    x = Math.max(0, Math.min(Math.floor(viewport / 2), Math.floor(edge) - 220));
+                    y = 0;
+                    width = Math.floor(edge) - x;
+                }
+            } catch { /* Keep manual defaults if the game UI is not mounted. */ }
+        }
+        if (![width,height,x,y].every(Number.isFinite) || width <= 0 || height <= 0 || x < 0 || y < 0) return;
+        const key = [width,height,x,y].join(":");
+        if (!force && key === lastTailLayout) return;
+        try {
             ns.ui.resizeTail(width, height, ns.pid);
-        if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0)
             ns.ui.moveTail(x, y, ns.pid);
+            lastTailLayout = key;
+        } catch { /* Tail may not yet be open. */ }
     }
 
     function parseJsonSafe(text) {
@@ -1883,12 +1904,20 @@ export async function main(ns) {
         catch { return null; }
     }
 
+    let lastTaskStatus = "";
     let lastStatusLog = ""; // The current or last-assigned long-term status (what this script is waiting to happen)
 
     /** Helper to set a global status and print it if it changes
      * @param {NS} ns */
     function setStatus(ns, status, uniquePart = null) {
         uniquePart = uniquePart || status; // Can be used to consider a logs "the same" (not worth re-printing) even if they have some different text
+        try {
+            if (resetInfo && lastTaskStatus !== status) {
+                ns.write("/Temp/autopilot-task-status.txt", JSON.stringify({pid:ns.pid, nodeStart:resetInfo.lastNodeReset,
+                    augStart:resetInfo.lastAugReset, updated:Date.now(), status}), "w");
+                lastTaskStatus = status;
+            }
+        } catch { /* UI telemetry must never affect automation. */ }
         if (lastStatusLog == uniquePart) return;
         lastStatusLog = uniquePart
         log(ns, status);
