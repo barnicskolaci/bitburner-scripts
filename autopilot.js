@@ -7,6 +7,7 @@ import {
     formatMoney, formatDuration, formatRam, getErrorInfo, tail, jsonReplacer, scanAllServers
 } from './helpers.js'
 import { usesDaedalusVictoryPriority } from './victory-policy.js';
+import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 
@@ -543,6 +544,13 @@ export async function main(ns) {
         benchmarkSample(ns, player);
         await checkOnDaedalusStatus(ns, player, stocksValue);
         await checkIfBnIsComplete(ns, player);
+        // Publish outside daemon argument selection, including high-hack timing modes.
+        if(resetInfo.currentNode===10&&bn10SleevesIncomplete&&bn10SleeveReserve>0){
+            let prior=null;try{prior=JSON.parse(ns.read(sleeveFundingFile)||"null");}catch{}
+            const goal=observeSleeveFunding(prior,{reset:resetInfo,now:Date.now(),target:bn10SleeveReserve,
+                cash:(await getPlayerInfo(ns)).money,stocks:Math.max(0,stocksValue||0),income:ns.getMoneySources().sinceInstall});
+            await ns.write(sleeveFundingFile,JSON.stringify(goal),"w");
+        }else if(ns.read(sleeveFundingFile))ns.rm(sleeveFundingFile);
         if (await maybeBuyWorldDaemonPortCrackers(ns, player, stocksValue))
             return shouldWeKeepRunning(ns);
         manageReservedMoney(ns, player, stocksValue);
@@ -975,9 +983,10 @@ export async function main(ns) {
                     reasonToStay = `Detected that you have ${numSleeves}/${shouldHaveSleeveCount} sleeves, but they do not all have the maximum memory of 100:\n  ` +
                         sleeveInfo.map((s, i) => `- Sleeve ${i} has ${s.memory}/100 memory`).join('\n  ');
                     bn10SleevesIncomplete = true;
-                    bn10SleeveReserve = Math.max(...await getNsDataThroughFile(ns,
-                        `ns.args.map(i => ns.sleeve.getMemoryUpgradeCost(i, 100 - ns.sleeve.getSleeve(i).memory))`,
-                        '/Temp/sleeve-memory-costs.txt', [...Array(numSleeves).keys()]));
+                    const next=sleeveInfo.findIndex(s=>s.memory<100);
+                    bn10SleeveReserve = await getNsDataThroughFile(ns,
+                        'ns.sleeve.getMemoryUpgradeCost(ns.args[0],ns.args[1])',
+                        '/Temp/sleeve-memory-next-cost.txt',[next,100-sleeveInfo[next].memory]);
                 } else
                     sleevesMaxedOut = true; // Flag is used elsewhere to allow continued installs
             }
@@ -1292,8 +1301,8 @@ export async function main(ns) {
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length > 0 &&
             !installedAugmentations.includes(augCashRoot);
         const moneyFocus = isMoneyFocusActive(runningScripts);
-        const stockCashFraction = (resetInfo.currentNode == 8 || bn10SleevesIncomplete) ? 0.001 : 0.1;
-        const stockBuyFraction = (resetInfo.currentNode == 8 || bn10SleevesIncomplete) ? 0.001 : 0.4;
+        const stockCashFraction = resetInfo.currentNode == 8 ? 0.001 : 0.1;
+        const stockBuyFraction = resetInfo.currentNode == 8 ? 0.001 : 0.4;
         const bladeburnerRepBlocked = isBladeburnerRepBlocked(facmanOutput);
         if (pursueNetburnersLateGame || pursueCompanyFactionsLateGame) {
             const enabledFeatures = [];
