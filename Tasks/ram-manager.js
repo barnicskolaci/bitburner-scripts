@@ -91,7 +91,7 @@ export async function main(ns) {
             // Publish the protected batch/victory reserve as well as the RAM quote.
             const protectedReserve=options['roi-gate']?
                 checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),
-                    reserve,homeRam:currentRam}).progressionReserve:reserve;
+                    reserve,homeRam:currentRam,homeRamTarget:options['priority-target']}).progressionReserve:reserve;
             const cycle=ns.getResetInfo();
             await ns.write(
                 "/Temp/home-ram-priority.txt",
@@ -109,7 +109,7 @@ export async function main(ns) {
         let roi=null;
         if (options['roi-gate']||cashFraction>0) {
             if(currentRam>=8192)ns.rm("/Temp/home-ram-priority.txt");
-            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction});
+            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction,homeRamTarget:options['priority-target']});
             record("infrastructure_roi_evaluation", {kind:"home",currentRam,nextRam,cost,...roi});
             if (!roi.allow && (options['roi-gate']||roi.reason==='sleeve-purchase-fundable')) return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
         }
@@ -130,7 +130,7 @@ export async function main(ns) {
         }
         try{
             if(locked){
-                roi=checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:ns.getServerMaxRam("home"),cashFraction});
+                roi=checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:ns.getServerMaxRam("home"),cashFraction,homeRamTarget:options['priority-target']});
                 if(!roi.allow||ns.getServerMaxRam("home")!==currentRam)return;
             }
             success=roi?.reason==="cash-fraction-purchase"?
