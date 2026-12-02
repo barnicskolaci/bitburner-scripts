@@ -447,10 +447,6 @@ export async function main(ns) {
                         nodes: ns.hacknet.numNodes(),
                         hashes: ns.hacknet.numHashes(),
                         capacity: ns.hacknet.hashCapacity(),
-                        fleet: Array.from({length:ns.hacknet.numNodes()},(_,i)=>{
-                            const n=ns.hacknet.getNodeStats(i);
-                            return {ram:n.ram,ramUsed:n.ramUsed??0,production:n.production};
-                        }),
                     };
                 } catch {
                     return { nodes: 0, hashes: 0, capacity: 0, unavailable: true };
@@ -1382,7 +1378,13 @@ export async function main(ns) {
                 const sample=JSON.parse(ns.read('/Temp/infrastructure-roi.txt')||'null');
                 const now=Date.now();
                 if(hash?.capacity>0&&sample?.nodeStart===resetInfo.lastNodeReset&&sample?.augStart===resetInfo.lastAugReset&&now>=sample.ts&&now-sample.ts<=150000){
-                    const fleet=hash.fleet??[];
+                    // Keep optional diagnostic RAM requirements separate from the
+                    // existing hash-status helper, so hash spending cannot be blocked.
+                    const fleet=await getNsDataThroughFile(ns,`Array.from({length:ns.hacknet.numNodes()},(_,i)=>{
+                        const n=ns.hacknet.getNodeStats(i);
+                        return {ram:n.ram,ramUsed:n.ramUsed??0,production:n.production};
+                    })`,'/Temp/hacknet-ram-opportunity.txt',[],false,1,0,true);
+                    if(!Array.isArray(fleet))throw Error("Hacknet fleet diagnostic unavailable");
                     const ram=fleet.reduce((n,v)=>n+Math.max(0,Number(v.ram)||0),0);
                     const used=fleet.reduce((n,v)=>n+Math.max(0,Number(v.ramUsed)||0),0);
                     const hashesPerSecond=fleet.reduce((n,v)=>n+Math.max(0,Number(v.production)||0),0);
