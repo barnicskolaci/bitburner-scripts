@@ -2,13 +2,43 @@
 export const benchmarkRevision = "segmented-v1";
 export const benchmarkSegmentLimit = 1_000_000;
 const benchmarkActiveFile = "/Temp/benchmark-active.txt";
+// Persistent fallback survives cleanup of temporary metadata on augmentation resets.
+const benchmarkPersistentActiveFile = "benchmark-active-state.txt";
 const benchmarkSegmentPattern = /^(benchmark-(?:bn\d+-\d+|unscoped))-(\d+)\.txt$/;
 
 export function getActiveBenchmarkFile(ns) {
     const name = ns.read(benchmarkActiveFile).trim();
-    return benchmarkSegmentPattern.test(name) ? name : null;
+    if (benchmarkSegmentPattern.test(name)) return name;
+    const persistent = ns.read(benchmarkPersistentActiveFile).trim();
+    return benchmarkSegmentPattern.test(persistent) ? persistent : null;
 }
 
+// Matches Bitburner 3.0.1's FileUtils.downloadContentAsFile implementation.
+// Request only; the browser/client controls the destination and may block automatic downloads.
+function requestBenchmarkDownload(ns, file) {
+    try {
+        if (!benchmarkSegmentPattern.test(file)) return false;
+        const content = ns.read(file);
+        if (!content) return false;
+        const win = eval("window"), doc = eval("document");
+        const url = win.URL.createObjectURL(new win.Blob([content], {type:"text/plain"}));
+        try {
+            const anchor = doc.createElement("a");
+            anchor.href = url;
+            anchor.download = file;
+            anchor.click();
+        } finally {
+            win.setTimeout(() => win.URL.revokeObjectURL(url), 0);
+        }
+        return true;
+    } catch (error) {
+        try { ns.print("WARN: Automatic benchmark download request failed for " + file +
+            ". Retained in-game; use download " + file + ". " + String(error)); } catch {}
+        return false;
+    }
+}
+
+let persistentMarkerChecked = null;
 function appendBenchmark(ns, record, line) {
     const active = getActiveBenchmarkFile(ns);
     const previous = active?.match(benchmarkSegmentPattern);
@@ -23,7 +53,21 @@ function appendBenchmark(ns, record, line) {
         file = `${prefix}-${++part}.txt`;
     }
     ns.write(file, line, "a");
-    if (file !== active) ns.write(benchmarkActiveFile, file, "w");
+    if (file !== active) {
+        // Advance both markers BEFORE requesting export: later writers see the new segment
+        // and won't request the same completed segment again.
+        ns.write(benchmarkActiveFile, file, "w");
+        ns.write(benchmarkPersistentActiveFile, file, "w");
+        persistentMarkerChecked = file;
+        if (active) requestBenchmarkDownload(ns, active);
+    } else if (persistentMarkerChecked !== file) {
+        // Migrate an existing active segment without exporting it.
+        if (ns.read(benchmarkPersistentActiveFile).trim() !== file)
+            ns.write(benchmarkPersistentActiveFile, file, "w");
+        if (ns.read(benchmarkActiveFile).trim() !== file)
+            ns.write(benchmarkActiveFile, file, "w");
+        persistentMarkerChecked = file;
+    }
 }
 export function benchmarkClock() {
     try { return typeof performance !== "undefined" ? performance.now() : Date.now(); }
