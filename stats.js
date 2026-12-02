@@ -38,19 +38,28 @@ export async function main(ns) {
     hook1 = doc.getElementById('overview-extra-hook-1');
 
     // Hook script exit to clean up after ourselves.
-    ns.atExit(() => hook1.innerHTML = hook0.innerHTML = "")
+    ns.atExit(() => { closeTaskPopup(); if(hook0)hook0.innerHTML=""; if(hook1)hook1.innerHTML=""; });
 
     addCSS(doc);
 
-    prepareHudElements(await getHudData(ns, bitNode, dictSourceFiles, options))
+    const initialData = await getHudData(ns, bitNode, dictSourceFiles, options);
+    if (hook0 && hook1) prepareHudElements(initialData);
 
     // Main stats update loop
     while (true) {
         try {
             const hudData = await getHudData(ns, bitNode, dictSourceFiles, options)
 
+            // React can recreate the overview hooks when changing game pages.
+            const h0=doc.getElementById("overview-extra-hook-0"), h1=doc.getElementById("overview-extra-hook-1");
+            if (h0 && h1 && (h0!==hook0 || h1!==hook1 || !nodeMap[makeID(hudData[0][0])+"-title"]?.[2]?.isConnected)) {
+                hook0=h0; hook1=h1; hook0.innerHTML=""; hook1.innerHTML=""; nodeMap={};
+                prepareHudElements(hudData);
+            }
+            if(h0 && h1) ensureTaskButton(ns, resetInfo);
+            if(taskPopup?.isConnected) refreshTaskPopup(ns,resetInfo);
             // update HUD elements with info collected above.
-            for (const [header, show, formattedValue, toolTip] of hudData) {
+            for (const [header, show, formattedValue, toolTip] of (h0&&h1?hudData:[])) {
                 // Ensure values are never shown glued to the header by adding a non-breaking space to the left of each. 
                 const paddedValue = formattedValue == null ? null : ' ' + formattedValue?.trim();
                 updateHudElement(header, show, paddedValue, toolTip)
@@ -331,6 +340,123 @@ async function getHudData(ns, bitNode, dictSourceFiles, options) {
     return hudData
 }
 
+
+// Task popup: read existing controller telemetry; no extra manager or gameplay actions.
+let taskPopup = null, taskButton = null, taskFields = null, taskRefreshAt = 0;
+function closeTaskPopup() {
+    taskPopup?.remove(); taskPopup = null; taskFields = null;
+    if(taskButton?.isConnected)taskButton.setAttribute("aria-expanded","false");
+}
+function ensureTaskButton(ns,reset) {
+    if(taskButton?.isConnected && hook1.contains(taskButton))return;
+    const label=doc.createElement("p"); label.textContent="Tasks"; label.style.margin="0";
+    const line=doc.createElement("p"); line.style.margin="0";
+    const button=doc.createElement("button");
+    button.id="progression-task-button"; button.type="button"; button.textContent="View ▸";
+    button.title="Open current work and next progression objective";
+    button.setAttribute("aria-expanded",String(!!taskPopup?.isConnected));
+    Object.assign(button.style,{font:"inherit",color:"inherit",background:"transparent",
+        border:"1px solid currentColor",padding:"0 4px",cursor:"pointer",lineHeight:"inherit"});
+    button.addEventListener("click",event=>{
+        event.stopPropagation();
+        if(taskPopup?.isConnected)closeTaskPopup(); else openTaskPopup(ns,reset);
+    });
+    line.appendChild(button); hook0.appendChild(label); hook1.appendChild(line); taskButton=button;
+}
+function openTaskPopup(ns,reset) {
+    closeTaskPopup();
+    const host=doc.createElement("div");
+    host.id="progression-task-popup";
+    const overview=hook0?.closest(".MuiCollapse-root")?.parentElement;
+    const theme=eval("window").getComputedStyle(overview || hook0);
+    const root=host.attachShadow({mode:"open"});
+    const panel=doc.createElement("section");
+    panel.setAttribute("role","dialog"); panel.setAttribute("aria-label","Automation tasks");
+    Object.assign(host.style,{position:"fixed",top:"8px",zIndex:"10002",width:"min(440px, calc(100vw - 16px))",
+        color:theme.color,background:theme.backgroundColor==="rgba(0, 0, 0, 0)"?"#111":theme.backgroundColor,
+        font:theme.font,border:"1px solid "+theme.color,boxShadow:"0 5px 18px #0009"});
+    Object.assign(panel.style,{padding:"14px",maxHeight:"75vh",overflow:"auto",overflowWrap:"anywhere",whiteSpace:"pre-wrap"});
+    const header=doc.createElement("div");
+    Object.assign(header.style,{display:"flex",justifyContent:"space-between",alignItems:"center",gap:"12px",marginBottom:"14px"});
+    const title=doc.createElement("strong");title.textContent="AUTOMATION TASKS";
+    const close=doc.createElement("button");close.type="button";close.textContent="×";close.title="Close tasks";
+    close.setAttribute("aria-label","Close tasks");Object.assign(close.style,{font:"inherit",color:"inherit",background:"transparent",border:"1px solid currentColor",cursor:"pointer"});
+    close.addEventListener("click",event=>{event.stopPropagation();closeTaskPopup();});
+    header.append(title,close);panel.append(header);
+    taskFields={};
+    for(const [key,label] of [["current","CURRENT ACTIVITY"],["next","NEXT OBJECTIVE"],["progress","PROGRESS / STOP CONDITION"],["planner","AUTOPILOT / AUGMENTATION PLAN"],["updated",""]]){
+        const box=doc.createElement("div");box.style.marginBottom="12px";
+        if(label){const heading=doc.createElement("strong");heading.textContent=label;heading.style.display="block";heading.style.opacity=".7";heading.style.marginBottom="4px";box.append(heading);}
+        const value=doc.createElement("div");value.textContent="Reading telemetry…";box.append(value);panel.append(box);taskFields[key]=value;
+    }
+    root.append(panel);doc.body.append(host);taskPopup=host;
+    taskButton?.setAttribute("aria-expanded","true");taskRefreshAt=0;refreshTaskPopup(ns,reset);
+}
+function taskTime(ms) {
+    if(!Number.isFinite(ms)||ms<0)return "unknown";
+    const seconds=Math.ceil(ms/1000);
+    return seconds>=3600?Math.floor(seconds/3600)+"h "+Math.floor(seconds%3600/60)+"m":
+        seconds>=60?Math.floor(seconds/60)+"m "+seconds%60+"s":seconds+"s";
+}
+function taskSnapshot({target,note,work,runner,auto,plan,now}) {
+    const number=n=>Number.isFinite(n)?formatNumberShort(n,4,1):"unknown";
+    const args=runner?.args||[];
+    const arg=flag=>args.includes(flag)?String(args[args.indexOf(flag)+1]??""):"";
+    const focusKey=work?.classType||work?.crimeType||work?.companyName||work?.factionName||work?.augmentation;
+    const matches=work?.type&&note?.type===work.type&&progressionKey(note.key)===progressionKey(focusKey);
+    const focus=work?.type?({
+        CLASS:"Training / study: "+(focusKey||"unknown"),
+        CRIME:"Crime: "+(focusKey||"unknown"),
+        COMPANY:"Company work: "+(focusKey||"unknown"),
+        FACTION:"Faction work: "+(focusKey||"unknown"),
+        GRAFTING:"Grafting"+(focusKey?": "+focusKey:"")
+    }[work.type]||work.type):"";
+    const current=runner?("Infiltrating "+(arg("--company")||"company")+" for "+(args.includes("--cash")?"cash":arg("--faction")||"reputation")+
+        (focus?"\nBackground: "+focus:"")):focus||
+        (target?.status==="active"?"Faction target: "+target.factionName:auto?.status?.split("\n")[0]||"No current activity reported.");
+    const details=[];
+    if(matches&&note.until)details.push("Until: "+note.until);
+    if(target?.status==="active"){
+        details.push(target.factionName+": "+number(target.currentRep)+" / "+number(target.targetRep)+" rep");
+        if(Number.isFinite(target.etaMs)&&target.etaMs>=0)details.push("Worker ETA: "+taskTime(target.etaMs));
+        if(Number.isFinite(target.remainingRuns))details.push("Estimated runs left: "+target.remainingRuns);
+    }
+    const ready=[...new Set([...(plan?.awaiting||[]),...(plan?.affordable||[])])];
+    const countdown=Number(plan?.countdown)||0;
+    const next=plan?.installing?"Install augmentations / restart":
+        countdown>now?"Install planned augmentations after countdown ("+taskTime(countdown-now)+")":
+        plan?.blocker|| (target?.status==="active"?"Reach "+number(target.targetRep)+" reputation with "+target.factionName+
+            "; then re-evaluate augmentation purchases.":ready.length?"Re-evaluate the ready augmentation batch (not yet committed).":
+            auto?.status?"Re-evaluate the active autopilot objective.":"No next objective published yet.");
+    const planner=[auto?.status,plan?.status&&plan.status!==auto?.status?plan.status:null,
+        ready.length?"Ready / queued: "+ready.join(", "):null,
+        Number.isFinite(plan?.cost)&&plan.cost>0?"Quoted batch cost: "+formatMoney(plan.cost):null].filter(Boolean).join("\n");
+    return {current,next,progress:details.join("\n")||"No measured stop condition reported.",planner:planner||"No current planner telemetry."};
+}
+function refreshTaskPopup(ns,reset) {
+    if(!taskPopup?.isConnected||!taskFields)return;
+    const win=eval("window");
+    const overview=hook0?.closest(".MuiCollapse-root")?.parentElement;
+    const edge=overview?.getBoundingClientRect().left??win.innerWidth;
+    const width=taskPopup.getBoundingClientRect().width;
+    taskPopup.style.left=Math.max(8,Math.min(win.innerWidth-width-8,edge-width-8))+"px";
+    const now=Date.now();if(now-taskRefreshAt<2000)return;taskRefreshAt=now;
+    try{
+        const cycle=p=>p?.nodeStart===reset.lastNodeReset&&p.augStart===reset.lastAugReset;
+        const live=p=>Number.isFinite(p?.pid)&&ns.isRunning(p.pid);
+        const recent=(p,limit)=>Number.isFinite(p?.updated)&&now>=p.updated&&now-p.updated<=limit;
+        let target=progressionJson(ns,"/Temp/work-for-factions-rep-target.txt");
+        if(target.lastAugReset!==reset.lastAugReset||!live(target)||!recent(target,240000))target=null;
+        let note=progressionJson(ns,"/Temp/focus-stop.txt");if(!live(note))note=null;
+        let auto=progressionJson(ns,"/Temp/autopilot-task-status.txt");if(!cycle(auto)||!live(auto))auto=null;
+        let plan=progressionJson(ns,"/Temp/faction-task-plan.txt");if(!cycle(plan)||!recent(plan,180000))plan=null;
+        const runner=ns.ps("home").find(p=>p.filename.endsWith("infiltration-runner.js"));
+        const values=taskSnapshot({target,note,work:progressionSample?.work,runner,auto,plan,now});
+        values.updated="Refreshed "+new Date(now).toLocaleTimeString()+" · next objective is conditional, not a fixed queue.";
+        for(const [key,value] of Object.entries(values))if(taskFields[key].textContent!==value)taskFields[key].textContent=value;
+    }catch{taskFields.updated.textContent="Telemetry temporarily unavailable; retrying.";}
+}
+
 // PROGRESSION-HUD-V1
 
 let progressionSample = null;
@@ -511,7 +637,8 @@ function addCSS(doc) {
     let priorCss = doc.getElementById("statsCSS");
     if (priorCss) priorCss.parentNode.removeChild(priorCss); // Remove old CSS to facilitate tweaking css above
     // Hopefully this logic remains valid for detecting which element is the HUD draggable window
-    const hudParent = doc.getElementsByClassName(`MuiCollapse-root`)[0].parentElement;
+    const hudParent = doc.getElementById("overview-extra-hook-0")?.closest(".MuiCollapse-root")?.parentElement ??
+        doc.querySelector('[aria-label="expand or collapse character overview"]')?.closest(".MuiPaper-root");
     if (hudParent) hudParent.style.zIndex = 1E4; // Tail windows start around 1500, this should keep the HUD above them
     doc.head.insertAdjacentHTML('beforeend', css(hudParent ? eval('window').getComputedStyle(hudParent) : null));
 }
