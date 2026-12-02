@@ -7,7 +7,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
@@ -1883,7 +1883,9 @@ export async function main(ns) {
                     passivePerSecond=passive.reduce((sum,k)=>sum+Math.max(0,totals[k]-hybridPassiveSample[k]),0)*1000/(now-hybridSampleAt);
                 hybridPassiveSample=totals;
             }catch{}
-            hybridAllocation=hybridMoneyFraction({cash:ns.getServerMoneyAvailable("home"),stocks,
+            const sleeveGoal=readSleeveFunding(ns);
+            hybridAllocation=hybridMoneyFraction({cash:ns.getServerMoneyAvailable("home"),stocks:sleeveGoal?.stocks??stocks,
+                sleeveFunding:!!sleeveGoal,
                 cashRequired:Math.max(Number(goal?.cashRequired)||0,Number(victory?.cashRequired)||0,
                     Number(urgent?.cashRequired)||0,reserve>0?reserve+stocks:0),
                 passivePerSecond,urgentXp:urgent?.urgentXp===true,previous:hybridAllocation?.fraction??null});
