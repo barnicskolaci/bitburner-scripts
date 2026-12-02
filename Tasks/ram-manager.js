@@ -38,7 +38,7 @@ export async function main(ns) {
         return log(ns, `ERROR: One of the arguments could not be parsed as a number: ${JSON.stringify(options)}`, true, 'error');
     // ECONOMY-SAFE-V1: save for permanent upgrades only when the machine is busy
     // and cash is already close to the price. Never reserve speculative future earnings.
-    if (options['adaptive-upgrades'] && !options['roi-gate'] && options['priority-target'] <= 0) {
+    if (options['adaptive-upgrades'] && !options['roi-gate'] && cashFraction===0 && options['priority-target'] <= 0) {
         const homeRam = ns.getServerMaxRam("home");
         const used = await getNsDataThroughFile(ns, 'ns.getServerUsedRam("home")');
         observedHomeUsed = used;
@@ -68,9 +68,16 @@ export async function main(ns) {
             }
         }
     }
-    // Complete the permanent RAM bootstrap before investing in optional CPU cores.
-    if((options['roi-gate']||cashFraction>0)&&ns.getServerMaxRam("home")>=8192&&
-        await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction}))return;
+    // Cheap cores are allowed at any RAM tier. Keep the 8 TB preference only
+    // for speculative, larger ROI purchases. Requote each core and yield.
+    if(cashFraction>0){
+        for(let i=0;i<7;i++){
+            if(!await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction,cashOnly:true}))break;
+            await ns.sleep(100);
+        }
+    }
+    if(options['roi-gate']&&ns.getServerMaxRam("home")>=8192&&
+        await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction:0}))return;
     // Quickly buy as many upgrades as we can within the budget
     do {
         const cost = await getNsDataThroughFile(ns, `ns.singularity.getUpgradeHomeRamCost()`);
