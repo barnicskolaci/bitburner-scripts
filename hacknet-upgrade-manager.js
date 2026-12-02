@@ -1,5 +1,5 @@
 import { getConfiguration, disableLogs, formatDuration, formatMoney, } from './helpers.js'
-import { hacknetProduction, chooseHacknetInvestment, progressionReserve, infrastructureGoalFile } from './infrastructure-policy.js';
+import { hacknetProduction, chooseHacknetInvestment, progressionReserve, infrastructureGoalFile, readSleeveFunding, sleeveInvestmentDecision } from './infrastructure-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
 
 let haveHacknetServers = true; // Cached flag after detecting whether we do (or don't) have hacknet servers
@@ -184,7 +184,10 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     }
     if(ns.hacknet.numNodes()<ns.hacknet.maxNumNodes())offers.push({kind:"new",i:-1,cost:ns.hacknet.getPurchaseNodeCost(),
         production:rate({level:1,ram:1,cores:1,ramUsed:0})});
-    const choice=chooseHacknetInvestment({offers,cash:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon,incomeCap});
+    const sleeveGoal=readSleeveFunding(ns);
+    const eligibleOffers=sleeveGoal?offers.filter(o=>sleeveInvestmentDecision({goal:sleeveGoal,cash:player.money,
+        cost:o.cost,extraIncome:.5*o.production*(hashServers?250000:1),delaySeconds:15}).allow):offers;
+    const choice=chooseHacknetInvestment({offers:eligibleOffers,cash:sleeveGoal?player.money:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon,incomeCap});
     if(!choice){setStatus(ns,incomeCap>0?"No productive Hacknet upgrade fits income cap and protected cash.":"No affordable Hacknet investment meets calibrated payback.");return false;}
     const {kind,i,cost}=choice;
     const success=kind==="new"?ns.hacknet.purchaseNode()!==-1:
