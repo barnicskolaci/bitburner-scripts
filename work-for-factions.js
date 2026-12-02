@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { readSleeveFunding } from './infrastructure-policy.js';
 import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
 import { infiltrationCombatFloor, chooseCombatInvestment, balancedCombatTargets, backgroundCombatStopReason, boundedBackgroundCombatEnabled } from './progression-investment-policy.js';
 import {
@@ -626,6 +627,28 @@ async function mainLoop(ns) {
     currentBitnode = resetInfo.currentNode;
     currentLastAugReset = resetInfo.lastAugReset;
     currentLastNodeReset = resetInfo.lastNodeReset;
+    const sleeveGoal=readSleeveFunding(ns);
+    if(sleeveGoal){
+        // Only pursue Covenant membership if still missing. Once joined, never
+        // start another reputation grind while permanent purchases are pending.
+        const work=await getCurrentWorkInfo(ns);
+        if(!player.factions.includes("The Covenant")&&work.type!=="GRAFTING"){
+            await earnFactionInvite(ns,"The Covenant");
+        }else if(player.money+Math.max(0,sleeveGoal.stocks)<sleeveGoal.target&&(bitNodeMults?.InfiltrationMoney||0)>0){
+            const location=await pickBestMoneyInfiltrationLocation(ns,player.money,
+                {fundingGap:Math.max(0,sleeveGoal.target-player.money-sleeveGoal.stocks)});
+            if(location?.reward?.sellCash>0&&!isLocationCoolingDown(location.location.name)){
+                const result=await runInfiltrationRunner(ns,location.location.city,location.location.name,null,true,true,location,null,
+                    work.type==="GRAFTING"?work.augmentation:null);
+                recordObservedInfiltrationRunTime(location,result);
+                if(result.launched)await healAfterInfiltrationIfNeeded(ns,"Covenant funding");
+                if(!result.success&&result.launched)noteFailedInfiltration(location,result.reason);
+            }
+        }
+        writeFactionWorkIdleStatus(ns,resetInfo,"bn10-sleeve-funding","Covenant permanent sleeve purchases take priority over faction reputation.");
+        await ns.sleep(loopSleepInterval);
+        return;
+    }
     await stopBn8PaidWorkIfCashIsLow(ns, player);
     await enforceBackgroundCombatPlan(ns, player);
     // A restarted worker clears the HUD marker. Recover any orphaned gym work in
