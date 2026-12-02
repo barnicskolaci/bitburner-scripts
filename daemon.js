@@ -1,6 +1,7 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan, readSleeveFunding } from './infrastructure-policy.js';
 import { automatedProfitReportFile } from './profit-analysis-policy.js';
+import { progressionHomeRamFloor } from './victory-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
@@ -159,7 +160,7 @@ export async function main(ns) {
     // The name of the server to try running scripts on if home RAM is <= 16GB (early BN1)
     const backupServerName = 'harakiri-sushi'; // Somewhat arbitrarily chosen. It's one of several servers with 16GB which requires no open ports to crack.
     const corporationSelfFundingCost = 150e9;
-    const priorityHomeRam = 8192;
+    const getPriorityHomeRam = () => progressionHomeRamFloor(['autopilot.js','daemon.js','faction-manager.js'].map(name=>ns.getScriptRam(getFilePath(name),'home')),Math.max(12,homeReservedRam||0));
     const helperBurstRam = {
         stats: 3.6,
         go: 20.2,
@@ -1016,9 +1017,8 @@ export async function main(ns) {
             // Automatic upgrades always have a finite calibrated payoff horizon.
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
-                    const priority = ![3, 8].includes(bitNodeN) &&
-                        (bitNodeN!==10||have4sApi) &&
-                        ns.getServerMaxRam("home") < priorityHomeRam;
+                    const priorityHomeRam = getPriorityHomeRam();
+                    const priority = ns.getServerMaxRam("home") < priorityHomeRam;
 
                     return [
                         '--budget', priority ? 1 : 0.5,
@@ -1406,7 +1406,7 @@ export async function main(ns) {
                 cash: getPlayerMoney(ns), globalReserve: Number(ns.read("reserve.txt") || 0),
                 effectiveReserve: reservedMoney(ns), cloudBudget: getHostManagerBudget(),
                 cloudSpentSinceInstall: getTrackedCloudSpend(ns), cloudSpendingRevision,
-                have4sApi, haveTixApi, homePriorityTarget: priorityHomeRam,
+                have4sApi, haveTixApi, homePriorityTarget: getPriorityHomeRam(),
                 cloudHackIncomeFraction: options['max-purchased-server-spend'],
                 currentCycleIncome:currentIncome(moneySources?.sinceInstall),
                 infrastructureCashFraction:options['infrastructure-cash-fraction'],
