@@ -750,7 +750,6 @@ export async function main(ns) {
         }
 
         async function shouldRunAutopilotGrafting(ns) {
-            if (_cachedPlayerInfo?.factions?.includes("Daedalus") && ![6,7,8].includes(bitNodeN)) return false;
             // Grafting has its own live price, usefulness, duration and focus checks.
             if (bitNodeN == 8 && getPlayerMoney(ns) < 100e9) return false;
             try {
