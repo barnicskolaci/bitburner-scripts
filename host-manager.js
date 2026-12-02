@@ -152,6 +152,7 @@ async function buyWithinIncomeCap(ns) {
         const reserve=Math.max(absReservedMoney||0,Number(ns.read("reserve.txt"))||0);
         let chosen=null,roi=null;
         for(const offer of inventory.offers.sort((a,b)=>b.addedRam-a.addedRam||a.cost-b.cost)){
+            if(cycleCap>=0&&offer.cost>cap)continue;
             roi=checkInfrastructure(ns,{kind:"cloud",...offer,cash,reserve,incomeCap:cap,cashFraction:Number(options['cash-fraction'])});
             Object.assign(benchmarkHostDecision,{roi,candidateCost:offer.cost,addedRam:offer.addedRam,cash});
             if(roi.allow&&(!options['legacy-budget-fallback']||roi.reason==='cash-fraction-purchase')){chosen=offer;break;}
