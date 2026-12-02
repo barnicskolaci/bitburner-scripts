@@ -1271,7 +1271,7 @@ export async function main(ns) {
             Math.abs(resetInfo.lastAugReset - resetInfo.lastNodeReset) < 1000;
         const bn3FirstInstall = bn3FirstAugReset &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length == 0;
-        const shouldForceSector12 = resetInfo.currentNode == 3 &&
+        const shouldForceSector12 = isMoneyFocusActive(runningScripts) && resetInfo.currentNode == 3 &&
             !player.factions.includes("Daedalus") && player.money>=15e6 &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length > 0 &&
             !installedAugmentations.includes(augCashRoot);
