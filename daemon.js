@@ -1415,7 +1415,9 @@ export async function main(ns) {
                 infrastructureCashCap:getPlayerMoney(ns)*Number(options['infrastructure-cash-fraction']),
                 cloudIncomeFraction:options['cloud-income-fraction'],
                 hacknetIncomeFraction:options['hacknet-income-fraction'],
-                hacknetIncomeCap:incomePurchaseCap(moneySources?.sinceInstall,options['hacknet-income-fraction']),
+                hacknetIncomeCap:remainingIncomeBudget(
+                     Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['hacknet-income-fraction']),getPlayerMoney(ns)*Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0))),
+                     Math.max(0,-(moneySources?.sinceInstall?.hacknet_expenses||0))),
                 incomePurchasePolicy:!options['money-focus']&&bitNodeN!==8,
                 hacknetEnabled: options['enable-hacknet-upgrade-manager'],
                 hackingInvestmentEnabled: shouldImproveHacking()
