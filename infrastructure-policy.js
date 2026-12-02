@@ -108,7 +108,7 @@ export function measureInfrastructureUsage(hosts,costs) {
         homeWeakenRam:Math.min(homeWeakenRam,homeProductiveRam),homeGrowRam:Math.min(homeGrowRam,homeProductiveRam),
         productiveUtilization:networkRam>0?productiveRam/networkRam:0};
 }
-export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurchase, cost, addedRam, cash, reserve, homeRam, networkRam}) {
+export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurchase, cost, addedRam, cash, reserve, homeRam, networkRam, homeRamTarget=0}) {
     const result={allow:false,reason:null,estimatedExtraIncome:null,paybackMs:null,
         horizonMs:kind==="home"?3600000:1200000,productiveUtilization:s?.productiveUtilization??null,
         incomeRate:s?.conservativeIncomeRate??null,returnDiscount:0.5};
@@ -116,8 +116,8 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
     if(!Number.isFinite(cost)||cost<=0||!Number.isFinite(addedRam)||addedRam<=0)return deny("invalid-upgrade");
     const surplus=Number.isFinite(cash)?cash-Math.max(0,reserve||0):0;
     if(surplus<cost)return deny("reserved-cash");
-    // Preserve the explicitly configured 8 TB permanent bootstrap, not an unlimited exemption.
-    if(kind==="home"&&homeRam<8192)return {...result,allow:true,reason:"home-bootstrap"};
+    // Only waive ROI for a measured orchestration capacity shortfall.
+    if(kind==="home"&&homeRam<homeRamTarget)return {...result,allow:true,reason:"home-bootstrap"};
     if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
         !Number.isFinite(s.ts)||now-s.ts>150000||now<s.ts)return deny("missing-or-stale-scheduler");
     if(lastPurchase?.augStart===reset.lastAugReset&&now>=lastPurchase.ts&&now-lastPurchase.ts<120000)
