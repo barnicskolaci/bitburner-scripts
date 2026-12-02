@@ -51,6 +51,18 @@ export function currentIncome(income) {
 export function incomePurchaseCap(income, fraction) {
     return Number.isFinite(fraction)&&fraction>0?currentIncome(income)*fraction:0;
 }
+// Strict per-purchase fraction of live liquid cash, independent of earned income.
+export function cashFractionPurchase({cost,cash,fraction=0,reserve=0,sleeveGoal=null}){
+    const cap=Number.isFinite(cash)&&Number.isFinite(fraction)&&fraction>0&&fraction<=1?cash*fraction:0;
+    const out={allow:false,reason:"cash-fraction-limit",cashCap:cap,cost};
+    if(!Number.isFinite(cost)||cost<=0||!(cost<cap))return out;
+    // An already fundable sleeve is a real purchase, not speculative savings.
+    if(sleeveGoal&&Math.max(cash,Number(sleeveGoal.cash)||0)+Math.max(0,Number(sleeveGoal.stocks)||0)>=sleeveGoal.target)
+        return {...out,reason:"sleeve-purchase-fundable"};
+    // Outside the sleeve funding phase retain actual progression reserves.
+    if(!sleeveGoal&&cost>cash-Math.max(0,reserve||0))return {...out,reason:"reserved-cash"};
+    return {...out,allow:true,reason:"cash-fraction-purchase",progressionReserve:sleeveGoal?0:Math.max(0,reserve||0)};
+}
 export function incomePurchaseAllowed(cost, cap, cash, reserve=0) {
     return [cost,cap,cash,reserve].every(Number.isFinite)&&cost>0&&cost<cap&&cost<=cash-Math.max(0,reserve);
 }
@@ -170,6 +182,11 @@ export function checkInfrastructure(ns,inputs) {
         (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)))
         return {allow:false,reason:"reset-imminent",progressionReserve:reserve};
     const sleeveGoal=readSleeveFunding(ns);
+    if(["cloud","home"].includes(inputs.kind)&&Number.isFinite(inputs.addedRam)&&inputs.addedRam>0){
+        const cheap=cashFractionPurchase({cost:inputs.cost,cash:inputs.cash,fraction:inputs.cashFraction,reserve,sleeveGoal});
+        if(cheap.allow)return cheap;
+        if(cheap.reason==="sleeve-purchase-fundable")return {...cheap,progressionReserve:reserve};
+    }
     if(sleeveGoal&&["cloud","home"].includes(inputs.kind)){
         if(inputs.kind==="cloud"&&(!(inputs.incomeCap>0)||inputs.cost>=inputs.incomeCap))
             return {allow:false,reason:"income-cap",progressionReserve:reserve};
@@ -243,11 +260,14 @@ export function homeWeakThreads(threads,cores){
     return Math.max(1,Math.ceil(threads/(1+(cores-1)/16)));
 }
 const corePurchaseFile="/Temp/home-core-last-purchase.txt";
-export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snapshot:s,reset,now,lastCore,sleeveGoal=null}){
+export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snapshot:s,reset,now,lastCore,sleeveGoal=null,cashFraction=0}){
     const out={allow:false,reason:null,cores,cost,homeWeakenRam:s?.homeWeakenRam??null,homeGrowRam:s?.homeGrowRam??null,
         estimatedRamSaved:null,estimatedExtraIncome:null,paybackMs:null};
     const deny=reason=>({...out,reason});
     if(![cash,reserve,protectedCost,cost,cores].every(Number.isFinite)||cost<=0||cores<1||cores>=8)return deny("invalid-or-max-core");
+    const cheap=cashFractionPurchase({cost,cash,fraction:cashFraction,reserve:Math.max(reserve,protectedCost),sleeveGoal});
+    if(cheap.allow)return {...out,...cheap};
+    if(cheap.reason==="sleeve-purchase-fundable")return {...out,...cheap};
     const surplus=cash-Math.max(0,reserve,protectedCost);
     if(!sleeveGoal&&surplus<cost)return deny("protected-cash");
     if(lastCore?.nodeStart===reset.lastNodeReset&&lastCore?.augStart===reset.lastAugReset&&now-lastCore.ts<120000)return deny("recent-core-upgrade");
@@ -266,7 +286,7 @@ export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snap
     if(out.paybackMs>3600000)return deny("payback-too-long");
     return {...out,allow:true,reason:"estimated-core-payback-acceptable"};
 }
-export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,resetMode=false,record=()=>{}}={}){
+export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,resetMode=false,cashFraction=0,record=()=>{}}={}){
     let locked=false;
     try{
         const reset=ns.getResetInfo(),now=Date.now(),s=readJson(ns,infrastructureSnapshotFile),lastCore=readJson(ns,corePurchaseFile);
@@ -275,7 +295,7 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         const [cores,cost]=current;
         const evaluate=()=>evaluateHomeCore({cash:ns.getServerMoneyAvailable("home"),reserve:resetMode?reserve:progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
-            goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore,sleeveGoal:resetMode?null:readSleeveFunding(ns)});
+            goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore,sleeveGoal:resetMode?null:readSleeveFunding(ns),cashFraction:resetMode?0:cashFraction});
         let decision=evaluate();
         record("home_core_evaluation",decision);
         if(!decision.allow)return false;
@@ -287,7 +307,7 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         const protectedCash=resetMode?Math.max(reserve,protectedCost):readSleeveFunding(ns)?Math.max(0,protectedCost):Math.max(protectedCost,progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
             goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}));
-        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && ns.singularity.upgradeHomeCores()','/Temp/home-core-upgrade-purchase-v1.txt',[cores,cost,protectedCash]);
+        const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && (!ns.args[3]||ns.args[1]<ns.getServerMoneyAvailable("home")*ns.args[3]) && ns.singularity.upgradeHomeCores()','/Temp/home-core-upgrade-purchase-v1.txt',[cores,cost,protectedCash,decision.reason==="cash-fraction-purchase"?cashFraction:0]);
         if(!success){record("home_core_evaluation",{...decision,allow:false,reason:"purchase-failed"});return false;}
         await ns.write(corePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cores:cores+1,cost}),"w");
         record("home_core_upgrade",{...decision,previousCores:cores,cores:cores+1});
