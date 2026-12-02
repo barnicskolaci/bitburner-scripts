@@ -2,7 +2,7 @@
 export const infrastructureSnapshotFile = "/Temp/infrastructure-roi.txt";
 export const infrastructurePurchaseFile = "/Temp/infrastructure-last-purchase.txt";
 export const infrastructureGoalFile = "/Temp/infrastructure-progression-goal.txt";
-export const cloudSpendingRevision = "2026-12-01-cloud-spending.1";
+export const cloudSpendingRevision = "2026-12-02-cycle-budget.2";
 const cloudSpendingFile = "cloud-spending.txt";
 
 export const cloudInventoryQuery = `ns.cloud.getServerNames().map(host => {
