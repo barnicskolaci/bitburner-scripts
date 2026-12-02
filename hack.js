@@ -123,7 +123,7 @@ export async function main(ns) {
     let hybridXpTarget=null, hybridXpTargets=new Set(), hybridMoneyTargets=new Set();
     let hybridSampleAt=0, hybridPassiveSample=null, hybridLastXpLaunch=0;
     let hybridRolling=false, hybridDensity=null, hybridPipelines=new Map(), hybridActive=new Map(), hybridOwnedXp=[], hybridLate=0, hybridLastTune=0, hybridReclaimed=0, hybridLastReclaim=0, hybridFailures=0, hybridRegressions=0, hybridExplicitSpacing=null, hybridExplicitCap=null;
-    let hybridLaunchPids=null, hybridSeq=0;
+    let hybridLaunchPids=null, hybridSeq=0,hybridLoopDeadline=0;
 
     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
@@ -577,6 +577,7 @@ export async function main(ns) {
             if (loops > 0) await ns.sleep(loopInterval);
             try {
                 let start = Date.now();
+                hybridLoopDeadline=start+maxLoopTime;
                 hybridMoneyPhase=false;
                 psCache = {}; // Clear the cache of the process list we update once per loop
                 await buildServerList(ns, true); // Check if any new servers have been purchased by the external host_manager process
@@ -1532,6 +1533,7 @@ export async function main(ns) {
         let completed=0,lastEnd=active?prior.lastEnd:0;
         for(let i=0;i<count;i++){
             const start=plan.start+i*spacing;
+            if(Date.now()>=hybridLoopDeadline)break;
             if(Date.now()>start-100){hybridFailures++;break;}
             const timing=getScheduleTiming(new Date(start),target);
             const batch=getScheduleObject(ns,timing,target,++hybridSeq);
@@ -1546,7 +1548,7 @@ export async function main(ns) {
                     }
                 }
                 if(!ok){
-                    hybridFailures++;
+                    hybridFailures++;hybridLoopDeadline=0;
                     if(hybridLaunchPids.length){const killer=await killProcessIds(ns,hybridLaunchPids);
                         if(killer)await waitForProcessToComplete_Custom(ns,getHomeProcIsAlive(ns),killer);}
                     psCache={};
@@ -1752,6 +1754,17 @@ export async function main(ns) {
             preferredServerOrder.push(...anyHacknetNodes.sort((a, b) => b.totalRam(igRes) != a.totalRam(igRes) ? b.totalRam(igRes) - a.totalRam(igRes) : a.name.localeCompare(b.name)));
         }
 
+        if(hybridRolling&&hybridMoneyPhase&&!preferredServerName&&["hack","grow"].includes(tool.shortName)){
+            const required=threads*tool.cost;
+            preferredServerOrder.sort((a,b)=>{
+                const af=a.ramAvailable(igRes),bf=b.ramAvailable(igRes);
+                const aFits=af>=required,bFits=bf>=required;
+                if(aFits!==bFits)return aFits?-1:1;
+                if(tool.shortName==="grow"&&(a.name==="home"||b.name==="home"))return a.name==="home"?-1:1;
+                if(tool.shortName==="hack"&&(a.name==="home"||b.name==="home"))return a.name==="home"?1:-1;
+                return aFits?af-bf:bf-af;
+            });
+        }
         // Allow for an overriding "preferred" server to be used in the arguments, and slot it to the front regardless of the above
         if (preferredServerName && preferredServerName != "home" /*home is handled above*/ && preferredServerOrder[0].name != preferredServerName) {
             const preferredServerIndex = preferredServerOrder.findIndex(i => i.name == preferredServerName);
