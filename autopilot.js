@@ -87,6 +87,7 @@ const argsSchema = [ // The set of all command line arguments
     ['disable-auto-destroy-bn', false], // Set to true if you do not want to auto destroy this BN when done
     ['disable-intelligence-harvest', false], // Skip both bounded intelligence purchase passes.
     ['disable-opportunistic-soa', false],
+    ['disable-hybrid-rolling', false], // Retain hybrid allocation but restore burst scheduling.
     ['disable-early-cycle-policy', false], // Restore the previous ordinary early-install policy.
     ['install-at-aug-count', 6], // Automatically install when we can afford this many new augmentations (with NF only counting as 1). Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
     ['install-at-aug-plus-nf-count', 10], // or... automatically install when we can afford this many augmentations including additional levels of Neuroflux.  Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
@@ -1373,6 +1374,7 @@ export async function main(ns) {
                 }
             }
             if(options['legacy-timed-xp'])daemonArgs.push("--disable-hybrid-allocation");
+            if(options['disable-hybrid-rolling'])daemonArgs.push('--disable-hybrid-rolling');
             daemonArgs.push('--enable-hacknet-upgrade-manager'); // All BitNodes support cheap infrastructure purchases.
             // Don't run the script to join and manage bladeburner if it is explicitly disabled
             if (options['disable-bladeburner']) daemonArgs.push('--disable-script', getFilePath('bladeburner.js'));
@@ -1436,7 +1438,7 @@ export async function main(ns) {
         // Hack: Ignore numeric arguments in the comparison, since we e.g. tweak --recovery-thread-padding over time
         let launchDaemon = !existingDaemon || daemonArgs.some(arg => !existingDaemon.args.includes(arg) && !Number.isFinite(arg)) ||
             // Special cases: We also must relaunch daemon if it is running with certain flags we wish to remove
-            (["--xp-only", "--hack-only", "--money-focus", "--disable-hybrid-allocation", "--disable-grafting", "--disable-darknet", "--disable-bladeburner"]
+            (["--xp-only", "--hack-only", "--money-focus", "--disable-hybrid-allocation", "--disable-hybrid-rolling", "--disable-grafting", "--disable-darknet", "--disable-bladeburner"]
                 .some(arg => !daemonArgs.includes(arg) && existingDaemon.args.includes(arg))) ||
             (["--force-stock-liquidate", getFilePath('stockmaster.js'), getFilePath('bladeburner.js'), ...moneyFocusBlockedScripts.map(getFilePath)]
                 .some(script => existingDaemon?.args.includes(script) && !daemonArgs.includes(script)));
