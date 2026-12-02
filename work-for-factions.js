@@ -74,7 +74,7 @@ export function chooseFactionRepMilestone(goals, currentRep, owned) {
 }
 
 export function usesIncrementalFactionRepTargets(node, config, faction) {
-    return node === 10 && faction !== "Daedalus" && faction !== "The Covenant" &&
+    return (node === 10 || usesDaedalusVictoryPriority(node)) && faction !== "Daedalus" && faction !== "The Covenant" &&
         !config['crime-focus'] && !config['invites-only'] && !config['prioritize-invites'] && !config['get-invited-to-every-faction'];
 }
 
@@ -405,8 +405,7 @@ function shouldBypassPrioritizeInvitesForFaction(factionName) {
 }
 
 function shouldTreatGraftingAsBackground(factionName = null) {
-    return currentBitnode === 3 ? (!factionName || factionName === "Daedalus" || factionName === "Slum Snakes") :
-        ![6,7,8].includes(currentBitnode);
+    return ![6,7,8].includes(currentBitnode);
 }
 
 function shouldFinishFactionRepTargetBeforePriorityRefresh(etaMs, remainingRuns) {
@@ -1771,7 +1770,7 @@ async function tryGraftBackgroundInfiltration(ns,graftWork){
                 const favor=dictFactionFavors[f]||0;
                 const donation=1e6*Math.max(0,goal.requiredRep-rep)/
                     Math.max(.000001,p.mults.faction_rep*(bitNodeMults?.FactionWorkRepGain??1));
-                if(![3,8].includes(currentBitnode)&&favor>=threshold&&wealth-reserve>=donation+goal.cost)return [];
+                if(currentBitnode!==8&&favor>=threshold&&wealth-reserve>=donation+goal.cost)return [];
                 return [{faction:f,currentRep:rep,targetRep:goal.requiredRep,order}];
             });
         target=chooseParallelRepTarget(rows);
@@ -1837,7 +1836,7 @@ async function tryParallelTrainingInfiltration(ns, trainingFaction, requirement,
             const victory = f==="Daedalus"&&!hasRedPillPurchased;
             const goal = chooseFactionRepMilestone(factionRepGoals[f], currentRep, owned);
             if (!goal) return [];
-            const donationEligible = ![3,8].includes(currentBitnode);
+            const donationEligible = currentBitnode!==8;
             // A donation is not guaranteed affordable. Keep a grind option available.
             const next = goal.requiredRep;
             const milestone = donationEligible ? reputationForFavor(favor,favorThreshold) : next;
@@ -2393,7 +2392,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     let targetAugCost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
     let targetAugmentation = null;
     const incremental = !forceBestAug && forceRep !== true && usesIncrementalFactionRepTargets(currentBitnode, options, factionName);
-    const donationEligible = ![3, 8].includes(currentBitnode) &&
+    const donationEligible = currentBitnode!==8 &&
         factionName !== playerGang && !cannotWorkForFactions.includes(factionName) &&
         !passiveInfiltrationFactions.includes(factionName);
     const favorThreshold = Math.floor(150 * (bitNodeMults?.FavorToDonateToFaction ?? 1));
@@ -2564,7 +2563,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
         const bestLocation = await pickBestInfiltrationLocation(ns, remainingRep, currentMoney, stickyInfiltrationTarget);
         // ECONOMY-SAFE-V1: bounded cash opportunities while grinding reputation.
         // At most one attempt every three minutes, only for a real funding shortfall.
-        if (![3, 8].includes(currentBitnode) && !forceRep &&
+        if (currentBitnode!==8 && !forceRep &&
             (bitNodeMults.InfiltrationMoney || 0) > 0 &&
             Date.now() - lastAdaptiveCashAttempt >= 180000 &&
             (await getCurrentWorkInfo(ns))?.type !== "GRAFTING") {
