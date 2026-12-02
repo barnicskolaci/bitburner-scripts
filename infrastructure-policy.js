@@ -446,3 +446,38 @@ export function sleeveRamInvestment({goal,snapshot:s,reset,now,lastPurchase,kind
     return {...decision,progressionReserve:0,sleeveSampleTs:s.ts,sleeveSampleSpend:totalCost,
         sleeveSampleAddedRam:totalRam,sleeveSampleCount:count+1};
 }
+
+// Conservative rolling controller. Change density only at admission, never
+// rewrite existing workers. Late observations and incomplete batches back off.
+export function tuneHybridDensity(previous,{now,pressure=false,late=0,failures=0,regressions=0,loopMs=0,homeRam=0,explicitSpacing=null,explicitCap=null}){
+    const floor=100,ceiling=4000;
+    const initial={spacing:Math.max(floor,Math.min(ceiling,explicitSpacing??(homeRam>=8192?1000:4000))),cap:Math.max(1,Math.min(1200,explicitCap??(homeRam>=8192?80:40))),at:now,quietSince:now,backoffs:0};
+    if(!previous)return initial;
+    if(late>0||failures>0||regressions>0||loopMs>2500){
+        return {...previous,spacing:explicitSpacing??Math.min(ceiling,previous.spacing*2),cap:explicitCap??Math.max(40,Math.floor(previous.cap/2)),at:now,quietSince:now,backoffs:previous.backoffs+1};
+    }
+    if(!pressure)return {...previous,quietSince:now};
+    if(now-previous.at<30000||now-previous.quietSince<30000)return previous;
+    return {...previous,spacing:explicitSpacing??Math.max(floor,Math.round(previous.spacing*.8)),cap:explicitCap??Math.min(1200,Math.ceil(previous.cap*1.5)),at:now};
+}
+// Start time is derived from the last *completion*, not the old launch time.
+// This prevents a new, faster operation overtaking batches already in flight.
+export function rollingBatchPlan({now,queueDelay,duration,spacing,cap,active=0,lastEnd=0,lastSpacing=spacing,maxPerPass=12}){
+    if(![now,queueDelay,duration,spacing,cap,active,lastEnd,lastSpacing,maxPerPass].every(Number.isFinite)||duration<=0||spacing<=0||cap<=0)return {count:0,start:0};
+    const start=Math.ceil(Math.max(now+queueDelay,lastEnd>0?lastEnd+Math.max(spacing,lastSpacing)/4-duration:0));
+    const horizon=now+queueDelay+duration+Math.max(spacing*2,4000);
+    const count=Math.max(0,Math.min(Math.floor(cap-active),Math.floor(maxPerPass),1+Math.floor((horizon-(start+duration))/spacing)));
+    return {start,count,horizon};
+}
+export function hybridReclaimPlan({workers,xpRam,xpTarget,moneyRam,moneyTarget,free,capacity}){
+    const deficit=Math.max(0,moneyTarget-moneyRam);
+    const missing=Math.max(0,deficit-Math.max(0,free-capacity*.05));
+    const budget=Math.min(missing,Math.max(0,xpRam-xpTarget));
+    let reclaimed=0;const pids=[];
+    for(const w of [...workers].sort((a,b)=>a.ram-b.ram||a.pid-b.pid)){
+        if(reclaimed>=budget||w.ram>xpRam-xpTarget-reclaimed)continue;
+        if(!Number.isFinite(w.ram)||w.ram<=0||!Number.isSafeInteger(w.pid)||w.pid<=0)continue;
+        pids.push(w.pid);reclaimed+=w.ram;
+    }
+    return {pids,reclaimed,deficit,missing};
+}
