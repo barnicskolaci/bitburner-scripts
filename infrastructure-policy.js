@@ -169,6 +169,13 @@ export function checkInfrastructure(ns,inputs) {
     if(inputs.kind==="cloud"&&((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
         (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)))
         return {allow:false,reason:"reset-imminent",progressionReserve:reserve};
+    const sleeveGoal=readSleeveFunding(ns);
+    if(sleeveGoal&&["cloud","home"].includes(inputs.kind)){
+        if(inputs.kind==="cloud"&&(!(inputs.incomeCap>0)||inputs.cost>=inputs.incomeCap))
+            return {allow:false,reason:"income-cap",progressionReserve:reserve};
+        return sleeveRamInvestment({...inputs,goal:sleeveGoal,reset,now,
+            snapshot:readJson(ns,infrastructureSnapshotFile),lastPurchase:readJson(ns,infrastructurePurchaseFile)});
+    }
     if(inputs.kind==="cloud"&&Number.isFinite(inputs.incomeCap)&&inputs.incomeCap>0){
         const allow=incomePurchaseAllowed(inputs.cost,inputs.incomeCap,inputs.cash,reserve)&&
             Number.isFinite(inputs.addedRam)&&inputs.addedRam>0;
@@ -310,13 +317,14 @@ export function pendingHomeShareRam(lease,target,now){
 
 // Live hybrid scheduler: allocation applies to usable hacking RAM after helpers/sharing.
 export const hybridCashGoalFile="/Temp/hybrid-cash-goal.txt";
-export function hybridMoneyFraction({cash,stocks=0,cashRequired,passivePerSecond=0,urgentXp=false,previous=null}){
+export function hybridMoneyFraction({cash,stocks=0,cashRequired,passivePerSecond=0,urgentXp=false,previous=null,sleeveFunding=false}){
     const wealth=Math.max(0,Number(cash)||0)+Math.max(0,Number(stocks)||0);
     const target=Math.max(0,Number(cashRequired)||0);
     const passive=Math.max(0,Number(passivePerSecond)||0)*60;
     const coverage=target>0?Math.min(1,(wealth+Math.min(target*.25,passive))/target):null;
     let desired=coverage===null?.5:.9-.8*coverage;
     if(urgentXp)desired=Math.min(desired,.1+.4*(1-(coverage??.5)));
+    if(sleeveFunding)desired=.9;
     desired=Math.max(.1,Math.min(.9,desired));
     const fraction=Number.isFinite(previous)?Math.max(previous-.1,Math.min(previous+.1,desired)):desired;
     return {fraction:Math.max(.1,Math.min(.9,fraction)),desired,coverage,wealth,target,passivePerSecond};
@@ -346,4 +354,56 @@ export function hybridXpAllowance({free,capacity,xp,xpTarget,moneyAfter,moneyTar
     // Do not repeatedly lend RAM that a blocked money pipeline is waiting to claim.
     const canLend=!moneyDemand||moneyAfter>=moneyTarget*.95;
     return canLend?idle:Math.min(idle,Math.max(0,xpTarget-xp));
+}
+
+// A fresh, cycle-specific goal is published by autopilot only after victory.
+export const sleeveFundingFile="/Temp/bn10-sleeve-funding.txt";
+export function readSleeveFunding(ns){
+    const r=ns.getResetInfo(),g=readJson(ns,sleeveFundingFile),now=Date.now();
+    return r.currentNode===10&&g?.nodeStart===r.lastNodeReset&&g.augStart===r.lastAugReset&&
+        Number.isFinite(g.ts)&&now>=g.ts&&now-g.ts<=120000&&Number.isFinite(g.target)&&g.target>0?g:null;
+}
+export function observeSleeveFunding(prior,{reset,now,target,cash,stocks,income}){
+    const valid=prior?.nodeStart===reset.lastNodeReset&&prior?.augStart===reset.lastAugReset&&
+        Number.isFinite(prior.anchorTs)&&now>=prior.anchorTs&&Number.isFinite(prior.anchorIncome);
+    const gross=currentIncome(income),wealth=cash+stocks;
+    const g={nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,ts:now,target,cash,stocks,
+        anchorTs:valid?prior.anchorTs:now,anchorIncome:valid?prior.anchorIncome:gross,
+        anchorWealth:valid?prior.anchorWealth:wealth,rate:valid?prior.rate:null,rateAt:valid?prior.rateAt:null};
+    if(now-g.anchorTs>=60000){
+        const secs=(now-g.anchorTs)/1000;
+        g.rate=Math.max(0,(gross-g.anchorIncome)/secs,(wealth-g.anchorWealth)/secs);
+        g.rateAt=now;g.anchorTs=now;g.anchorIncome=gross;g.anchorWealth=wealth;
+    }
+    if(!Number.isFinite(g.rateAt)||now-g.rateAt>180000)g.rate=null;
+    return g;
+}
+export function sleeveInvestmentDecision({goal,cash,cost,extraIncome,baseIncome,delaySeconds=60}){
+    const stocks=Math.max(0,Number(goal?.stocks)||0),gap=Math.max(0,(goal?.target||0)-cash-stocks);
+    const rate=Math.max(Number(goal?.rate)||0,Number(baseIncome)||0);
+    const out={allow:false,reason:"sleeve-funding-no-measured-return",gap,rate,cost,estimatedExtraIncome:extraIncome};
+    if(!goal||!Number.isFinite(cash)||!Number.isFinite(cost)||cost<=0||cost>cash*.25)return {...out,reason:"sleeve-investment-cash-limit"};
+    if(gap<=0)return {...out,reason:"sleeve-purchase-fundable"};
+    if(!(rate>0&&Number.isFinite(extraIncome)&&extraIncome>0))return out;
+    const before=gap/rate;
+    const delay=Math.max(0,delaySeconds);
+    const after=delay+Math.max(0,gap+cost-rate*delay)/(rate+extraIncome);
+    // Demand at least 5% or 30 seconds predicted improvement, whichever is smaller,
+    // with a positive absolute margin. No investment if the goal is near.
+    const saved=before-after;
+    return {...out,allow:before>delay&&saved>=Math.max(1,Math.min(30,before*.05)),
+        reason:before>delay&&saved>=Math.max(1,Math.min(30,before*.05))?"sleeve-funding-eta-improved":"sleeve-funding-eta-not-improved",
+        beforeSeconds:before,afterSeconds:after,paybackMs:1000*cost/extraIncome,incomeRate:baseIncome};
+}
+export function sleeveRamInvestment({goal,snapshot:s,reset,now,lastPurchase,kind,cost,addedRam,cash,homeRam}){
+    const deny=reason=>({allow:false,reason,progressionReserve:0});
+    if(!goal||!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
+        !Number.isFinite(s.ts)||now<s.ts||now-s.ts>150000||s.homeRam!==homeRam&&kind==="home")
+        return deny("sleeve-funding-stale-scheduler");
+    if(lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase.augStart===reset.lastAugReset&&
+        lastPurchase.ts>=s.ts)return deny("sleeve-funding-awaiting-fresh-sample");
+    if(!(s.networkRam>0&&s.productiveUtilization>=.70&&s.conservativeIncomeRate>0&&addedRam>0))
+        return deny("sleeve-funding-no-measured-money-pressure");
+    const extra=.5*s.conservativeIncomeRate*Math.min(.25,addedRam/s.networkRam);
+    return {...sleeveInvestmentDecision({goal,cash,cost,extraIncome:extra,baseIncome:s.conservativeIncomeRate}),progressionReserve:0};
 }
