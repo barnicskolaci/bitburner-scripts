@@ -1,7 +1,7 @@
 import { writeBenchmark } from '../benchmark-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log } from '../helpers.js'
-import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from '../infrastructure-policy.js';
+import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore, readSleeveFunding } from '../infrastructure-policy.js';
 
 const max_ram = 2 ** 30;
 const argsSchema = [
@@ -30,7 +30,8 @@ export async function main(ns) {
             schema: 1, event, ts: Date.now(), cashAtStart: money, reserve, ...fields
         }, "Tasks/ram-manager", ns.getResetInfo()); } catch {}
     };
-    let spendable = Math.min(money - reserve, money * options.budget);
+    const sleeveGoal=options['roi-gate']?readSleeveFunding(ns):null;
+    let spendable = sleeveGoal?money*.25:Math.min(money - reserve, money * options.budget);
     if (isNaN(spendable))
         return log(ns, `ERROR: One of the arguments could not be parsed as a number: ${JSON.stringify(options)}`, true, 'error');
     // ECONOMY-SAFE-V1: save for permanent upgrades only when the machine is busy
