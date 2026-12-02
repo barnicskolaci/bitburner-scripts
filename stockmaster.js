@@ -6,6 +6,7 @@ import {
 
 import { buildStockServerMap, writeStockPositions, clearStockPositions } from './stock-coordination.js';
 import { writeBenchmark } from './benchmark-policy.js';
+import { readSleeveFunding } from './infrastructure-policy.js';
 let disableShorts = false;
 let commission = 100000; // Buy/sell commission. Expected profit must exceed this to buy anything.
 let totalProfit = 0.0; // We can keep track of how much we've earned since start.
@@ -193,12 +194,16 @@ export async function main(ns) {
     while (true) {
         try {
             const playerStats = await getPlayerInfo(ns);
-            const reserve = homeRamStockReserve(ns, options);
+            let reserve = homeRamStockReserve(ns, options);
             // Check whether we have 4s access yes (once we do, we can stop checking)
             if (pre4s) pre4s = !(await checkAccess(ns, "has4SDataTixApi"));
             const holdings = await refresh(ns, !pre4s, allStocks, myStocks); // Returns total stock value
             await publish();
             const corpus = holdings + playerStats.money; // Corpus means total stocks + cash
+            const sleeveGoal=readSleeveFunding(ns);
+            // Use the normal liquidity rules before the next goal is fundable.
+            if(sleeveGoal&&options.reserve==null)
+                reserve=corpus>=sleeveGoal.target?playerStats.money:0;
             const maxHoldings = (1 - fracH) * corpus; // The largest value of stock we could hold without violiating fracH (Fraction to keep as cash)
             const priority = readHomeRamPriority(ns);
 
