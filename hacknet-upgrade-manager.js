@@ -12,6 +12,7 @@ const argsSchema = [
     ['reserve', null], // Reserve this much cash (defaults to contents of reserve.txt if not specified)
     ['max-upgrades-per-run', 1], // Bounded batch for periodically scheduled ROI purchases.
     ['calibrated-roi', false], // Enabled by daemon for ordinary routes only.
+    ['cash-only', false], // Specialist modes only use the small-purchase exception.
     ['cash-fraction', 0], // Independent live cash purchase threshold.
     ['income-cap', 0], // A strict per-upgrade cap; bypasses estimated payback.
     ['hash-servers', false],
@@ -65,6 +66,7 @@ export async function main(ns) {
                 (typeof err === 'string' ? err : err.message || JSON.stringify(err)), false, 'warning');
         }
         if (continuous) await ns.sleep(interval);
+        else if(Number(options['cash-fraction'])>0&&purchases>0&&purchases%8===0)await ns.sleep(20);
     } while (continuous || (options['calibrated-roi'] && attempts<Math.max(1,Math.min(64,Number(options['max-upgrades-per-run'])||1))));
 }
 
@@ -182,6 +184,7 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
             ["ram",ns.hacknet.getRamUpgradeCost(i,1),{...s,ram:s.ram*2}],
             ["cores",ns.hacknet.getCoreUpgradeCost(i,1),{...s,cores:s.cores+1}]];
         for(const [kind,cost,next] of variants)offers.push({kind,i,cost,production:rate(next)-current});
+        if(hashServers)offers.push({kind:'cache',i,cost:ns.hacknet.getCacheUpgradeCost(i,1),production:0});
     }
     if(ns.hacknet.numNodes()<ns.hacknet.maxNumNodes())offers.push({kind:"new",i:-1,cost:ns.hacknet.getPurchaseNodeCost(),
         production:rate({level:1,ram:1,cores:1,ramUsed:0})});
@@ -195,13 +198,13 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     }).sort((a,b)=>(a.payoffSeconds??Infinity)-(b.payoffSeconds??Infinity)||a.cost-b.cost)[0]??null;
     const eligibleOffers=sleeveGoal?offers.filter(o=>sleeveInvestmentDecision({goal:sleeveGoal,cash:player.money,
         cost:o.cost,extraIncome:.5*o.production*(hashServers?250000:1),delaySeconds:15}).allow):offers;
-    const choice=cheap??((cashFraction>0&&incomeCap<=0)?null:
+    const choice=cheap??((options['cash-only']||(cashFraction>0&&incomeCap<=0))?null:
         chooseHacknetInvestment({offers:eligibleOffers,cash:sleeveGoal?player.money:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon,incomeCap}));
     if(!choice){setStatus(ns,incomeCap>0?"No productive Hacknet upgrade fits income cap and protected cash.":"No affordable Hacknet investment meets calibrated payback.");return false;}
     const {kind,i,cost}=choice;
     if(cheap&&!cashFractionPurchase({cost,cash:ns.getPlayer().money,fraction:cashFraction,reserve,sleeveGoal:readSleeveFunding(ns)}).allow)return false;
     const success=kind==="new"?ns.hacknet.purchaseNode()!==-1:
-        kind==="level"?ns.hacknet.upgradeLevel(i,1):kind==="ram"?ns.hacknet.upgradeRam(i,1):ns.hacknet.upgradeCore(i,1);
+        kind==="level"?ns.hacknet.upgradeLevel(i,1):kind==="ram"?ns.hacknet.upgradeRam(i,1):kind==="cache"?ns.hacknet.upgradeCache(i,1):ns.hacknet.upgradeCore(i,1);
     if(success){
         writeBenchmark(ns,{event:"hacknet_roi_purchase",...choice,hashServers,reserve,horizonSeconds:horizon,incomeCap},"hacknet-upgrade-manager",reset);
         if(options.toast)ns.toast("Purchased Hacknet "+kind,"success");
