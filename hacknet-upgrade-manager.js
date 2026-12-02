@@ -47,7 +47,7 @@ export async function main(ns) {
     let purchases=0, attempts=0;
     do {
         attempts++;
-        if(!(maxSpend>0)&&!(Number(options['cash-fraction'])>0))break;
+        if(!(maxSpend>0))break;
         try {
             const moneySpent = upgradeHacknet(ns, maxSpend, maxPayoffTime, options);
             // Using this method, we cannot know for sure that we don't have hacknet servers until we have purchased one
@@ -167,7 +167,7 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     const player=ns.getPlayer(),reset=ns.getResetInfo();
     const read=p=>{try{return JSON.parse(ns.read(p)||"null");}catch{return null;}};
     const install=read("/Temp/faction-manager-install-state.txt"), intent=read("reset-intent.txt"), now=Date.now();
-    const incomeCap=Number(options['income-cap'])||0;
+    const incomeCap=Math.min(maxSpend,Number(options['income-cap'])||0);
     if((incomeCap>0||Number(options['cash-fraction'])>0)&&((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
         (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset))){
         setStatus(ns,"Income-cap Hacknet purchase deferred: reset imminent.");return false;
@@ -192,8 +192,9 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     const cashFraction=Number(options['cash-fraction'])||0;
     const cheap=offers.flatMap(o=>{
         const decision=cashFractionPurchase({cost:o.cost,cash:player.money,fraction:cashFraction,reserve,sleeveGoal});
-        if(!decision.allow)return [];
+        if(!decision.allow||o.cost>maxSpend)return [];
         const income=o.production*(hashServers?250000:1);
+        if(!hashServers&&(!(income>0)||o.cost/income>horizon))return [];
         return [{...o,income,payoffSeconds:income>0?o.cost/income:null,...decision}];
     }).sort((a,b)=>(a.payoffSeconds??Infinity)-(b.payoffSeconds??Infinity)||a.cost-b.cost)[0]??null;
     const eligibleOffers=sleeveGoal?offers.filter(o=>sleeveInvestmentDecision({goal:sleeveGoal,cash:player.money,
