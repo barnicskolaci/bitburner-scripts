@@ -84,6 +84,7 @@ export async function main(ns) {
         let currentRam = await getNsDataThroughFile(ns, `ns.getServerMaxRam(ns.args[0])`, null, ["home"]);
         if (cost >= Number.MAX_VALUE || currentRam == max_ram)
             return log(ns, `INFO: We're at max home RAM (${formatRam(currentRam)})`);
+        if(currentRam>=options['priority-target']&&!adaptivePriority)ns.rm('/Temp/home-ram-priority.txt');
         if (currentRam < options['priority-target'] &&
             Number.isFinite(cost) && cost > 0) {
 
