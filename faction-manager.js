@@ -375,7 +375,7 @@ export async function main(ns) {
         const cashRootOwned = ownedAugmentations.includes(augCashRoot);
         const cashRootPriorityEligible = bitNode == 3 && installedAugmentations.filter(a => a != strNF).length > 0;
         const cashRootOnlyMode = options['purchase-mode'] == "cashroot-only";
-        const forceOnlyCashRoot = cashRootOnlyMode || (cashRootPriorityEligible && !cashRootOwned && options['aug-desired'].length == 0);
+        const forceOnlyCashRoot = cashRootOnlyMode;
         const willTakeAnyAug = !forceOnlyCashRoot && (
             (cashRootOwned && ownedAugmentations.length > 40) || // Once we have more than N augs, switch to buying up anything and everything
             (bitNode == 6 || bitNode == 7 || playerData.factions.includes("Bladeburners")) || // If doing bladeburners, combat augs matter too, so just get everything
@@ -1469,7 +1469,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const cashRootPriorityEligible = bitNode == 3 && status.installed_count_ex_nf > 0;
     const cashRootReady = cashRootPriorityEligible && !installedAugmentations.includes(augCashRoot) &&
         (status.affordable_augs.includes(augCashRoot) || status.awaiting_install_augs.includes(augCashRoot));
-    const cashRootGateActive = !soaPriorityMode && cashRootPriorityEligible && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
+    const cashRootGateActive = options['purchase-mode']==='cashroot-only' && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
     const bn3FirstInstallNfFallback = bn3FirstInstall && status.affordable_count_ex_nf == 0 &&
         status.awaiting_install_count_ex_nf == 0 && (status.affordable_count_nf > 0 || status.awaiting_install_count_nf > 0);
 
