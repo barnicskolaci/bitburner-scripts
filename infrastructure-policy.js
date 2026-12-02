@@ -189,7 +189,9 @@ export function checkInfrastructure(ns,inputs) {
 export async function markInfrastructurePurchase(ns,kind,cost,roi=null) {
     const reset=ns.getResetInfo(),s=readJson(ns,infrastructureSnapshotFile);
     await ns.write(infrastructurePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,kind,cost,
-        baselineIncome:roi?.incomeRate??null,estimatedExtraIncome:roi?.estimatedExtraIncome??null,networkRam:s?.networkRam??null}),"w");
+        baselineIncome:roi?.incomeRate??null,estimatedExtraIncome:roi?.estimatedExtraIncome??null,networkRam:s?.networkRam??null,
+        sleeveSampleTs:roi?.sleeveSampleTs??null,sleeveSampleSpend:roi?.sleeveSampleSpend??null,
+        sleeveSampleAddedRam:roi?.sleeveSampleAddedRam??null,sleeveSampleCount:roi?.sleeveSampleCount??null}),"w");
 }
 
 const infrastructureLeaseFile="/Temp/infrastructure-purchase-lease.txt";
@@ -402,10 +404,25 @@ export function sleeveRamInvestment({goal,snapshot:s,reset,now,lastPurchase,kind
     if(!goal||!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
         !Number.isFinite(s.ts)||now<s.ts||now-s.ts>150000||s.homeRam!==homeRam&&kind==="home")
         return deny("sleeve-funding-stale-scheduler");
-    if(lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase.augStart===reset.lastAugReset&&
-        lastPurchase.ts>=s.ts)return deny("sleeve-funding-awaiting-fresh-sample");
     if(!(s.networkRam>0&&s.productiveUtilization>=.70&&s.conservativeIncomeRate>0&&addedRam>0))
         return deny("sleeve-funding-no-measured-money-pressure");
-    const extra=.5*s.conservativeIncomeRate*Math.min(.25,addedRam/s.networkRam);
-    return {...sleeveInvestmentDecision({goal,cash,cost,extraIncome:extra,baseIncome:s.conservativeIncomeRate}),progressionReserve:0};
+    const recent=lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase.augStart===reset.lastAugReset&&lastPurchase.ts>=s.ts;
+    const sameBatch=recent&&kind==="cloud"&&lastPurchase.kind==="cloud"&&lastPurchase.sleeveSampleTs===s.ts;
+    if(recent&&!sameBatch)return deny("sleeve-funding-awaiting-fresh-sample");
+    const priorRam=sameBatch?Number(lastPurchase.sleeveSampleAddedRam)||0:0;
+    const priorCost=sameBatch?Number(lastPurchase.sleeveSampleSpend)||0:0;
+    const count=sameBatch?Number(lastPurchase.sleeveSampleCount)||0:0;
+    if(count>=4||priorRam>=.25*s.networkRam)return deny("sleeve-funding-expansion-window-full");
+    const estimate=ram=>.5*s.conservativeIncomeRate*Math.min(.25,ram/s.networkRam);
+    const totalRam=priorRam+addedRam,totalCost=priorCost+cost;
+    const extra=estimate(totalRam)-estimate(priorRam);
+    // A maximum of four cloud purchases against one sample; the aggregate
+    // investment must meet the same cash-risk and ETA rules as each purchase.
+    if(priorCost>0&&!sleeveInvestmentDecision({goal,cash:cash+priorCost,cost:totalCost,
+        extraIncome:estimate(totalRam),baseIncome:s.conservativeIncomeRate}).allow)
+        return deny("sleeve-funding-aggregate-eta-not-improved");
+    const decision=sleeveInvestmentDecision({goal,cash,cost,extraIncome:extra,
+        baseIncome:s.conservativeIncomeRate+estimate(priorRam)});
+    return {...decision,progressionReserve:0,sleeveSampleTs:s.ts,sleeveSampleSpend:totalCost,
+        sleeveSampleAddedRam:totalRam,sleeveSampleCount:count+1};
 }
