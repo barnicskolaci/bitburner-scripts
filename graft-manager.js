@@ -118,7 +118,7 @@ async function maybeStartGrafting(ns, options) {
         if (player.city!=="New Tokyo"&&!ns.singularity.travelToCity("New Tokyo"))return false;
         return ns.grafting.graftAugmentation(ns.args[0],ns.args[1]);
     })()`, "/Temp/graft-augmentation.txt", [target.name,!options["no-focus"],!!options["allow-interrupt"],
-        ![3,6,7,8].includes(resetInfo.currentNode),Math.max(reserve,Number(ns.read("reserve.txt"))||0)]);
+        ![6,7,8].includes(resetInfo.currentNode),Math.max(reserve,Number(ns.read("reserve.txt"))||0)]);
     if (!started)
         return { status: `INFO: Deferred grafting ${target.name}; work, victory priority, infiltration or affordability changed.` };
 
