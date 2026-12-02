@@ -6,7 +6,7 @@ import {
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
     formatMoney, formatDuration, formatRam, getErrorInfo, tail, jsonReplacer, scanAllServers
 } from './helpers.js'
-import { usesDaedalusVictoryPriority } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, progressionHomeRamFloor } from './victory-policy.js';
 import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
@@ -20,7 +20,6 @@ const preCasinoInfiltrationFile = "/Temp/autopilot-pre-casino-infiltration.txt";
 const preCasinoInfiltrationResultFile = "/Temp/autopilot-pre-casino-infiltration-result.txt";
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
 const earlyBootstrapPurchasesFile = `/Temp/early-bootstrap-purchases-${autopilotVersion}.txt`;
-const minimumBootstrapRam = 32; // Only a capacity floor, not a spending or progression target.
 const casinoEarningsLimit = 10e9;
 const casinoSkipMoneyThreshold = 10e9;
 
@@ -1666,15 +1665,11 @@ export async function main(ns) {
     // Corporation and faction workers can be admitted on other rooted RAM hosts.
     function getRequiredProgressionHomeRam(){
         const quote=name=>Math.max(0,Number(ns.getScriptRam(getFilePath(name),"home"))||0);
-        const required=quote("autopilot.js")+quote("daemon.js")+
-            (singularityAvailable?quote("faction-manager.js"):0)+
-            getCriticalAutopilotRamReserve()+earlyBootstrapHelperRam;
-        return Math.max(minimumBootstrapRam,Math.pow(2,Math.ceil(Math.log2(Math.max(1,required)))));
+        return progressionHomeRamFloor([quote("autopilot.js"),quote("daemon.js"),
+            singularityAvailable?quote("faction-manager.js"):0],
+            getCriticalAutopilotRamReserve()+earlyBootstrapHelperRam);
     }
     function getEarlyHomeRamTarget(){return getRequiredProgressionHomeRam();}
-    function isBn3RamBootstrapActive(){
-        return resetInfo.currentNode===3&&homeRam<getRequiredProgressionHomeRam();
-    }
     function isMoneyFocusActive(runningScripts=null){
         // Only explicit money-focus is exclusive. A RAM shortfall is not a
         // reason to prohibit sleeves, training, factions or corporation startup.
