@@ -18,3 +18,11 @@ export function shouldPrioritizeDaedalus(node, factions, redPillOwned) {
 export function graftVictoryBlocked(node,factions,pillOwned){
     return shouldPrioritizeDaedalus(node,factions,pillOwned)||(node===10&&pillOwned);
 }
+
+// Smallest home RAM tier that can support the required home-side scripts and
+// helper reserve. This is a capacity floor, never a reason to suspend progression.
+export function progressionHomeRamFloor(scriptRam, reserve=0){
+    const required=scriptRam.reduce((n,v)=>n+(Number.isFinite(v)&&v>0?v:0),0)+
+        (Number.isFinite(reserve)&&reserve>0?reserve:0);
+    return Math.max(32,2**Math.ceil(Math.log2(Math.max(1,required))));
+}
