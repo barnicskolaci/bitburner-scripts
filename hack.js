@@ -220,12 +220,14 @@ export async function main(ns) {
      * @param {NS} ns
      * @param {string} serverName
      * @returns {ProcessInfo[]} All processes running on this server. */
+    let targetProcessIndexCache=null,targetProcessIndex=null;
     function processList(ns, serverName, canUseCache = true) {
         let psResult = null;
         if (canUseCache)
             psResult = psCache[serverName];
         // Note: We experimented with ram-dodging `ps`, but there's so much data involed that serializing/deserializing generates a lot of latency
         //psResult ??= await getNsDataThroughFile(ns, 'ns.ps(ns.args[0])', null, [serverName]));
+        if(!canUseCache)targetProcessIndexCache=null;
         psResult ??= psCache[serverName] = ns.ps(serverName);
         return psResult;
     }
@@ -681,6 +683,7 @@ export async function main(ns) {
                 let workCapped = false;
                 // Function to assess whether we've hit some cap that should prevent us from scheduling any more work
                 let isWorkCapped = () => workCapped = workCapped || (!hybridRolling&&failed.length > 0) || (hybridRolling&&hybridLoopDeadline===0) // Scheduling fails when there's insufficient RAM. We've likely encountered a "soft cap" on ram utilization e.g. due to fragmentation
+                    || (hybridRolling&&(rollingWorkers>=rollingWorkerLimit-3||rollingAdmitted>=rollingPassLimit))
                     || (hybridMoneyPhase&&hybridBudget&&hybridMoneyAfter()>=hybridBudget.moneyTarget)
                     || getTotalNetworkUtilization() >= maxUtilization // "hard cap" on ram utilization, can be used to reserve ram or reduce the rate of encountering the "soft cap"
                     || targeting.length >= maxTargets // variable cap on the number of simultaneous targets
@@ -749,7 +752,7 @@ export async function main(ns) {
                         if (server.previouslyPrepped)
                             log(ns, `WARNING ${server.prepRegressions++}: Server was prepped, but now at security: ${formatNumber(server.getSecurity())} ` +
                                 `(min ${formatNumber(server.getMinSecurity())}) money: ${formatMoney(server.getMoney(), 3)} (max ${formatMoney(server.getMaxMoney(), 3)}). ` +
-                                `Prior cycle: ${server.previousCycle}. ETA now (Hack ${playerHackSkill()}) is ${formatDuration(server.timeToWeaken())}`, true, 'warning');
+                                `Prior cycle: ${server.previousCycle}. ETA now (Hack ${playerHackSkill()}) is ${formatDuration(server.timeToWeaken())}`, !hybridRolling, hybridRolling?undefined:'warning');
                         prepping.push(server); // Perform weakening and initial growth until the server is "perfected" (unless in hack-only mode)
                     } else if (!hackOnly && !server.isPrepped()) { // If prepServer returned false or null. Check ourselves whether it is prepped
                         log(ns, 'Prep failed for "' + server.name + '" (RAM Utilization: ' + (getTotalNetworkUtilization() * 100).toFixed(2) + '%)');
@@ -883,6 +886,15 @@ export async function main(ns) {
                     allowSpareXp({xpOnly,hackOnly,failed:failed.length,idleIterations:lowUtilizationIterations,
                     utilization:utilizationPercent,ceiling:moneyFocusSpareXpEffectiveUtilization})) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
+                }
+                if(moneyFocus&&hybridRolling&&Date.now()-hybridLastTune>=15000){
+                    const old=hybridDensity;
+                    hybridDensity=tuneHybridDensity(old,{now:Date.now(),pressure:false,late:hybridLate,failures:0,regressions:0,loopMs:Date.now()-start});
+                    // Do not ramp toward 100ms in dedicated money mode. Recover slowly to 2s after a quiet period.
+                    if(hybridLate===0&&Date.now()-start<=1500&&old.spacing>2000&&Date.now()-old.at>=60000)
+                        hybridDensity={...hybridDensity,spacing:Math.max(2000,old.spacing/2),cap:Math.min(80,old.cap*2),at:Date.now()};
+                    cycleTimingDelay=Math.max(2000,hybridDensity.spacing);maxBatches=Math.min(80,hybridDensity.cap);
+                    hybridLastTune=Date.now();hybridFailures=0;hybridRegressions=0;
                 }
                 // A ceiling reduced during a conflict must recover even when it is too low to launch another XP cycle.
                 hybridMoneyPhase=false;
@@ -1181,6 +1193,24 @@ export async function main(ns) {
         // Function to tell if the sever is running any tools, with optional filtering criteria on the tool being run
         async isSubjectOfRunningScript(filter, useCache = true, count = false) {
             let total = 0;
+            if(useCache){
+                if(targetProcessIndexCache!==psCache){
+                    targetProcessIndex=new Map();
+                    for(const hostname of allHostNames)
+                        for(const p of processList(this.ns,hostname)){
+                            if(!p.args?.length)continue;
+                            const key=String(p.args[0]),list=targetProcessIndex.get(key)??[];
+                            list.push(p);targetProcessIndex.set(key,list);
+                        }
+                    targetProcessIndexCache=psCache;
+                }
+                for(const p of targetProcessIndex.get(this.name)??[]){
+                    if(p.args[0]!=this.name||filter&&!filter(p))continue;
+                    if(!count)return true;
+                    total++;
+                }
+                return count?total:false;
+            }
             for (const hostname of allHostNames) // For each server that could be running scripts (TODO: Maintain a smaller list of only servers with more than 1.6GB RAM)
                 for (const process of processList(this.ns, hostname, useCache)) // For all scripts on the server
                     // Does the script's arguments suggest it is targetting this server and matches the filter criteria?
@@ -1378,7 +1408,7 @@ export async function main(ns) {
     function getOptimalPacedCycles(currentTarget) {
         const conservativePacedCycles = Math.max(1, Math.floor(((currentTarget.timeToWeaken()) / cycleTimingDelay).toPrecision(14)) - 1);
         const moneyFocusPacedCycles = Math.max(moneyFocusMinBatches, Math.ceil(conservativePacedCycles * moneyFocusCycleWindowMultiplier));
-        return Math.min(maxBatches, moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
+        return Math.min(maxBatches, hybridRolling ? conservativePacedCycles : moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
     }
 
     // Produce a summary string containing information about a hack batch for a given target configuration
@@ -1551,7 +1581,7 @@ export async function main(ns) {
         const end=Number(p.args[1])+Number(p.args[2]);
         if(Number.isFinite(end)){
             active.lastEnd=Math.max(active.lastEnd,end);
-            if(now>end+Math.max(100,cycleTimingDelay/2))hybridLate++;
+            if(now>end+Math.max(100,cycleTimingDelay/2)){hybridLate++;active.late=true;}
         }
         hybridActive.set(name,active);
     }
@@ -1569,7 +1599,7 @@ export async function main(ns) {
             return {requested:0,scheduled:0};
         // If the target has fallen behind, let the existing batch workers drain
         // before preparing it again. Do not compound timing failures.
-        if(active&&running.lastEnd<now-Math.max(500,cycleTimingDelay))return {requested:0,scheduled:0};
+        if(active&&(running.late||running.lastEnd<now-Math.max(500,cycleTimingDelay)))return {requested:0,scheduled:0};
         if(!active)hybridPipelines.delete(target.name);
         // On active pipelines avoid admitting work during a transient HWGW security spike.
         if(active&&target.getSecurity()>target.getMinSecurity()+.00001)return {requested:0,scheduled:0};
@@ -1866,7 +1896,7 @@ export async function main(ns) {
         for (let i = 0; i < rootedServersByFreeRam.length && remainingThreads > 0; i++) {
             targetServer = rootedServersByFreeRam[i];
             const maxThreadsHere = Math.min(remainingThreads, computeMaxThreads(targetServer));
-            if (maxThreadsHere <= 0)
+            if (maxThreadsHere <= 0 || (!(allowThreadSplitting||tool.isThreadSpreadingAllowed)&&maxThreadsHere<remainingThreads))
                 continue; //break; HACK: We don't break here because there are cases when sort order can change (e.g. we've reserved home RAM)
 
             // If this server can handle all required threads, see if a more preferred server also has room.
