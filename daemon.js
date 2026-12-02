@@ -1,5 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
-import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan } from './infrastructure-policy.js';
+import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan, readSleeveFunding } from './infrastructure-policy.js';
 import { automatedProfitReportFile } from './profit-analysis-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
@@ -558,7 +558,7 @@ export async function main(ns) {
             options['enable-hacknet-upgrade-manager'] && !options['money-focus'] &&
             bitNodeMults.HacknetNodeMoney > 0 && // Ensure hacknet is not disabled in this BN
             reqRam(Math.min(64, homeReservedRam + 6.1)) && // These scripts consume 6.1 GB and keep running a long time, so we want to ensure we have more than the home reservered RAM amount available if home reserved RAM is a small number
-            (useIncomePurchasePolicy()?hacknetIncomeCap()>0&&getPlayerMoney(ns)>hardCashReserve():
+            (useIncomePurchasePolicy()?hacknetIncomeCap()>0&&(!!readSleeveFunding(ns)||getPlayerMoney(ns)>hardCashReserve()):
                 getPlayerMoney(ns) > hacknetReserve(ns)); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
         if (options['enable-hacknet-upgrade-manager']) {
             const fullReserve = reservedMoney(ns);
@@ -665,11 +665,13 @@ export async function main(ns) {
         async function getAutopilotStockmasterArgs() {
             if (options['force-stock-liquidate'])
                 return ["--liquidate"];
-            if (Number(options['bn10-sleeve-reserve']) > 0) {
+            const sleeveGoal=readSleeveFunding(ns);
+            if (sleeveGoal || Number(options['bn10-sleeve-reserve']) > 0) {
                 try {
                     const stockValue = await getStocksValue(ns);
                     const cash = getPlayerMoney(ns);
-                    if (cash < options['bn10-sleeve-reserve'] && cash + stockValue >= options['bn10-sleeve-reserve'])
+                    const target=sleeveGoal?.target??Number(options['bn10-sleeve-reserve']);
+                    if (cash < target && cash + stockValue >= target)
                         return ["--liquidate"];
                 } catch { }
             }
@@ -1129,7 +1131,9 @@ export async function main(ns) {
             if (infiltrating && script.name !== "faction-manager.js") continue;
             // Only run this tool if it's been more than <task.interval> milliseconds since it was last run
             const timeSinceLastRun = Date.now() - (script.lastRun || 0);
-            if (timeSinceLastRun <= script.interval) continue;
+            const funding=readSleeveFunding(ns);
+            const interval=funding&&["host-manager.js","/Tasks/ram-manager.js","hacknet-upgrade-manager.js"].includes(script.name)?8000:script.interval;
+            if (timeSinceLastRun <= interval) continue;
             script.lastRun = Date.now(); // Update the last run date whether we successfully ran it or not           
             if (await tryRunTool(ns, getTool(script))) {
                 nextPeriodicLaunchAt = Date.now() + 1000;
