@@ -109,6 +109,39 @@ export async function main(ns) {
 
 // Only the root crawler handles this request; other crawlers keep their RAM
 // and do not compete for the single position-driven promotion worker.
+// Reclaim only elastic, managed workers; never stop a crawler, stasis or user job.
+// Resize after the promotion attempt, preserving as many threads as RAM allows.
+function promotionRamPlan(ns,host,required,reserve=0){
+    const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host));
+    const need=Math.max(0,required+reserve-free);
+    if(!(required>0))return null;
+    if(need<=1e-6)return {free,workers:[]};
+    const elastic=ns.ps(host).flatMap(p=>{
+        const name=p.filename.split("/").pop();
+        const phish=name==="darknet-phishing.js"&&p.args.length===0;
+        const share=name==="share-home-worker.js"&&p.args.includes("--darknet-lease");
+        const ram=phish||share?ns.getScriptRam(p.filename,host):0;
+        return ram>0?[{...p,ram,phish}]:[];
+    }).sort((a,b)=>Number(b.phish)-Number(a.phish)||b.threads*b.ram-a.threads*a.ram);
+    let missing=need;
+    const workers=[];
+    for(const p of elastic){
+        if(missing<=1e-6)break;
+        const drop=Math.min(p.threads,Math.ceil(missing/p.ram));
+        workers.push({...p,keep:p.threads-drop});
+        missing-=drop*p.ram;
+    }
+    return missing<=1e-6?{free,workers}:null;
+}
+function restorePromotionRam(ns,host,workers,reserve=0,success=false){
+    for(const p of workers){
+        const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve);
+        const threads=Math.min(success?p.keep:p.threads,Math.floor((free+1e-6)/p.ram));
+        if(threads>0)ns.exec(p.filename,host,{threads,preventDuplicates:true},...p.args);
+    }
+}
+
+
 let lastPromotionRelay=0;
 async function relayStockPromotion(ns,generation=0){
     const now=Date.now();
@@ -139,13 +172,26 @@ async function relayStockPromotion(ns,generation=0){
                 const old=ns.ps(host).filter(p=>p.filename===script);
                 if(old.some(p=>generationOf(p)>=generation&&p.args.includes("--promotion-v2")))return;
                 for(const p of old)if(generationOf(p)<generation)ns.kill(p.pid);
-                const free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host);
-                if(free<ram+16)continue;
+                const crawler=ns.getScriptName(),crawlerRam=ns.getScriptRam(crawler,ns.getHostname());
+                const pending=!isScriptRunning(ns,host,crawler)&&ns.getServerMaxRam(host)>=crawlerRam?crawlerRam:0;
+                if(!promotionRamPlan(ns,host,ram,pending))continue;
                 if(!await ns.scp([script,policy],host,ns.getHostname()))continue;
                 const args=["--origin","home","--promotion-v2",REFRESH_GENERATION,generation,"--interval",request.interval];
                 if(request.explicit)args.push("--promote-stock",request.explicit);
-                const pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
-                if(pid>0){ns.print("INFO: Relayed stock promotion to "+host+" (pid "+pid+").");return;}
+                const plan=promotionRamPlan(ns,host,ns.getScriptRam(script,host),pending);
+                if(!plan)continue;
+                const stopped=[];let pid=0;
+                try{
+                    for(const p of plan.workers)if(ns.kill(p.pid))stopped.push(p);
+                    if(ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-pending+1e-6>=ram)
+                        pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
+                }finally{restorePromotionRam(ns,host,stopped,pending,pid>0);}
+                if(pid>0){
+                    // Publish the launch lease immediately, before the worker finishes its first promotion.
+                    try{await ns.write(statusFile,JSON.stringify({ts:Date.now(),pid,host,generation,threads:1,reason:"relay-started"}),"w");
+                        await ns.scp(statusFile,"home",ns.getHostname());}catch{}
+                    ns.print("INFO: Relayed stock promotion to "+host+" (pid "+pid+").");return;
+                }
             }catch{}
         }
     }catch{}
@@ -630,7 +676,8 @@ async function spreadToNeighbor(ns, script, target, password, interval, verboseT
         if(existing.some(p=>generationOf(p)===generation&&p.args.includes(KARMA_VERSION) &&
             (!managedResources||p.args.includes(RESOURCE_VERSION)||!p.args.includes("--dedicated-phishing"))))return;
         const helperNames=new Set([PHISHING_FILE,STASIS_FILE,STORM_FILE,SHARE_FILE,"darknet-stock.js","darknet-migration.js"]);
-        const staleHelpers=generation>0?processes.filter(p=>helperNames.has(p.filename.split("/").pop())):[];
+        const staleHelpers=generation>0?processes.filter(p=>helperNames.has(p.filename.split("/").pop())&&
+            !(p.filename.split("/").pop()==="darknet-stock.js"&&generationOf(p)>=generation)):[];
         const reclaim=[...existing,...staleHelpers];
         const requiredRam = ns.getScriptRam(script, ns.getHostname());
         const maxRam = ns.getServerMaxRam(target);
