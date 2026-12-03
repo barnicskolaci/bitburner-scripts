@@ -71,26 +71,39 @@ export async function openCasinoGame(click, findRequiredElement, gameButtonText,
 
  
 // Optional unfocused gym training. The short-lived worker isolates Singularity RAM.
-export const casinoGymStats = ["strength", "defense", "dexterity", "agility"];
+export const casinoGymStats = ["str", "def", "dex", "agi"];
+const casinoGymLabels = {str:"Strength", def:"Defence", dex:"Dexterity", agi:"Agility"};
+const casinoGymLegacyStats = {strength:"str", defense:"def", dexterity:"dex", agility:"agi"};
 export const casinoGymWinInterval = 3;
 const casinoGymStateFile = "casino-gym-state.txt";
 const casinoGymWorkerFile = "/Temp/casino-gym-worker.js";
 const casinoGymMinimumCash = 1e6;
+// Split start and stop so neither worker pays for the other's Singularity API.
 const casinoGymWorkerSource = `export async function main(ns) {
-    const [resultFile, stat, previous] = ns.args;
-    let ok = false;
+    const [resultFile, stat] = ns.args;
+    let ok = false, reason = "";
     try {
         const work = ns.singularity.getCurrentWork();
         const atGym = work?.type === "CLASS" && work.location === "Snap Fitness Gym";
-        if (stat === "stop") {
-            ok = !atGym || String(work.classType).toLowerCase() !== previous ||
-                ns.singularity.stopAction();
-        } else if (work?.type !== "GRAFTING") {
-            ok = atGym && String(work.classType).toLowerCase() === stat ||
+        if (work?.type === "GRAFTING") reason = "grafting active";
+        else {
+            ok = atGym && work.classType === stat ||
                 ns.singularity.gymWorkout("Snap Fitness Gym", stat, false);
+            if (!ok) reason = "gymWorkout returned false";
         }
-    } catch {}
-    ns.write(resultFile, JSON.stringify({ok: !!ok}), "w");
+    } catch (error) { reason = String(error); }
+    ns.write(resultFile, JSON.stringify({ok: !!ok, reason}), "w");
+}`;
+const casinoGymStopWorkerSource = `export async function main(ns) {
+    const [resultFile, stat, previous] = ns.args;
+    let ok = false, reason = "";
+    try {
+        const work = ns.singularity.getCurrentWork();
+        const atGym = work?.type === "CLASS" && work.location === "Snap Fitness Gym";
+        ok = !atGym || work.classType !== previous || ns.singularity.stopAction();
+        if (!ok) reason = "stopAction returned false";
+    } catch (error) { reason = String(error); }
+    ns.write(resultFile, JSON.stringify({ok: !!ok, reason}), "w");
 }`;
 
 export function casinoGymStatForWins(wins) {
@@ -109,29 +122,37 @@ export function createCasinoGymRotation(ns, enabled = true) {
         const state = {
             nodeStart: reset.lastNodeReset, augStart: reset.lastAugReset,
             wins: sameCycle && Number.isSafeInteger(old.wins) && old.wins >= 0 ? old.wins : 0,
-            active: sameCycle && casinoGymStats.includes(old.active) ? old.active : null
+            active: sameCycle ? (casinoGymStats.includes(old.active) ? old.active : casinoGymLegacyStats[old.active] || null) : null
         };
-        let applied = null, attempted = "", attemptedAt = 0, warned = false;
+        let applied = null, attempted = "", attemptedAt = 0, lastWarning = "", lastWarningAt = 0, workerReason = "";
         const persist = () => ns.write(casinoGymStateFile, JSON.stringify(state), "w");
-        const warn = () => {
-            if (!warned) ns.print("INFO: Optional casino gym worker unavailable; continuing casino normally.");
-            warned = true;
+        const warn = (reason = workerReason || "unknown error") => {
+            if (reason !== lastWarning || Date.now() - lastWarningAt >= 60000) {
+                ns.print("WARN: Casino gym skipped: " + reason + ". Casino continues normally.");
+                lastWarning = reason; lastWarningAt = Date.now();
+            }
         };
         async function runWorker(stat) {
             const resultFile = "/Temp/casino-gym-result-" + ns.pid + ".txt";
-            if (ns.read(casinoGymWorkerFile) !== casinoGymWorkerSource)
-                ns.write(casinoGymWorkerFile, casinoGymWorkerSource, "w");
+            const source = stat === "stop" ? casinoGymStopWorkerSource : casinoGymWorkerSource;
+            const file = stat === "stop" ? "/Temp/casino-gym-stop-worker.js" : casinoGymWorkerFile;
+            if (ns.read(file) !== source) ns.write(file, source, "w");
             ns.write(resultFile, "", "w");
-            const pid = ns.run(casinoGymWorkerFile, {threads:1, temporary:true}, resultFile, stat, state.active || "");
-            if (!pid) return false;
+            workerReason = "";
+            const pid = ns.run(file, {threads:1, temporary:true}, resultFile, stat, state.active || "");
+            if (!pid) { workerReason = "worker launch failed (check free RAM)"; return false; }
             for (let i = 0; i < 20; i++) {
                 if (!ns.ps().some(p => p.pid === pid)) {
-                    try { return JSON.parse(ns.read(resultFile))?.ok === true; }
-                    catch { return false; }
+                    try {
+                        const result = JSON.parse(ns.read(resultFile));
+                        workerReason = result?.reason || (result?.ok ? "" : "worker returned no success");
+                        return result?.ok === true;
+                    } catch { workerReason = "worker exited without a result"; return false; }
                 }
                 await ns.sleep(25);
             }
             ns.kill(pid);
+            workerReason = "worker timed out";
             return false;
         }
         async function sync() {
@@ -147,8 +168,8 @@ export function createCasinoGymRotation(ns, enabled = true) {
                 if (!await runWorker(key)) { warn(); return; }
                 state.active = desired; applied = desired;
                 persist();
-                if (desired) ns.print("INFO: Casino gym training " + desired + " (" + state.wins + " confirmed wins).");
-            } catch { warn(); }
+                if (desired) ns.print("INFO: Casino gym training " + casinoGymLabels[desired] + " (" + state.wins + " confirmed wins).");
+            } catch (error) { warn(String(error)); }
         }
         return {
             sync,
