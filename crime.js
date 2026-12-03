@@ -1,31 +1,31 @@
-import { instanceCount, getNsDataThroughFile, formatDuration, formatNumberShort, tail } from './helpers.js'
-import { crimeForKillsKarmaStats } from './work-for-factions.js'
-
-const crimes = ["Shoplift", "Rob Store", "Mug", "Larceny", "Deal Drugs", "Bond Forgery", "Traffick Arms", "Homicide", "Grand Theft Auto", "Kidnap", "Assassination", "Heist"]
+import { instanceCount, getNsDataThroughFile, formatDuration, formatNumberShort, tail } from './helpers.js';
+import { crimeForKillsKarmaStats } from './work-for-factions.js';
+const crimes = ["Shoplift", "Rob Store", "Mug", "Larceny", "Deal Drugs", "Bond Forgery", "Traffick Arms", "Homicide", "Grand Theft Auto", "Kidnap", "Assassination", "Heist"];
 const argFastCrimesOnly = "--fast-crimes-only";
 export function autocomplete() { return crimes.concat(argFastCrimesOnly); }
-
 /** @param {NS} ns **/
 export async function main(ns) {
-    if (await instanceCount(ns) > 1) return; // Prevent multiple instances of this script from being started, even with different args.
+    if (await instanceCount(ns) > 1)
+        return; // Prevent multiple instances of this script from being started, even with different args.
     ns.disableLog('sleep');
     let crime = ns.args.length == 0 ? undefined : ns.args.join(" "); // Need to join in case the crime has a space in it - it will be treated as two args
     tail(ns);
     try {
         if (!crime || ns.args.includes(argFastCrimesOnly)) // More sophisticated auto-scaling crime logic
-        try {
-            await crimeForKillsKarmaStats(ns, 0, 0, Number.MAX_SAFE_INTEGER, ns.args.includes(argFastCrimesOnly));
-        } catch (error) {
-            ns.print(`Auto crime selection failed, falling back to Mug: ${String(error)}`);
-            await legacyAutoCrime(ns, "Mug");
-        }
+            try {
+                await crimeForKillsKarmaStats(ns, 0, 0, Number.MAX_SAFE_INTEGER, ns.args.includes(argFastCrimesOnly));
+            }
+            catch (error) {
+                ns.print(`Auto crime selection failed, falling back to Mug: ${String(error)}`);
+                await legacyAutoCrime(ns, "Mug");
+            }
         else // Simple crime loop for the specified crime
             await legacyAutoCrime(ns, crime);
-    } catch (error) {
+    }
+    catch (error) {
         ns.tprint(`crime.js: Unable to automate crimes right now: ${String(error)}`);
     }
 }
-
 /** @param {NS} ns **/
 async function legacyAutoCrime(ns, crime = "Mug") {
     let interval = 100;
