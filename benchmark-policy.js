@@ -13,14 +13,21 @@ export function getActiveBenchmarkFile(ns) {
     return benchmarkSegmentPattern.test(persistent) ? persistent : null;
 }
 
-// Matches Bitburner 3.0.1's FileUtils.downloadContentAsFile implementation.
-// Request only; the browser/client controls the destination and may block automatic downloads.
+// Steam/Electron 3.0.1 opens a native Save As dialog for anchor downloads.
+// The exposed electronBridge provides no silent arbitrary-file export.
+// Never request a desktop/file-protocol download. On the web, opt in only
+// after configuring the browser to save without asking.
 function requestBenchmarkDownload(ns, file) {
     try {
         if (!benchmarkSegmentPattern.test(file)) return false;
+        const win = eval("window");
+        const protocol = win.location?.protocol;
+        if (win.electronBridge || /\bElectron\//i.test(win.navigator?.userAgent || "") ||
+            (protocol !== "https:" && protocol !== "http:")) return false;
+        if (ns.read("benchmark-auto-download.txt").trim().toLowerCase() !== "enabled") return false;
         const content = ns.read(file);
         if (!content) return false;
-        const win = eval("window"), doc = eval("document");
+        const doc = eval("document");
         const url = win.URL.createObjectURL(new win.Blob([content], {type:"text/plain"}));
         try {
             const anchor = doc.createElement("a");
