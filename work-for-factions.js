@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { readSleeveFunding } from './infrastructure-policy.js';
-import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
+import { readDemand, recordDemand, chooseRewardLocation, inspectionPauseRemaining } from './infiltration-reward-policy.js';
 import { infiltrationCombatFloor, chooseCombatInvestment, balancedCombatTargets, backgroundCombatStopReason, boundedBackgroundCombatEnabled } from './progression-investment-policy.js';
 import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
@@ -608,6 +608,7 @@ let lastMainLoopMessage = "";
 
 /** @param {NS} ns */
 async function mainLoop(ns) {
+    if(inspectionPauseRemaining()>0){await ns.sleep(Math.min(5000,inspectionPauseRemaining()));return;}
     if (!breakToMainLoop() && !lastLoopHadDeferredInvite) scope++; // Increase scope only after a clean no-work pass.
     lastLoopHadDeferredInvite = false;
     loopHadDeferredInvite = false;
@@ -2672,6 +2673,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                 await ensureBackgroundWeakestCombatTraining(ns, `${factionName} infiltration`);
         }
         const infiltrationResult = await runInfiltrationRunner(ns, bestLocation.location.city, bestLocation.location.name, factionName, false, false, bestLocation);
+        if(infiltrationResult.reason==='manual-inspection-pause')return false;
         recordObservedInfiltrationRunTime(bestLocation, infiltrationResult);
         await healAfterInfiltrationIfNeeded(ns, `${bestLocation.location.name} -> ${factionName}`);
         if (infiltrationResult.reason==="market-recovery"){stickyInfiltrationTarget="";continue;}
@@ -3292,6 +3294,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         }
         if(marketPlan.nextReward<=0)return {success:false,reason:"market-recovery",launched:false};
     }
+    if(inspectionPauseRemaining()>0){await ns.sleep(Math.min(5000,inspectionPauseRemaining()));return {success:false,reason:'manual-inspection-pause',launched:false};}
     const attemptStarted = Date.now();
     const recordAttempt = (result, launched = false) => {
         try {
