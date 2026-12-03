@@ -101,6 +101,8 @@ You may find it useful to set up one or more aliases with the default options yo
 - `alias git-pull="run git-pull.js"`
   - Makes auto-updating just a little easier.
 - `alias start="run autopilot.js"`
+- `alias refresh="home; run refresh.js"`
+  - Stops automation, updates from GitHub, then starts autopilot with its previous arguments. The first time, download `refresh.js` with `wget https://raw.githubusercontent.com/barnicskolaci/bitburner-scripts/main/refresh.js refresh.js` on home. Refresh preserves local script configuration and runtime state, and refuses to restart after a failed download. Pass explicit autopilot arguments to override the saved ones.
 - `alias stop="home; kill autopilot.js ; kill daemon.js ; run kill-all-scripts.js"`
   - Quick way to start/stop the system. I personally now use `auto` instead of `start` for this alias (auto => autopilot.js).
 - `alias sscan="home; run scan.js"`
