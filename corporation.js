@@ -17,7 +17,7 @@ const _ = globalThis._; // lodash
 /** @typedef {import('./index.js').CorporationInfo} CorporationInfo */
 
 // Global constants
-const version = '2026-12-03-bn3-focused-growth.3';
+const version = '2026-12-03-bn3-focused-growth.4';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -425,7 +425,7 @@ function focusedStatus(ns,round,core,blockers,decision){
         raisingCapital:decision.settle?1:0,blockers,reason:decision.reason,offer:myCorporation.public?null:ns.corporation.getInvestmentOffer().funds,
         funds:myCorporation.funds,profit:myCorporation.revenue-myCorporation.expenses,public:myCorporation.public,
         divisions:focusedIndustries.map(name=>{const d=core[name];return d?{name,division:d.name,cities:d.cities.length,
-            research:d.researchPoints,products:d.products.map(p=>({name:p,progress:tryGetProduct(ns,d.name,p,getDivisionProductCity(d))?.developmentProgress??null})),
+            research:d.researchPoints,headquarters:ns.corporation.getOffice(d.name,getDivisionProductCity(d)).size,products:d.products.map(p=>({name:p,progress:tryGetProduct(ns,d.name,p,getDivisionProductCity(d))?.developmentProgress??null})),
             profit:d.lastCycleRevenue-d.lastCycleExpenses}:null;}).filter(Boolean)};
     ns.write("/Temp/corporation-funding-status.txt",JSON.stringify(snap),"w");
 }
@@ -516,8 +516,7 @@ async function manageFocusedBn3(ns){
     let hqRecovery=false;
     if(myCorporation.public&&core.Tobacco){
         const d=core.Tobacco,city=getDivisionProductCity(d);
-        if(d.cities.includes(city)&&corp.hasWarehouse(d.name,city)&&d.products.length>0&&
-            !d.products.some(p=>tryGetProduct(ns,d.name,p,city)?.developmentProgress>=100)){
+        if(d.cities.includes(city)&&corp.hasWarehouse(d.name,city)){
             const office=corp.getOffice(d.name,city);
             hqRecovery=office.size<12;
             if(hqRecovery){
@@ -632,7 +631,7 @@ async function manageFocusedBn3(ns){
             if(corp.getDivision(d.name).researchPoints>=2*cost)for(const k of plan)corp.research(d.name,k);
         }
         const products=d.products.map(p=>tryGetProduct(ns,d.name,p,city)).filter(Boolean);
-        if(!settling&&corp.hasWarehouse(d.name,city)&&corp.getOffice(d.name,city).numEmployees>0&&products.length===d.products.length&&!products.some(p=>p.developmentProgress<100)){
+        if(!settling&&(!hqRecovery||products.length===0)&&corp.hasWarehouse(d.name,city)&&corp.getOffice(d.name,city).numEmployees>0&&products.length===d.products.length&&!products.some(p=>p.developmentProgress<100)){
             const cost=Math.max(minimumProductInvestment,corp.getCorporation().funds*.02);
             if(cost<=remaining&&cost<=corp.getCorporation().funds-reserve){
                 if(d.products.length>=getMaxProducts(ns,d.name)){
