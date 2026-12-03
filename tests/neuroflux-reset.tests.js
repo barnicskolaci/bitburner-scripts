@@ -9,6 +9,18 @@ const baseline = {
 };
 
 const evaluate = overrides => policy.evaluateNeuroFluxReset({ ...baseline, ...overrides });
+assert.deepEqual(policy.inferNeuroFluxLevels(500 * 1.14 ** 4 * 1.5, 1.5,
+    ['NeuroFlux Governor'], ['NeuroFlux Governor', 'NeuroFlux Governor', 'NeuroFlux Governor']),
+    { installed: 2, queued: 2 });
+assert.deepEqual(policy.inferNeuroFluxLevels(500 * 1.14 ** 4.2, 1.5, [], []), { installed: null, queued: 0 });
+assert.equal(policy.countQueuedNeuroFlux(['NeuroFlux Governor'], ['NeuroFlux Governor', 'NeuroFlux Governor', 'NeuroFlux Governor']), 2);
+assert.ok(Math.abs(policy.queuedAugmentationPriceMultiplier(2) - 1.786) < 1e-12);
+assert.equal(Number.isNaN(policy.queuedAugmentationPriceMultiplier(4)), true);
+assert.equal(policy.isNeuroFluxLeftoverPolicy(5), true);
+assert.equal(policy.isNeuroFluxLeftoverPolicy(10), false);
+assert.equal(policy.meetsInstallCount({ leftoverOnly: true, unique: 2, total: 20, uniqueThreshold: 3, totalThreshold: 10 }), false);
+assert.equal(policy.meetsInstallCount({ leftoverOnly: false, unique: 2, total: 10, uniqueThreshold: 3, totalThreshold: 10 }), true);
+
 assert.equal(evaluate().install, true, 'an affordable batch pays back before the planning horizon');
 assert.equal(evaluate().minimumLevels, 16, 'minimum comes from recovery and multiplier gain');
 assert.equal(evaluate({ budget: 1e6 }).install, false, 'one cheap level does not cover recovery');
@@ -97,4 +109,4 @@ assert.deepEqual(await runAscend({ settled: false }),
 assert.deepEqual(await runAscend({ failAfter: 1 }),
     { bought: 1, installs: 0, launched: ['spend-hacknet-hashes.js', 'autopilot.js'] }, 'partial purchase does not pay back');
 assert.equal((await runAscend({ queued: 2, cash: 0 })).installs, 1, 'same-cycle committed queue can be installed');
-console.log('19 NeuroFlux reset policy and handoff checks passed');
+console.log('NeuroFlux reset, queue, and handoff checks passed');
