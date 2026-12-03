@@ -3,6 +3,8 @@ import {
     formatMoney, formatNumberShort, formatDuration
 } from './helpers.js'
 
+import { bn3GangBudget } from './victory-policy.js';
+
 // Global config
 const updateInterval = 200; // We can improve our timing by updating more often than gang stats do (which is every 2 seconds for stats, every 20 seconds for territory)
 const wantedPenaltyThreshold = 0.0001; // Don't let the wanted penalty get worse than this
@@ -504,6 +506,14 @@ async function tryUpgradeMembers(ns, dictMembers) {
             budget /= 100;
             augBudget /= 100;
         }
+    }
+    if(resetInfo.currentNode===3){
+        // Both gang spending categories share a cumulative income-based ceiling.
+        let sources=null;
+        try{sources=await getNsDataThroughFile(ns,'ns.getMoneySources().sinceInstall','/Temp/gang-income-budget.txt',[],false,1,50,true);}catch{}
+        const remaining=bn3GangBudget(sources,Math.max(0,homeMoney));
+        augBudget=Math.min(augBudget,remaining);
+        budget=Math.min(budget,remaining*.25);
     }
     // Find out what outstanding equipment can be bought within our budget
     for (const equip of equipments) {
