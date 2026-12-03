@@ -34,7 +34,7 @@ interface SavedProgress {
 declare global {
   interface Window {
     autoInfFarmOwner?: boolean;
-    tmrAutoInf?: number;
+    tmrAutoInf?: ReturnType<typeof setInterval>;
     __infiltrationSweepPid?: number;
     __infFarmKeyShim?: { restore?: () => void };
   }
@@ -213,7 +213,7 @@ export async function main(ns: NS): Promise<void> {
     if (!ownsSolver) return;
     // This cleanup matches the cached-factions / performancefix solver.
     if (wnd.tmrAutoInf !== undefined) {
-      wnd.clearInterval(wnd.tmrAutoInf);
+      clearInterval(wnd.tmrAutoInf);
       delete wnd.tmrAutoInf;
     }
     try { doc.__infFarmKeyShim?.restore?.(); } catch (_) {}

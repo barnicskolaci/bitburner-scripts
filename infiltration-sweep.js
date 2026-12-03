@@ -165,7 +165,7 @@ export async function main(ns) {
             return;
         // This cleanup matches the cached-factions / performancefix solver.
         if (wnd.tmrAutoInf !== undefined) {
-            wnd.clearInterval(wnd.tmrAutoInf);
+            clearInterval(wnd.tmrAutoInf);
             delete wnd.tmrAutoInf;
         }
         try {
