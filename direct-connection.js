@@ -5,10 +5,10 @@ function hasOnChange(value) {
     return typeof value === 'object' && value !== null && 'onChange' in value && typeof value.onChange === 'function';
 }
 export async function main(ns) {
-    // Three steps in this process. 
-    // 1.Map the servers in levels, stored in a matrix, with each server object containing a pointer to the previous level server its connected to. 
-    // 2. Then navigate the matrix to build out all the required aliases. 
-    // 3. Finally, run the alias command. 
+    // Three steps in this process.
+    // 1.Map the servers in levels, stored in a matrix, with each server object containing a pointer to the previous level server its connected to.
+    // 2. Then navigate the matrix to build out all the required aliases.
+    // 3. Finally, run the alias command.
     // The steps are marked by the three main functions at the end.
     // Work around the RAM cost of document
     const doc = eval('document');
@@ -34,7 +34,7 @@ export async function main(ns) {
     // Holds terminal command for building the alias
     let aliasString = '';
     const serverMatrix = [];
-    // Home node must be backdoored elsewise the direct connections won't work	
+    // Home node must be backdoored elsewise the direct connections won't work
     const homeNode = 'home';
     // Quick object to check for duplicates as the network is mapped
     const isInServerMatrix = {
