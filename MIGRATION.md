@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 62 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 63 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -91,6 +91,8 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `worker.ts` | Complete | Strict typecheck/build passed; two checks cover blocked-RAM recovery, cache opening order, and phishing loop entry against baseline and generated JavaScript; all 60 regression suites and build/runner checks passed |
 | `grep.ts` | Complete | Strict typecheck/build passed; six checks cover usage, named-file and all-file search output, missing files, and autocomplete against baseline and generated JavaScript; all 61 regression suites and build/runner checks passed |
 | `home-share.ts` | Complete | Strict typecheck/build passed; three checks cover home-only admission, duplicate prevention, generated worker content, and RAM-sized launch against baseline and generated JavaScript; all 62 regression suites and build/runner checks passed |
+| `corporation-options.ts` | Complete | Strict typecheck/build passed; preserved the shared corporation flag defaults as a typed tuple schema used by both the launcher and manager |
+| `run-corporation.ts` | Complete | Strict typecheck/build passed; three checks cover capacity filtering, unaffordable first-corporation guard, remote launch, argument forwarding, and tail suppression against baseline and generated JavaScript; all 63 regression suites and build/runner checks passed |
 
 ## Remaining modules
 
@@ -110,6 +112,8 @@ The migrated `darknet-worker.ts` preserves solver selection, password attempt or
 The migrated `grep.ts` preserves one-argument all-file search, named-file search, output formatting, and autocomplete behavior. Six characterization checks passed against both the original and generated script.
 
 The migrated `home-share.ts` preserves the home-only and duplicate-instance guards, temporary `share-home-worker.js` contents, reserve and growth thresholds, and worker sizing. Three focused checks passed against both the original and generated script; in-game RAM impact remains unmeasured.
+
+The migrated `run-corporation.ts` preserves server capacity ranking, preflight status checks, the $150b self-funding guard, dependency copies, arguments, launch behavior, and tail-window option. The shared `corporation-options.ts` schema preserves the existing defaults. Three focused checks passed against baseline and generated JavaScript; no live RAM comparison has been made.
 
 ## How to continue
 

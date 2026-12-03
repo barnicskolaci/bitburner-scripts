@@ -1,8 +1,5 @@
 import { argsSchema } from './corporation-options.js';
 import { disableLogs, formatMoney, formatRam, scanAllServers } from './helpers.js';
-
-/** @typedef {import('./index.js').NS} NS*/
-
 /**
  * Try to find a place to run our corporation script, copy it out there, and start it up.
  * @param {NS} ns
@@ -12,20 +9,18 @@ export async function main(ns) {
     ns.print(`run-corporation.js version ${version}`);
     const options = ns.flags(argsSchema);
     disableLogs(ns, ['getServerMaxRam', 'getServerUsedRam', 'scp', 'exec', 'write', 'read', 'sleep', 'ps']);
-	const scriptName = 'corporation.js';
-	const scriptDependencies = ['helpers.js', 'corporation-options.js'];
+    const scriptName = 'corporation.js';
+    const scriptDependencies = ['helpers.js', 'corporation-options.js'];
     const scriptSize = ns.getScriptRam(scriptName, 'home');
-	
     // Get a list of all the servers, and see if any of them can handle our script.
     let servers = scanAllServers(ns);
     servers = servers.filter((hostname) => !isFlaggedForDeletion(ns, hostname));
     servers = servers.filter((hostname) => ns.getServerMaxRam(hostname) >= scriptSize)
         .sort((a, b) => getFreeRam(ns, b) - getFreeRam(ns, a));
-
     if (servers.length > 0) {
         for (const hostname of servers) {
-			let freeRam = getFreeRam(ns, hostname);
-			if (freeRam > scriptSize) {
+            let freeRam = getFreeRam(ns, hostname);
+            if (freeRam > scriptSize) {
                 const status = await getCorporationStartupStatus(ns, hostname);
                 if (status && !status.hasCorporation && status.currentNode !== 3 && status.playerMoney + status.stockValue < 150e9) {
                     ns.tprint(`No corporation exists and self-funding is not affordable. Need ${formatMoney(150e9)}, ` +
@@ -37,21 +32,21 @@ export async function main(ns) {
                     await ns.scp(scriptName, hostname);
                     await ns.scp(scriptDependencies, hostname);
                 }
-				let pid = ns.exec(scriptName, hostname, 1, ...ns.args);
+                let pid = ns.exec(scriptName, hostname, 1, ...ns.args);
                 if (!pid) {
                     ns.tprint(`ERROR: Failed to launch '${scriptName}' on '${hostname}' despite ${formatRam(freeRam)} free RAM.`);
                     continue;
                 }
-				if (!options['no-tail-windows'])
-					ns.ui.openTail(pid);
-				ns.exit();
-			}
-		}
-    } else {
+                if (!options['no-tail-windows'])
+                    ns.ui.openTail(pid);
+                ns.exit();
+            }
+        }
+    }
+    else {
         ns.tprint(`No servers that can possibly run '${scriptName}' (${formatRam(scriptSize)}).`);
     }
 }
-
 async function getCorporationStartupStatus(ns, hostname) {
     const statusFile = `/Temp/corporation-startup-status-${ns.pid}.txt`;
     const helperFile = `${statusFile}.js`;
@@ -97,7 +92,9 @@ async function getCorporationStartupStatus(ns, hostname) {
         await ns.scp(statusFile, 'home', hostname);
     const raw = ns.read(statusFile);
     if (raw && raw !== '<pending>') {
-        try { return JSON.parse(raw); }
+        try {
+            return JSON.parse(raw);
+        }
         catch (e) {
             ns.print(`WARNING: Could not parse corporation startup preflight result: ${raw}`);
             return null;
@@ -106,16 +103,13 @@ async function getCorporationStartupStatus(ns, hostname) {
     ns.print(`WARNING: Corporation startup preflight timed out on '${hostname}'. Falling back to 'corporation.js' startup checks.`);
     return null;
 }
-
 function getFreeRam(ns, hostname) {
     return ns.getServerMaxRam(hostname) - ns.getServerUsedRam(hostname);
 }
-
 function isFlaggedForDeletion(ns, hostname) {
     return hostname != 'home' && ns.fileExists('/Flags/deleting.txt', hostname);
 }
-
-export function autocomplete(data, _) {
+export function autocomplete(data, _args) {
     data.flags(argsSchema);
     return [];
 }
