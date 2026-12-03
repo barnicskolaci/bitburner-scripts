@@ -201,7 +201,11 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
         cost:o.cost,extraIncome:.5*o.production*(hashServers?250000:1),delaySeconds:15}).allow):offers;
     const choice=cheap??((options['cash-only']||(cashFraction>0&&incomeCap<=0))?null:
         chooseHacknetInvestment({offers:eligibleOffers,cash:sleeveGoal?player.money:player.money-reserve,cap:maxSpend,hashServers,horizonSeconds:horizon,incomeCap}));
-    if(!choice){setStatus(ns,incomeCap>0?"No productive Hacknet upgrade fits income cap and protected cash.":"No affordable Hacknet investment meets calibrated payback.");return false;}
+    if(!choice){
+        const best=offers.filter(o=>Number.isFinite(o.cost)&&o.cost>0&&o.production>0).map(o=>({...o,payoffSeconds:o.cost/(o.production*(hashServers?250000:1))})).sort((a,b)=>a.payoffSeconds-b.payoffSeconds)[0];
+        writeBenchmark(ns,{event:"hacknet_roi_deferred",nodes:ns.hacknet.numNodes(),production:Array.from({length:ns.hacknet.numNodes()},(_,i)=>ns.hacknet.getNodeStats(i).production).reduce((a,b)=>a+b,0),
+            best:best??null,horizonSeconds:horizon,incomeCap,reserve,cash:player.money,hashServers},"hacknet-upgrade-manager",reset);
+        setStatus(ns,incomeCap>0?"No productive Hacknet upgrade fits income cap and protected cash.":"No affordable Hacknet investment meets calibrated payback.");return false;}
     const {kind,i,cost}=choice;
     if(cheap&&!cashFractionPurchase({cost,cash:ns.getPlayer().money,fraction:cashFraction,reserve,sleeveGoal:readSleeveFunding(ns)}).allow)return false;
     const success=kind==="new"?ns.hacknet.purchaseNode()!==-1:
