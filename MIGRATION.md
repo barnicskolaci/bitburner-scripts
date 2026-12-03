@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 81 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 82 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -110,6 +110,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `graft-manager.ts` | Complete | Strict typecheck/build passed; help output and duplicate-instance admission check pass; graft selection, travel, and live game behavior remain unverified |
 | `crime.ts` | Complete | Strict typecheck/build passed; autocomplete and named-crime helper arguments, wait timing, and failure reporting pass focused regression checks |
 | `casino.ts` | Complete | Strict typecheck/build passed; blackjack and roulette routing, roulette argument filtering, autocomplete, and unsupported-game output pass focused checks |
+| `direct-connection.ts` | Complete | Strict typecheck/build passed; graph path logging and terminal event handoff pass a DOM/network characterization check; live terminal UI remains unverified |
 
 ## Remaining modules
 
@@ -164,7 +165,8 @@ The migrated `hud.ts` preserves the custom React tail layout, two-second refresh
 
 ## Known blockers and behavioral differences
 
-- `faction-manager.js` remains JavaScript. A sidecar migration attempt exposed 824 strict TypeScript diagnostics across implicit parameter types, unmodeled manager state, helper return shapes, and checked array/index access. The incomplete sidecar was removed without weakening compiler settings; the existing JavaScript stays deployable. `tests/faction-manager.tests.js` now characterizes duplicate-instance admission and invalid purchase-profile exits. A safe complete typing plan still needs explicit domain types and broader purchase/reset characterization before replacing the manager.
+- `faction-manager.js` remains JavaScript. Two sidecar attempts exposed 824 diagnostics initially and 793 after importing the pinned `NS` type, across implicit function parameters, unmodeled manager state, helper return shapes, and checked array/index access. Both incomplete sidecars were removed without weakening compiler settings; the existing JavaScript stays deployable. `tests/faction-manager.tests.js` now characterizes duplicate-instance admission and invalid purchase-profile exits. A safe complete typing plan still needs explicit domain types and broader purchase/reset characterization before replacing the manager.
+- `direct-connection.js` seeds its visited-server map with `home` but does not mark first-layer neighbors as visited. When a later path reconnects to one of those neighbors, it emits duplicate aliases/messages. The migration preserves this current output; correct the traversal separately with dedicated behavior-change tests.
 - An existing failure-log call in `ascend.js` passes the string `'true'` as a toast style when `stockmaster.js --liquidate` cannot start. The migration preserves that call; changing the invalid style is a separate behavior fix. Live in-game behavior remains unverified for this migration branch.
 - `money-infiltration.js` reads `.success` from the boolean returned by `runMoneyInfiltrationOnce()`. The migration preserves the existing `undefined` run-once return and retry-interval behavior; this should be corrected in a separate behavior change with dedicated tests.
 - `run-command.js` uses loose array/boolean coercion when selecting the first argument, so a single numeric `0` reaches `.trim()` as a number and throws. The migration preserves this legacy error; correcting argument handling belongs in a separate behavior change.
