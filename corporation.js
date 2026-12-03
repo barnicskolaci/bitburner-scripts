@@ -17,7 +17,7 @@ const _ = globalThis._; // lodash
 /** @typedef {import('./index.js').CorporationInfo} CorporationInfo */
 
 // Global constants
-const version = '2026-12-03-bn3-focused-growth.2';
+const version = '2026-12-03-bn3-focused-growth.3';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -510,7 +510,25 @@ async function manageFocusedBn3(ns){
         if(corp.goPublic(options["issue-shares"])){corp.issueDividends(.1);log(ns,"SUCCESS: BN3 completed private funding; now public with 10% dividends.");return;}
     }
     const settling=!myCorporation.public&&round<=4&&decision.settle&&options["can-accept-funding"];
-    if(!settling){
+    // A public corporation with an unfinished first product and a tiny HQ needs
+    // to bank revenue for incremental seats, not repeatedly spend every spare
+    // dollar on boosts or other cities. Preserve existing production and wellness.
+    let hqRecovery=false;
+    if(myCorporation.public&&core.Tobacco){
+        const d=core.Tobacco,city=getDivisionProductCity(d);
+        if(d.cities.includes(city)&&corp.hasWarehouse(d.name,city)&&d.products.length>0&&
+            !d.products.some(p=>tryGetProduct(ns,d.name,p,city)?.developmentProgress>=100)){
+            const office=corp.getOffice(d.name,city);
+            hqRecovery=office.size<12;
+            if(hqRecovery){
+                const seats=Math.min(3,12-office.size);
+                for(let n=seats;n>=1;n--){
+                    if(spend(corp.getOfficeSizeUpgradeCost(d.name,city,n),()=>corp.upgradeOfficeSize(d.name,city,n)))break;
+                }
+            }
+        }
+    }
+    if(!settling&&!hqRecovery){
         // Only add the next required core industry; never sell existing divisions.
         for(const name of required){
             if(core[name]||options["no-expansion"]||myCorporation.divisions.length>=getCorporationDivisionLimit())continue;
@@ -630,7 +648,7 @@ async function manageFocusedBn3(ns){
     // One bounded boost-material plan shared across all cities; buying per second
     // is scheduled against remaining funds for the next market cycle, not free debt.
     remaining=Math.min(remaining,Math.max(0,corp.getCorporation().funds-reserve));
-    let boostBudget=settling?0:Math.max(0,Math.min(remaining*.25,corp.getCorporation().funds*.08));
+    let boostBudget=settling||hqRecovery?0:Math.max(0,Math.min(remaining*.25,corp.getCorporation().funds*.08));
     const cycleSeconds=constants.secondsPerMarketCycle||10;
     for(const d of getCorpDivisions(ns)){
         const name=getDivisionIndustryName(d),managed=required.includes(name),industry=getIndustry(d);
