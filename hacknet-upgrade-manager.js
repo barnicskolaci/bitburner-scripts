@@ -230,6 +230,7 @@ export function chooseCheapBn3Hacknet(offers,budget,hashServers=false){
         .sort((a,b)=>a.payoffSeconds-b.payoffSeconds||a.cost-b.cost)[0]??null;
 }
 async function runCheapBn3Hacknet(ns,options){
+    let remainingSpend=Math.max(0,Number(options["max-spend"])||0);
     do{
         const reset=ns.getResetInfo(),p=ns.getPlayer(),now=Date.now();
         const read=f=>{try{return JSON.parse(ns.read(f)||"null");}catch{return null;}};
@@ -239,7 +240,7 @@ async function runCheapBn3Hacknet(ns,options){
         const reserve=progressionReserve({existing:Math.max(0,Number(options.reserve)||0,Number(ns.read("reserve.txt"))||0),
             install,goal:read(infrastructureGoalFile),reset,now});
         // One small batch per invocation; never buy merely because income was earned.
-        const cap=Math.min(Number(options["max-spend"]),Math.max(0,p.money-reserve)*.005);
+        const cap=Math.min(remainingSpend,Math.max(0,p.money-reserve)*.005);
         const hashServers=ns.hacknet.numNodes()>0?ns.hacknet.hashCapacity()>0:options["hash-servers"];
         const mult=p.mults.hacknet_node_money*Number(options["node-money-multiplier"]);
         const rate=x=>hacknetProduction(x,hashServers,mult);
@@ -267,6 +268,7 @@ async function runCheapBn3Hacknet(ns,options){
         writeBenchmark(ns,{event:"hacknet_bn3_batch",purchases,spent,addedIncome,lastPayoff,horizonSeconds:3600,
             budget:cap,reserve,nodes:ns.hacknet.numNodes(),hashServers},"hacknet-upgrade-manager",reset);
         if(purchases)setStatus(ns,"BN3 Hacknet: "+purchases+" cheap upgrades, "+formatMoney(spent)+", all <= 1h payback.");
-        if(options.continuous)await ns.sleep(Math.max(60000,Number(options.interval)||0));
-    }while(options.continuous);
+        remainingSpend=Math.max(0,remainingSpend-spent);
+        if(options.continuous&&remainingSpend>0)await ns.sleep(Math.max(60000,Number(options.interval)||0));
+    }while(options.continuous&&remainingSpend>0);
 }
