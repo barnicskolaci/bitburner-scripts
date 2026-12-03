@@ -1,18 +1,14 @@
 /** @param {NS} ns
  * Wait until an appointed time and then execute a hack. */
 export async function main(ns) {
-    // Destructure the arguments (default values should never be used and should just provide type hints)
-    const [
-        /*args[0]*/ target = "",
-        /*args[1]*/ start_time = 0,
-        /*args[2]*/ duration = 0,
-        /*args[3]*/ description = "",
-        /*args[4]*/ manipulateStock = false,
-        /*args[5]*/ silentMisfires = false,
-        /*args[6]*/ loopingMode = false
-    ] = ns.args;
+    const target = String(ns.args[0] ?? "");
+    const start_time = Number(ns.args[1] ?? 0);
+    const duration = Number(ns.args[2] ?? 0);
+    const description = String(ns.args[3] ?? "");
+    const manipulateStock = Boolean(ns.args[4] ?? false);
+    const silentMisfires = Boolean(ns.args[5] ?? false);
+    const loopingMode = Boolean(ns.args[6] ?? false);
     const suppressMisfireToasts = silentMisfires || description == "FarmXP";
-
     // We may need to sleep before we start the operation to align ourselves properly with other batch cycle (HGW) operations
     let sleepDuration = start_time - Date.now();
     if (sleepDuration < 0) {
@@ -24,11 +20,10 @@ export async function main(ns) {
     const hgwOptions = {
         stock: manipulateStock,
         additionalMsec: sleepDuration
-    }
+    };
     // In looping mode, we want increase the run time to match the time-to-weaken, so that we fire once per cycle
     if (loopingMode)
-        hgwOptions.additionalMsec += duration * 3.0 // (duration * 4.0 (time-to-weaken) - duration)
-
+        hgwOptions.additionalMsec += duration * 3.0; // (duration * 4.0 (time-to-weaken) - duration)
     let firstLoop = true;
     do {
         const stolen = await ns.hack(target, hgwOptions);
