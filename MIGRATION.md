@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 52 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 53 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -80,6 +80,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `auto-backdoor.ts` | Complete | Strict typecheck/build passed; dry-run route ordering, world-daemon exclusion, and home-only guard passed against original and generated JavaScript; interactive terminal behavior remains game-unverified |
 | `Tasks/darknet-manager.ts` | Complete | Strict typecheck/build passed; TOR/program manager selection, duplicate-process admission, home RAM reserve, flags, and runtime audit marker passed against original and generated JavaScript |
 | `Tasks/backdoor-all-servers.ts` | Complete | Strict typecheck/build passed; server route order, skill/root filters, RAM reserve, child launch, and home-return flow passed against original and generated JavaScript |
+| `spend-hacknet-hashes.ts` | Complete | Strict typecheck/build passed; hash liquidation quantity, toast/startup output, and spend-option autocomplete passed against original and generated JavaScript |
 
 ## Remaining modules
 
