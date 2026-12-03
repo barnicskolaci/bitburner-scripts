@@ -41,8 +41,8 @@ export function bn3ProgressionGain(stats){
     return Math.exp(log);
 }
 export function bn3ResetValue({gain,ageMs,wealth,cost,hacking,queued}){
-    if(queued>0&&ageMs>=3600000)return {allow:true,reason:"already purchased batch; avoid stranding queued augs"};
     if(hacking>=2500||wealth>=85e9&&hacking>=2000)return {allow:false,reason:"protect Daedalus cash and hacking gate"};
+    if(queued>0&&ageMs>=3600000&&cost===0)return {allow:true,reason:"already purchased batch; avoid stranding queued augs"};
     if(ageMs<1800000||gain<1.04)return {allow:false,reason:"insufficient progression gain or cycle age"};
     const recoveryMs=Math.min(1200000,Math.max(300000,ageMs/8));
     const breakEvenMs=recoveryMs/(gain-1);
@@ -50,8 +50,18 @@ export function bn3ResetValue({gain,ageMs,wealth,cost,hacking,queued}){
     return {allow:cost<=cashLimit&&breakEvenMs<=5400000,reason:cost>cashLimit?"protect cash accumulation":"weighted gain / recovery break-even",gain,breakEvenMs,cashLimit};
 }
 export function bn3EarlyIpo({round,profit,funds,reserve,offerFunds,ownership,stableMs,backlog}){
-    const dividendPerSec=profit*.1*ownership;
+    const dividendPerSec=profit*.1*ownership; // pre-tax estimate; actual payout is lower with tribute.
     const ready=round>=3&&round<=4&&stableMs>=300000&&!backlog&&profit>0&&funds>=reserve+10e9&&
         funds>=reserve+Math.max(0,offerFunds)&&dividendPerSec>=25e6&&offerFunds<=profit*1800;
     return {ready,dividendPerSec,reason:ready?"profitable, funded, remaining offer small relative to earnings":"retain private growth capital"};
+}
+
+export function bn3AugmentationBudget(wealth){
+    return Math.max(0,Math.min(wealth*.25,wealth-5e9));
+}
+export function bn3GangBudget(sources,cash){
+    if(!sources||typeof sources!=="object"||!Number.isFinite(cash))return 0;
+    const income=Object.values(sources).reduce((sum,n)=>sum+(Number.isFinite(n)&&n>0?n:0),0);
+    const spent=Math.max(0,-(Number(sources.gang_expenses)||0));
+    return Math.max(0,Math.min(cash*.05,Math.max(income*.02,cash*.01)-spent));
 }
