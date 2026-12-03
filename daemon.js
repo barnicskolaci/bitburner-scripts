@@ -822,7 +822,7 @@ export async function main(ns) {
             else
                 args.push("--disable-cross-city-background-training");
             if (options['no-tail-windows']) args.push("--no-tail-windows");
-            if (shouldUseRushGangFactionMode() && !(bitNodeN===3&&_cachedPlayerInfo?.factions?.some(f=>["Slum Snakes","Tetrads","The Syndicate","The Dark Army","Speakers for the Dead","The Black Hand","NiteSec"].includes(f))&&playerInGang)) {
+            if (shouldUseRushGangFactionMode()) {
                 args.push("--crime-focus", "--training-stat-per-multi-threshold", 200, "--prioritize-invites");
             }
             return appendWorkTailArgs(args);
@@ -1409,6 +1409,10 @@ export async function main(ns) {
             await updateCachedServerData(ns);
             refreshHomeReservedRam(ns);
             await getPlayerInfo(ns);
+            if(bitNodeN===3&&!playerInGang&&loops%30===0&&await isPlayerInGang(ns)){
+                const worker=asynchronousHelpers.find(t=>scriptBaseName(t.name)==="work-for-factions.js");
+                if(worker){worker.isLaunched=false;allHelpersRunning=false;}
+            }
             try{maintainBn3Corporation(ns);}catch(error){ns.print('WARN: Corporation admission: '+getErrorInfo(error));}
             try{await reconcileHomeFactionShare(ns);}catch(error){ns.print("WARN: Home faction sharing: "+getErrorInfo(error));}
             if (studying && Date.now() >= focusReservedUntil)
