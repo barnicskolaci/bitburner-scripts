@@ -748,16 +748,6 @@ export async function main(ns) {
             return Math.max(0, dictSourceFiles[4] || (options['singularity-confirmed'] ? 3 : 0));
         }
 
-        async function isPlayerInGang(ns) {
-            if (playerInGang) return true;
-            if (!(2 in dictSourceFiles)) return false;
-            try {
-                return playerInGang = await getNsDataThroughFile(ns, 'ns.gang.inGang()');
-            } catch {
-                return false;
-            }
-        }
-
         async function getAutopilotStockmasterArgs() {
             if (options['force-stock-liquidate'])
                 return ["--liquidate"];
@@ -1395,6 +1385,17 @@ export async function main(ns) {
             `This is likely due to having insufficient RAM.\nArgs were: [${args}]`),
             undefined, undefined, undefined, verbose, verbose);
         return pid; // Caller is responsible for handling errors if final pid returned is 0 (indicating failure)
+    }
+
+    // Shared by startup helper admission and the ongoing orchestration loop.
+    async function isPlayerInGang(ns) {
+        if (playerInGang) return true;
+        if (!(2 in dictSourceFiles)) return false;
+        try {
+            return playerInGang = await getNsDataThroughFile(ns, 'ns.gang.inGang()');
+        } catch {
+            return false;
+        }
     }
 
     // Daemon orchestration loop. Hacking/prep/targeting is handled by hack.js.
