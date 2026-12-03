@@ -1875,7 +1875,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         writeInstallState(ns, state);
         return { status: resetStatus, install_countdown: state.installCountdown };
     }
-    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0);
+    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0 || (lateBn3 && shouldReset));
     if (companyHoldReason) {
         // Keep the selected augmentation budget reserved, but keep all normal progression running.
         state.reservedPurchase = finalTotalCost;
