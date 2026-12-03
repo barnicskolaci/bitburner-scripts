@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 70 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 71 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -100,6 +100,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `farm-intelligence.ts` | Complete | Strict typecheck/build passed; four reset-timing, invitation-guard, cleanup, temporary-launcher, and status checks pass against baseline and generated JavaScript |
 | `auto-jobs.ts` | Complete | Strict typecheck/build passed; focus guard, missing/successful navigation, one-shot exit, and highest-priority job selection checks pass against baseline and generated JavaScript; live DOM behavior remains unverified |
 | `run-command.ts` | Complete | Strict typecheck/build passed; missing-argument output and the existing numeric-argument TypeError pass against baseline and generated JavaScript |
+| `dev-console.ts` | Complete | Strict typecheck/build passed; status output, threshold tuning, test logging, and no-open checks pass against baseline and generated JavaScript; Dev page loading remains runtime-unverified |
 
 ## Remaining modules
 
@@ -135,6 +136,8 @@ The migrated `farm-intelligence.ts` preserves the 20-minute reset safety cutoff,
 The migrated `auto-jobs.ts` preserves the optional all-cities route, work-focus pause, company-page verification, job-priority ordering, application flow, travel confirmation, return-to-origin behavior, and one-shot mode. Five grouped checks pass against baseline and generated JavaScript. Live DOM behavior remains unverified.
 
 The migrated `run-command.ts` preserves the temporary-command path, silent mode, escaped-argument forwarding, and statement wrapping. A numeric first argument of `0` still triggers the existing array/boolean-coercion `TypeError`; this behavior is documented and preserved for a separate behavior-change task. Three focused checks pass against baseline and generated JavaScript.
+
+The migrated `dev-console.ts` preserves DevTools gap detection and configuration, status output, opt-in test logging, and the optional React Dev page loader. Nine focused status and no-open checks pass against baseline and generated JavaScript. Loading the game's internal Dev page still requires live runtime validation.
 
 ## How to continue
 
