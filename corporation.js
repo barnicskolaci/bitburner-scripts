@@ -17,7 +17,7 @@ const _ = globalThis._; // lodash
 /** @typedef {import('./index.js').CorporationInfo} CorporationInfo */
 
 // Global constants
-const version = '2026-12-03-bn3-focused-growth.5';
+const version = '2026-12-03-bn3-focused-growth.6';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -376,7 +376,7 @@ function focusedJobs(count,industry,round,rp,headquarters,profit){
         a.Operations=1;a.Engineer=1;a.Business=1;a.Management=1;
         a["Research & Development"]=count-4;return a;
     }
-    const order=industry==="Tobacco"?(count<=3?["Engineer","Operations","Business"]:["Engineer","Management","Operations","Business","Engineer","Engineer","Management","Operations","Engineer","Research & Development"]):
+    const order=industry==="Tobacco"?(count<=3?["Engineer","Operations","Business"]:["Engineer","Operations","Business","Research & Development","Management","Engineer","Management","Operations","Engineer","Research & Development"]):
         ["Engineer","Operations","Business","Management","Research & Development"];
     for(let i=0;i<count;i++)a[order[i%order.length]]++;
     return a;
@@ -472,7 +472,11 @@ async function manageFocusedBn3(ns){
     const corp=ns.corporation,constants=getCorpConstants(ns);
     const offer=myCorporation.public?{round:5,funds:0}:corp.getInvestmentOffer();
     const round=offer.round, state=focusedGetState(ns,round);
-    const reserve=Math.max(1e9,Number(options["reserve-amount"])||0);
+    const recoveringHQ=myCorporation.public&&myCorporation.divisions.includes("Tobacco")&&
+        corp.getOffice("Tobacco",getDivisionProductCity(corp.getDivision("Tobacco"))).size<12;
+    // A fixed billion-dollar floor prevents even a single seat at a stalled public HQ.
+    // Preserve an operating runway instead during recovery, then restore normal reserves.
+    const reserve=recoveringHQ?Math.max(100e6,Math.max(0,myCorporation.expenses)*60):Math.max(1e9,Number(options["reserve-amount"])||0);
     const profit=myCorporation.revenue-myCorporation.expenses;
     let core=focusedCore(ns);
     const required=focusedRequiredIndustries(round);
