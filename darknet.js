@@ -209,7 +209,7 @@ export async function main(ns) {
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
             // Stop old-generation workers only after copying the updated root files.
 
-            if(!rootCrawler||workerGeneration(rootCrawler)<generation){
+            if(rootCrawler&&workerGeneration(rootCrawler)<generation){
                 const names=new Set([worker,phishingWorker,migrationWorker,stockWorker,stormWorker,stasis,"share-home-worker.js"]);
                 for(const p of ns.ps(darkweb))if(names.has(p.filename.split("/").pop()))ns.kill(p.pid);
             }
@@ -315,10 +315,13 @@ async function launchReachableStockHelper(ns,options,root,script,copied,loggedSt
     if(primary.pid>0||primary.reason!=="insufficient-ram")return {...primary,host:root};
     for(const host of accessible){
         try{
-            const ram=ns.getScriptRam(script,"home"),free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host);
-            if(!(ram>0)||free<ram+16)continue;
+            const ram=ns.getScriptRam(script,"home");
+            const crawler=String(options.worker||"darknet-worker.js");
+            const crawlerRam=ns.getScriptRam(crawler,"home");
+            const pending=!findRunningProcess(ns,host,crawler)&&ns.getServerMaxRam(host)>=crawlerRam?crawlerRam:0;
+            if(!promotionRamPlan(ns,host,ram,pending))continue;
             const ok=await ns.scp([script,"stock-influence-policy.js"],host,"home");
-            const result=await launchStockHelper(ns,options,host,script,ok,loggedStatus,16);
+            const result=await launchStockHelper(ns,options,host,script,ok,loggedStatus,pending);
             if(result.pid>0)return {...result,host};
         }catch{}
     }
@@ -338,7 +341,49 @@ export async function launchStockHelper(ns,options,host,script,copied,loggedStat
     const args=["--origin","home","--promotion-v2",REFRESH_GENERATION,options.refreshGeneration||0,"--interval",options["stock-promotion-interval"],
         ...(options["promote-stock"]?["--promote-stock",String(options["promote-stock"])]:[]),
         ...(options["verbose-terminal"]?["--verbose-terminal"]:[])];
-    return await launchHelperIfPossible(ns,options,host,script,args,loggedStatus,true,reserve);
+    const ram=ns.getScriptRam(script,host),plan=promotionRamPlan(ns,host,ram,reserve);
+    if(!plan)return {reason:"insufficient-ram",pid:0,requiredRam:ram,freeRam:Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve)};
+    const stopped=[];
+    let pid=0;
+    try{
+        for(const p of plan.workers)if(ns.kill(p.pid))stopped.push(p);
+        const free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve;
+        if(free+1e-6>=ram)pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
+        if(pid>0)terminalLog(ns,options,"INFO: Started stock promotion on "+host+" (pid "+pid+").");
+        return {reason:pid>0?"started":"exec-rejected",pid:pid||0,threads:pid>0?1:0,requiredRam:ram,freeRam:plan.free,reclaimedThreads:stopped.reduce((n,p)=>n+p.threads-p.keep,0)};
+    }finally{restorePromotionRam(ns,host,stopped,reserve,pid>0);}
+}
+
+// Reclaim only elastic, managed workers; never stop a crawler, stasis or user job.
+// Resize after the promotion attempt, preserving as many threads as RAM allows.
+function promotionRamPlan(ns,host,required,reserve=0){
+    const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host));
+    const need=Math.max(0,required+reserve-free);
+    if(!(required>0))return null;
+    if(need<=1e-6)return {free,workers:[]};
+    const elastic=ns.ps(host).flatMap(p=>{
+        const name=p.filename.split("/").pop();
+        const phish=name==="darknet-phishing.js"&&p.args.length===0;
+        const share=name==="share-home-worker.js"&&p.args.includes("--darknet-lease");
+        const ram=phish||share?ns.getScriptRam(p.filename,host):0;
+        return ram>0?[{...p,ram,phish}]:[];
+    }).sort((a,b)=>Number(b.phish)-Number(a.phish)||b.threads*b.ram-a.threads*a.ram);
+    let missing=need;
+    const workers=[];
+    for(const p of elastic){
+        if(missing<=1e-6)break;
+        const drop=Math.min(p.threads,Math.ceil(missing/p.ram));
+        workers.push({...p,keep:p.threads-drop});
+        missing-=drop*p.ram;
+    }
+    return missing<=1e-6?{free,workers}:null;
+}
+function restorePromotionRam(ns,host,workers,reserve=0,success=false){
+    for(const p of workers){
+        const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve);
+        const threads=Math.min(success?p.keep:p.threads,Math.floor((free+1e-6)/p.ram));
+        if(threads>0)ns.exec(p.filename,host,{threads,preventDuplicates:true},...p.args);
+    }
 }
 
 async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false,reserve=0) {
