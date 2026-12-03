@@ -212,6 +212,8 @@ export async function main(ns) {
     let playerInGang = false;
     let corporationLaunchGateStatus = null;
     let corporationLaunchGateStatusTime = 0;
+    let lastBn3CorpAdmission = 0, lastCorpSnapshot = 0;
+    const corpLeaseFile = '/Temp/corporation-home-lease.txt';
     let hacknetHashStatus = null;
     let hacknetHashStatusTime = 0;
 
@@ -392,6 +394,82 @@ export async function main(ns) {
         if (!openTailWindows && !args.includes("--no-tail-windows"))
             args.push("--no-tail-windows");
         return args;
+    }
+
+
+    // BN3's corporation must not race an asynchronous launcher against new HWGW workers.
+    function canAdmitBn3CorpOnHome(ns) {
+        const cost=ns.getScriptRam(getFilePath("corporation.js"),"home");
+        return daemonHost==="home" && Number.isFinite(cost) && cost>0 &&
+            ns.getServerMaxRam("home")>=cost+Math.max(128,homeReservedRam+32);
+    }
+    function corporationEnabled() {
+        return options['autopilot-mode'] && options['casino-complete'] && !options['disable-corporation'] &&
+            !isScriptDisabled("corporation.js") && !isScriptDisabled("run-corporation.js") &&
+            (bitNodeN===3 || (dictSourceFiles[3]??0)>=3);
+    }
+    function findCorporationProcess(ns) {
+        const filename=getFilePath("corporation.js");
+        for(const server of getAllServers()){
+            const p=processList(ns,server.name,false).find(p=>p.filename===filename||p.filename==="corporation.js");
+            if(p)return {host:server.name,pid:p.pid};
+        }
+        return null;
+    }
+    function maintainBn3Corporation(ns) {
+        if(Date.now()-lastBn3CorpAdmission<15000)return;
+        lastBn3CorpAdmission=Date.now();
+        if(daemonHost!=="home")return;
+        const enabled=corporationEnabled()&&bitNodeN===3;
+        const cost=enabled?ns.getScriptRam(getFilePath("corporation.js"),"home"):0;
+        const direct=enabled&&canAdmitBn3CorpOnHome(ns);
+        const running=enabled?findCorporationProcess(ns):null;
+        const free=ns.getServerMaxRam("home")-ns.getServerUsedRam("home");
+        // Lease only a viable missing manager; expire automatically if daemon stops.
+        const pending=direct&&!running?cost:0;
+        ns.write(corpLeaseFile,JSON.stringify({pid:ns.pid,updated:Date.now(),pendingRam:pending}),"w");
+        if(!enabled||running)return;
+        let pid=0,reason=direct?"waiting-for-ram":"remote-fallback-or-invalid-script";
+        if(direct&&free>=cost+homeReservedRam){
+            try {
+                pid=ns.exec(getFilePath("corporation.js"),"home",{threads:1,temporary:false},
+                    ...(!openTailWindows?["--no-tail-windows"]:[]));
+                reason=pid?"started":"exec-returned-zero";
+            }catch(error){reason="exec-error: "+getErrorInfo(error);}
+            if(pid)ns.write(corpLeaseFile,JSON.stringify({pid:ns.pid,updated:Date.now(),pendingRam:0}),"w");
+        }
+        writeBenchmark(ns,{event:"corporation_admission",requiredRam:cost,freeRam:free,
+            reserveRam:homeReservedRam,pendingRam:pid?0:pending,launchedPid:pid,reason},"daemon",benchmarkResetInfo);
+    }
+    async function collectCorporationSnapshot(ns) {
+        if(!corporationEnabled()||Date.now()-lastCorpSnapshot<60000)return;
+        lastCorpSnapshot=Date.now();
+        try{
+            const running=findCorporationProcess(ns);
+            const snapshot=await getNsDataThroughFile(ns,`(() => {
+                let c;
+                try { c=ns.corporation.getCorporation(); } catch(error) {
+                    return {hasCorporation:false,error:String(error)};
+                }
+                let offer=null;
+                try { offer=ns.corporation.getInvestmentOffer(); } catch {}
+                return {hasCorporation:true,name:c.name,funds:c.funds,revenue:c.revenue,expenses:c.expenses,
+                    profit:c.revenue-c.expenses,public:c.public,valuation:c.valuation,
+                    shares:c.numShares,totalShares:c.totalShares,dividendRate:c.dividendRate,
+                    dividendEarnings:c.dividendEarnings,divisions:c.divisions,
+                    round:offer?.round??null,offerFunds:offer?.funds??null,offerShares:offer?.shares??null};
+            })()`,"/Temp/daemon-corporation-snapshot.txt",[],false,1,0,true);
+            let funding=null;
+            if(running?.host==="home"){
+                try{
+                    const f=JSON.parse(ns.read("/Temp/corporation-funding-status.txt")||"null");
+                    if(f?.pid===running.pid&&Date.now()-f.updated<120000)funding=f;
+                }catch{}
+            }
+            writeBenchmark(ns,{event:"corporation_sample",manager:running,snapshot,funding},"daemon",benchmarkResetInfo);
+        }catch(error){
+            writeBenchmark(ns,{event:"corporation_sample",error:getErrorInfo(error)},"daemon",benchmarkResetInfo);
+        }
     }
 
     /** Returns the amount of money we should currently be reserving. Dynamically adapts to save money for a couple of big purchases on the horizon
@@ -622,7 +700,7 @@ export async function main(ns) {
             if (!(bitNodeN == 3 || (dictSourceFiles[3] ?? 0) >= 3)) return false;
             if (whichServerIsRunning(ns, 'corporation.js', false)[0] != null) return false;
             if (!hasFreeRamForScript(ns, getFilePath('corporation.js'), shouldBypassCorporationHomeRamGate())) return false;
-            if (bitNodeN == 3) return true; // BN3 can seed-fund a corporation.
+            if (bitNodeN == 3) return !canAdmitBn3CorpOnHome(ns); // Direct home admission handles normal BN3; retain remote fallback.
             const status = await getCorporationLaunchGateStatus(ns);
             if (!status) return true; // If the lightweight preflight fails, let run-corporation.js perform its own startup checks.
             return status.hasCorporation || status.netWorth >= corporationSelfFundingCost;
@@ -1321,6 +1399,7 @@ export async function main(ns) {
             await updateCachedServerData(ns);
             refreshHomeReservedRam(ns);
             await getPlayerInfo(ns);
+            try{maintainBn3Corporation(ns);}catch(error){ns.print('WARN: Corporation admission: '+getErrorInfo(error));}
             try{await reconcileHomeFactionShare(ns);}catch(error){ns.print("WARN: Home faction sharing: "+getErrorInfo(error));}
             if (studying && Date.now() >= focusReservedUntil)
                 studying = false;
@@ -1332,6 +1411,7 @@ export async function main(ns) {
             if (!allHelpersRunning || loops % 60 == 0)
                 allHelpersRunning = await runStartupScripts(ns);
             await runPeriodicScripts(ns);
+            await collectCorporationSnapshot(ns);
         } while (!runOnce);
     }
 
