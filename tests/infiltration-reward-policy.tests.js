@@ -1,4 +1,4 @@
-import {parseRewardQuote,demandMultiplier,decayFloors,observeDemand,rankRewardPlan,chooseRewardLocation,allowSpareXp,recoverSpareCeiling} from "../infiltration-reward-policy.js";
+import {parseRewardQuote,demandMultiplier,decayFloors,readDemand,observeDemand,recordDemand,rankRewardPlan,chooseRewardLocation,allowSpareXp,recoverSpareCeiling} from "../infiltration-reward-policy.js";
 let n=0;const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(JSON.stringify([a,b]));n++;};const ok=a=>{if(!a)throw Error("assertion "+n);n++;};
 eq(parseRewardQuote("$3.08b"),3.08e9);eq(parseRewardQuote("92.6k"),92600);eq(parseRewardQuote("1,234.50"),1234.5);eq(parseRewardQuote("1.2e+6"),1.2e6);eq(parseRewardQuote("n/a"),null);
 eq(demandMultiplier(0),1);eq(demandMultiplier(40),0);ok(decayFloors(20,50000)<8);
@@ -14,6 +14,27 @@ ok(rankRewardPlan({base:100,clearance:5,runMs:20000,successRate:.5}).rate<rankRe
 const s={xpOnly:false,hackOnly:false,failed:0,idleIterations:10,utilization:.42,ceiling:.92};
 eq(allowSpareXp(s),true);eq(allowSpareXp({...s,failed:1}),false);eq(allowSpareXp({...s,topUpPending:true}),false);eq(allowSpareXp({...s,xpOnly:true}),false);eq(allowSpareXp({...s,idleIterations:9}),false);eq(allowSpareXp({...s,utilization:.93}),false);
 eq(recoverSpareCeiling({current:.4,requested:.92,quietMs:59999}),.4);ok(Math.abs(recoverSpareCeiling({current:.4,requested:.92,quietMs:60000})-.42)<1e-9);eq(recoverSpareCeiling({current:.91,requested:.92,quietMs:60000}),.92);
+const validDemand=JSON.stringify({nodeStart:4,floors:20,at:900000,ratio:.9});
+eq(readDemand({read:()=>validDemand},4,1000000),decayFloors(20,100000));
+eq(readDemand({read:()=>validDemand},5,1000000),null);
+eq(readDemand({read:()=>JSON.stringify({nodeStart:4,floors:20,at:1000001,ratio:.9})},4,1000000),null);
+eq(readDemand({read:()=>JSON.stringify({nodeStart:4,floors:20,at:699999,ratio:.9})},4,1000000),null);
+eq(readDemand({read:()=>"not JSON"},4,1000000),null);
+const demandWrites=[];
+const demandNs={read:()=>"",write:async(file,value,mode)=>demandWrites.push({file,value,mode})};
+const marketStart=Date.now()-1000;
+const recordedDemand=await recordDemand(demandNs,4,{reward:{tradeRep:100},maxClearanceLevel:5},
+    {success:true,quotedRep:90,marketStart});
+ok(recordedDemand&&recordedDemand.ratio===.9);
+eq(demandWrites.length,1);
+eq(demandWrites[0].file,"/Temp/infiltration-demand-v1.txt");
+eq(JSON.parse(demandWrites[0].value).nodeStart,4);
+eq(demandWrites[0].mode,"w");
+eq(await recordDemand(demandNs,4,{reward:{tradeRep:100},maxClearanceLevel:5},{success:false,quotedRep:90,marketStart}),null);
+eq(demandWrites.length,1);
+const telemetryFailure=await recordDemand({read:()=>"",write:async()=>{throw Error("disk unavailable");}},4,
+    {reward:{sellCash:100},maxClearanceLevel:5},{success:true,quotedCash:90,marketStart});
+ok(telemetryFailure);
 const extreme=rankRewardPlan({base:100,clearance:5,runMs:10000,floors:1e20,remaining:100});
 eq(extreme.waitMs,30000);eq(extreme.nextReward,0);ok(Number.isFinite(extreme.etaMs));
 eq(rankRewardPlan({base:100,clearance:5,runMs:10000,remaining:0}),null);
