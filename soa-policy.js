@@ -1,44 +1,77 @@
 export const soaNames = [
-  "SoA - Beauty of Aphrodite",
-  "SoA - Might of Ares",
-  "SoA - Wisdom of Athena",
-  "SoA - Trickery of Hermes",
-  "SoA - Chaos of Dionysus",
-  "SoA - Flood of Poseidon",
-  "SoA - Hunt of Artemis",
-  "SoA - Knowledge of Apollo"
+    "SoA - Beauty of Aphrodite",
+    "SoA - Might of Ares",
+    "SoA - Wisdom of Athena",
+    "SoA - Trickery of Hermes",
+    "SoA - Chaos of Dionysus",
+    "SoA - Flood of Poseidon",
+    "SoA - Hunt of Artemis",
+    "SoA - Knowledge of Apollo",
 ];
-
-export function surplusSoaBudget({cash,pillPrice,donationReserve,externalReserve,spent=0,initialBudget=Infinity}) {
-    if(![cash,pillPrice,donationReserve,externalReserve,spent].every(v=>Number.isFinite(v)&&v>=0))return 0;
-    return Math.max(0,Math.min(cash-Math.max(externalReserve,100e9+pillPrice+donationReserve),initialBudget-spent));
+export function surplusSoaBudget({ cash, pillPrice, donationReserve, externalReserve, spent = 0, initialBudget = Infinity, }) {
+    if (![cash, pillPrice, donationReserve, externalReserve, spent].every((value) => Number.isFinite(value) && value >= 0))
+        return 0;
+    return Math.max(0, Math.min(cash - Math.max(externalReserve, 100e9 + pillPrice + donationReserve), initialBudget - spent));
 }
-
-export function chooseSoaOffer({offers,owned,budget}) {
-    if(!Number.isFinite(budget)||budget<0)return null;
-    return offers.filter(o=>soaNames.includes(o.name)&&!owned.includes(o.name)&&Number.isFinite(o.price)&&o.price>=0&&o.price<=budget&&Number.isFinite(o.rep)&&Number.isFinite(o.requiredRep)&&o.rep>=o.requiredRep&&o.prereqs.every(p=>owned.includes(p)))
-        .sort((a,b)=>a.price-b.price||soaNames.indexOf(a.name)-soaNames.indexOf(b.name))[0]||null;
+export function chooseSoaOffer({ offers, owned, budget }) {
+    if (!Number.isFinite(budget) || budget < 0)
+        return null;
+    return offers
+        .filter((offer) => soaNames.includes(offer.name) && !owned.includes(offer.name) &&
+        Number.isFinite(offer.price) && offer.price >= 0 && offer.price <= budget &&
+        Number.isFinite(offer.rep) && Number.isFinite(offer.requiredRep) && offer.rep >= offer.requiredRep &&
+        offer.prereqs.every((prerequisite) => owned.includes(prerequisite)))
+        .sort((a, b) => a.price - b.price || soaNames.indexOf(a.name) - soaNames.indexOf(b.name))[0] || null;
 }
-
-export function wireCutsFromLabels(instructions,headers,cells) {
-    const n=headers.length;
-    if(n<1||n>9||headers.some((h,i)=>String(h).trim()!==String(i+1))||cells.length!==11*n)return null;
-    const colors=["red","yellow","blue","white"];
-    const wireColors=Array.from({length:n},(_,j)=>{
-        let label="";
-        for(let i=0;i<11;i++){const m=String(cells[i*n+j]).trim().match(/^\|([A-Z])\|$/i);if(!m)return null;label+=m[1].toLowerCase();}
-        const matches=colors.filter(c=>label.includes(c));
-        return matches.length?matches:null;
-    });
-    if(wireColors.some(c=>!c))return null;
-    const result=new Set();
-    for(const instruction of instructions){
-        const s=String(instruction).trim().toLowerCase();
-        const num=s.match(/^cut wire number\s+(\d+)\.?$/);
-        const color=s.match(/^cut all wires colored\s+(red|yellow|blue|white)\.?$/);
-        if(num){const v=Number(num[1]);if(v<1||v>n)return null;result.add(v);}
-        else if(color)wireColors.forEach((c,i)=>{if(c.includes(color[1]))result.add(i+1);});
-        else if(s.startsWith("cut "))return null;
+export function wireCutsFromLabels(instructions, headers, cells) {
+    const n = headers.length;
+    if (n < 1 || n > 9 || headers.some((header, index) => String(header).trim() !== String(index + 1)) || cells.length !== 11 * n) {
+        return null;
     }
-    return result.size?[...result]:null;
+    const colors = ["red", "yellow", "blue", "white"];
+    const wireColors = Array.from({ length: n }, (_, column) => {
+        let label = "";
+        for (let row = 0; row < 11; row++) {
+            const match = String(cells[row * n + column]).trim().match(/^\|([A-Z])\|$/i);
+            const letter = match?.[1];
+            if (letter === undefined)
+                return null;
+            label += letter.toLowerCase();
+        }
+        const matches = colors.filter((color) => label.includes(color));
+        return matches.length > 0 ? matches : null;
+    });
+    if (wireColors.some((wire) => wire === null))
+        return null;
+    const result = new Set();
+    for (const instruction of instructions) {
+        const normalized = String(instruction).trim().toLowerCase();
+        const numberInstruction = normalized.match(/^cut wire number\s+(\d+)\.?$/);
+        const colorInstruction = normalized.match(/^cut all wires colored\s+(red|yellow|blue|white)\.?$/);
+        if (numberInstruction) {
+            const capturedNumber = numberInstruction[1];
+            if (capturedNumber === undefined)
+                return null;
+            const value = Number(capturedNumber);
+            if (value < 1 || value > n)
+                return null;
+            result.add(value);
+        }
+        else if (colorInstruction) {
+            const capturedColor = colorInstruction[1];
+            if (capturedColor === undefined)
+                return null;
+            const wireColor = colors.find((color) => color === capturedColor);
+            if (wireColor === undefined)
+                return null;
+            wireColors.forEach((wire, index) => {
+                if (wire?.includes(wireColor))
+                    result.add(index + 1);
+            });
+        }
+        else if (normalized.startsWith("cut ")) {
+            return null;
+        }
+    }
+    return result.size > 0 ? [...result] : null;
 }
