@@ -8,6 +8,7 @@ const argsSchema = [
     ['subfolder', ''], // Can be set to download to a sub-folder that is not part of the remote repository structure
     ['extension', ['.js', '.ns', '.txt', '.script']], // Files to download by extension
     ['omit-folder', ['Temp/']], // Skip generated runtime folders in both remote and fallback listings.
+    ['parallel', 8], // Maximum concurrent file downloads. Use 1 for sequential mode.
 ];
 
 export function autocomplete(data, args) {
@@ -34,20 +35,52 @@ export async function main(ns) {
     // Fallback listing otherwise silently omits newly added workers.
     const required=options.github==="barnicskolaci"&&options.repository==="bitburner-scripts"&&options.download.length===0?
         ["harvest-launch.js","intelligence-harvest.js","soa-surplus.js","soa-policy.js","progression-investment-policy.js","victory-policy.js","benchmark-policy.js","infiltration-reward-policy.js","stock-influence-policy.js","stock-coordination.js"]:[];
-    const filesToDownload=[...new Set([...options['new-file'],...listed,...required])].filter(p=>!isOmittedPath(p));
-    for (const localFilePath of filesToDownload) {
-        let fullLocalFilePath = pathJoin(options.subfolder, localFilePath);
-        const remoteFilePath = `https://` + pathJoin(baseUrl, localFilePath);
-        ns.print(`Trying to update "${fullLocalFilePath}" from ${remoteFilePath} ...`);
-        if (await ns.wget(`${remoteFilePath}?ts=${new Date().getTime()}`, fullLocalFilePath) && rewriteFileForSubfolder(ns, fullLocalFilePath))
-            ns.tprint(`SUCCESS: Updated "${fullLocalFilePath}" to the latest from ${remoteFilePath}`);
-        else
-            ns.tprint(`WARNING: "${fullLocalFilePath}" was not updated. (Currently running, or not located at ${remoteFilePath}?)`)
+    const filesToDownload=[...new Set([...options['new-file'],...listed,...required].map(trimSlash))].filter(p=>p&&!isOmittedPath(p));
+    const parallel=normalizeParallelism(options.parallel);
+    const started=Date.now();
+    ns.tprint(`INFO: Updating ${filesToDownload.length} files (up to ${parallel} parallel downloads).`);
+    const results=await downloadInBatches(ns,filesToDownload,baseUrl,parallel);
+    const failed=results.filter(r=>!r.ok);
+    ns.tprint(`INFO: Pull complete in ${((Date.now()-started)/1000).toFixed(1)}s: ${results.length-failed.length}/${results.length} updated, ${failed.length} failed.`);
+    if(failed.length){
+        ns.tprint("WARNING: Failed files: "+failed.map(r=>r.path).join(", ")+". Retry the pull before restarting automation.");
+        return;
     }
-    ns.tprint(`INFO: Pull complete. If you have any questions or issues, create an issue on github or join the ` +
-        `Bitburner Discord channel "#Insight's-scripts": https://discord.com/channels/415207508303544321/935667531111342200`);
     // Remove any temp files / scripts from the prior version
     ns.run(pathJoin(options.subfolder, `cleanup.js`));
+}
+
+// Bounded batches: only wget promises overlap. All writes for subfolder
+// rewriting and all summary messages occur after the batch has settled.
+export function normalizeParallelism(value) {
+    const n=Number(value);
+    return Number.isFinite(n)?Math.min(16,Math.max(1,Math.floor(n))):8;
+}
+async function downloadInBatches(ns,files,baseUrl,parallel) {
+    const results=[];
+    const timestamp=Date.now();
+    for(let offset=0;offset<files.length;offset+=parallel){
+        const batch=files.slice(offset,offset+parallel).map(file=>({
+            path:pathJoin(options.subfolder,file),
+            url:"https://"+pathJoin(baseUrl,file)
+        }));
+        const settled=await Promise.allSettled(batch.map(async entry=>
+            ns.wget(entry.url+"?ts="+timestamp,entry.path)));
+        for(let i=0;i<batch.length;i++){
+            const entry=batch[i], result=settled[i];
+            let ok=false, reason="";
+            if(result.status==="fulfilled"&&result.value){
+                try { ok=rewriteFileForSubfolder(ns,entry.path); }
+                catch(error){reason=String(error);}
+            } else {
+                reason=result.status==="rejected"?String(result.reason):"wget returned false";
+            }
+            results.push({path:entry.path,ok});
+            if(ok)ns.tprint(`SUCCESS: Updated "${entry.path}" to the latest from ${entry.url}`);
+            else ns.tprint(`WARNING: "${entry.path}" was not updated: ${reason||"rewrite failed"}.`);
+        }
+    }
+    return results;
 }
 
 /** Removes leading and trailing slashes from the specified string */
@@ -94,6 +127,18 @@ function isOmittedPath(path) {
  * Gets a list of files to download, either from the github repository (if supported), or using a local directory listing **/
 async function repositoryListing(ns, folder = '') {
     // Note: Limit of 60 free API requests per day, don't over-do it
+    if(folder===""){
+        try {
+            const treeUrl=`https://api.github.com/repos/${options.github}/${options.repository}/git/trees/${encodeURIComponent(options.branch)}?recursive=1`;
+            const response=await fetch(treeUrl);
+            if(!response.ok)throw new Error("HTTP "+response.status);
+            const tree=await response.json();
+            if(tree.truncated||!Array.isArray(tree.tree))throw new Error("Incomplete tree");
+            return tree.tree.filter(f=>f.type==="blob"&&!isOmittedPath(f.path)&&options.extension.some(ext=>f.path.endsWith(ext))).map(f=>f.path);
+        }catch(error){
+            ns.print("INFO: Recursive listing unavailable; using existing directory listing: "+String(error));
+        }
+    }
     const listUrl = `https://api.github.com/repos/${options.github}/${options.repository}/contents/${folder}?ref=${options.branch}`
     let response = null;
     try {
