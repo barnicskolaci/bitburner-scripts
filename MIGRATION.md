@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 93 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 94 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -121,6 +121,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `darknet.ts` | Complete | Strict typecheck/build passed; startup/API gates and locked-server exit pass against baseline and generated JavaScript; all 20 existing stock-promotion RAM, worker-upgrade, launch, and reserve checks pass; live Darknet/RAM behavior remains unverified |
 | `scan.ts` | Complete | Strict typecheck/build passed; server tree output, contract markers, backdoor and navigation handlers, CSS refresh, and missing-terminal behavior pass against generated JavaScript; live terminal rendering and RAM remain unverified |
 | `cleaner.ts` | Complete | Strict typecheck/build passed; audit-only protection, transitive references, restore validation, backup-before-delete, live-process recheck, and home-only guard pass against generated JavaScript |
+| `achievements.ts` | Complete | Strict typecheck/build passed; duplicate-instance admission, undocumented exploit call order, time override, overlay styling/click handler, and number prototype patch pass against baseline and generated JavaScript; live game behavior remains unverified |
 
 ## Remaining modules
 
