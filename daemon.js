@@ -826,15 +826,17 @@ export async function main(ns) {
             shouldRun: shouldRunWorkForFactions,
             restartOnArgsChange: true,
             relaunchIfExited: true,
-            cooldownMs: shouldPrioritizeFactionWork() ? 60 * 1000 : 5 * 60 * 1000,
+            cooldownMs: 60 * 1000,
             ignoreReservedRam: shouldPrioritizeFactionWork(),
         };
         asynchronousHelpers = [
-            ...(shouldPrioritizeFactionWork() ? [workForFactionsHelper] : []),
+            ...((shouldPrioritizeFactionWork() || reqRam(64)) ? [workForFactionsHelper] : []),
             { name: "hack.js", args: () => getManagedHackArgs(ns), shouldTail: false, restartOnArgsChange: true, relaunchIfExited: true, ignoreReservedRam: false }, // Dedicated hacking/prep/targeting runner split out from daemon orchestration.
             { name: "stats.js", shouldRun: () => reqRam(64), shouldTail: false }, // Adds stats not usually in the HUD (nice to have)
-            ...(!shouldPrioritizeFactionWork() ? [workForFactionsHelper] : []),
-            { name: "go.js", shouldRun: async () => !isMoneyFocusSpendingLocked() && !(await isWorkForFactionsPending()) && reqRam(64) && homeServer.ramAvailable(/*ignoreReservedRam:*/true) >= 20, minRamReq: 20.2, shouldTail: options['tail-go'] }, // Play go.js (various multipliers, but large dynamic ram requirements)
+            ...(!shouldPrioritizeFactionWork() && !reqRam(64) ? [workForFactionsHelper] : []),
+            { name: "go.js", shouldRun: () => !isMoneyFocusSpendingLocked() && reqRam(64) &&
+                homeServer.ramAvailable(true) >= Math.max(20.2, ns.getScriptRam(getFilePath("go.js"), "home")),
+                minRamReq: 20.2, shouldTail: options['tail-go'], relaunchIfExited: true, cooldownMs: 60000 }, // Go API does not require player focus or the infiltration UI.
             {
                 name: "stockmaster.js",
                 shouldRun: () => options['autopilot-mode'] ? options['casino-complete'] && reqRam(32) : reqRam(64),
@@ -1118,8 +1120,18 @@ export async function main(ns) {
             if (script.relaunchIfExited && whichServerIsRunning(ns, script.name, false)[0] == null)
                 script.isLaunched = false;
             if (script.isLaunched) continue;
-            if (!(await tryRunTool(ns, getTool(script))))
-                continue; // We may have chosen not to run the script for a number of reasons. Proceed to the next one.
+            try {
+                if (!(await tryRunTool(ns, getTool(script)))) continue;
+            } catch (error) {
+                // A broken or temporarily unavailable manager must not restart daemon
+                // or prevent unrelated managers from starting.
+                const now = Date.now();
+                if (!script.lastLaunchErrorAt || now - script.lastLaunchErrorAt >= 60000) {
+                    script.lastLaunchErrorAt = now;
+                    log(ns, "WARN: Helper " + script.name + " launch deferred: " + getErrorInfo(error), false, "warning");
+                }
+                continue;
+            }
             if (++launched > 1) await ns.sleep(1); // If we successfully launch more than 1 script at a time, yeild execution a moment to give them a chance to complete, so many aren't all fighting for temp RAM at the same time.
             script.isLaunched = true;
         }
@@ -1147,10 +1159,14 @@ export async function main(ns) {
             const interval=funding&&["host-manager.js","/Tasks/ram-manager.js","hacknet-upgrade-manager.js"].includes(script.name)?8000:script.interval;
             if (timeSinceLastRun <= interval) continue;
             script.lastRun = Date.now(); // Update the last run date whether we successfully ran it or not           
-            if (await tryRunTool(ns, getTool(script))) {
-                nextPeriodicLaunchAt = Date.now() + 1000;
-                periodicCursor = (index + 1) % periodicScripts.length;
-                break;
+            try {
+                if (await tryRunTool(ns, getTool(script))) {
+                    nextPeriodicLaunchAt = Date.now() + 1000;
+                    periodicCursor = (index + 1) % periodicScripts.length;
+                    break;
+                }
+            } catch (error) {
+                log(ns, "WARN: Periodic helper " + script.name + " deferred: " + getErrorInfo(error), false, "warning");
             }
         }
 
@@ -1204,7 +1220,7 @@ export async function main(ns) {
                 return true;
             }
         }
-        if (tool.cooldownMs && Date.now() - tool.lastLaunchAttempt < tool.cooldownMs) {
+        if (Date.now() - tool.lastLaunchAttempt < Math.max(5000, tool.cooldownMs || 0)) {
             if (verbose) log(ns, `INFO: Tool ${tool.name} was not launched because it is within its ${formatDuration(tool.cooldownMs)} launch cooldown.`);
             return false;
         }
