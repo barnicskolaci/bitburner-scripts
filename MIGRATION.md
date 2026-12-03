@@ -134,9 +134,9 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | Phase | Modules |
 | --- | --- |
 | 1: shared policies and telemetry | Remaining cross-module player/BitNode snapshots and script-argument aliases |
-| 2: economic and infrastructure managers | Bootstrap home RAM and CPU paths, and utilities |
+| 2: economic and infrastructure managers | Bootstrap home RAM and CPU paths, `local-sync-server.js`, and utilities |
 | 3: UI and supporting automation | Task popup, remaining HUD scripts, infiltration, Darknet helpers, and support scripts |
-| 4: progression managers | Factions/work, augmentation purchase/install, donations, companies, and resets |
+| 4: progression managers | Bladeburner, factions/work, augmentation purchase/install, donations, companies, and resets |
 | 5: central orchestration | `autopilot.js`, `daemon.js`, launchers, and helpers |
 | 6: scheduler and remaining scripts | `hack.js`, remote workers, timing-sensitive and remaining active scripts |
 
@@ -183,6 +183,7 @@ The migrated `hud.ts` preserves the custom React tail layout, two-second refresh
 ## Known blockers and behavioral differences
 
 - `faction-manager.js` remains JavaScript. Two sidecar attempts exposed 824 diagnostics initially and 793 after importing the pinned `NS` type, across implicit function parameters, unmodeled manager state, helper return shapes, and checked array/index access. Both incomplete sidecars were removed without weakening compiler settings; the existing JavaScript stays deployable. `tests/faction-manager.tests.js` now characterizes duplicate-instance admission and invalid purchase-profile exits. A safe complete typing plan still needs explicit domain types and broader purchase/reset characterization before replacing the manager.
+- `bladeburner.js` remains JavaScript. Baseline coverage now checks its autocomplete flags, SF7 and BitNode 8 gates, and physical-stat join threshold. A sidecar attempt was reduced to 43 diagnostics, but the remaining errors require typed validation for ram-dodged API results, Bladeburner action maps, and UI button discovery. The incomplete sidecar was removed without changing the deployable script; broader action-priority and skill-spending characterization is still needed before replacing it.
 - `direct-connection.js` seeds its visited-server map with `home` but does not mark first-layer neighbors as visited. When a later path reconnects to one of those neighbors, it emits duplicate aliases/messages. The migration preserves this current output; correct the traversal separately with dedicated behavior-change tests.
 - An existing failure-log call in `ascend.js` passes the string `'true'` as a toast style when `stockmaster.js --liquidate` cannot start. The migration preserves that call; changing the invalid style is a separate behavior fix. Live in-game behavior remains unverified for this migration branch.
 - `money-infiltration.js` reads `.success` from the boolean returned by `runMoneyInfiltrationOnce()`. The migration preserves the existing `undefined` run-once return and retry-interval behavior; this should be corrected in a separate behavior change with dedicated tests.
