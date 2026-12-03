@@ -1,4 +1,53 @@
-import { formatDuration, formatMoney, getActiveSourceFiles, getConfiguration, getNsDataThroughFile, getStocksValue, instanceCount, log, parseShortNumber, tryGetBitNodeMultipliers } from './helpers.js';
+import { formatDuration, formatMoney, getActiveSourceFiles, getConfiguration, getNsDataThroughFile, optionalNumberOption, getStocksValue, instanceCount, log, parseShortNumber, tryGetBitNodeMultipliers } from './helpers.js';
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function parseNumber(value) {
+    if (typeof value !== 'number')
+        throw new TypeError('Expected a numeric result from the game API.');
+    return value;
+}
+function parseBoolean(value) {
+    if (typeof value !== 'boolean')
+        throw new TypeError('Expected a boolean result from the game API.');
+    return value;
+}
+function parseStringArray(value) {
+    if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string'))
+        throw new TypeError('Expected a string array from the game API.');
+    return value;
+}
+function parseGraftReset(value) {
+    if (!isRecord(value) || typeof value['currentNode'] !== 'number')
+        throw new TypeError('Invalid reset information.');
+    return { currentNode: value['currentNode'] };
+}
+function parseGraftPlayer(value) {
+    if (!isRecord(value) || typeof value['money'] !== 'number' || typeof value['entropy'] !== 'number' || typeof value['city'] !== 'string')
+        throw new TypeError('Invalid player information.');
+    return { money: value['money'], entropy: value['entropy'], city: value['city'] };
+}
+function parseGraftWork(value) {
+    if (value === null)
+        return null;
+    if (!isRecord(value) || typeof value['type'] !== 'string' ||
+        (value['augmentation'] !== undefined && typeof value['augmentation'] !== 'string'))
+        throw new TypeError('Invalid current work information.');
+    return value['augmentation'] === undefined ? { type: value['type'] } : { type: value['type'], augmentation: value['augmentation'] };
+}
+function parseGraftInfo(value) {
+    if (!Array.isArray(value) || value.length !== 4 || typeof value[0] !== 'number' || typeof value[1] !== 'number' || !isRecord(value[2]) || !Array.isArray(value[3]))
+        throw new TypeError('Invalid graft information.');
+    const stats = {};
+    for (const [key, entry] of Object.entries(value[2])) {
+        if (typeof entry !== 'number')
+            throw new TypeError('Graft stat values must be numeric.');
+        stats[key] = entry;
+    }
+    if (!value[3].every((entry) => typeof entry === 'string'))
+        throw new TypeError('Graft prerequisites must be strings.');
+    return [value[0], value[1], stats, value[3]];
+}
 const statusFile = "/Temp/graft-manager-status.txt";
 const strCongruity = "violet Congruity Implant";
 const strLegacyCongruity = "Congruity Implant";
@@ -15,7 +64,7 @@ const priorityAugs = {
 const argsSchema = [
     ["interval", 60000],
     ["reserve", 0],
-    ["min-net-worth", null],
+    optionalNumberOption("min-net-worth"),
     ["max-spend-frac", 0.20],
     ["max-time", 90 * 60 * 1000],
     ["max-entropy", 1],
@@ -26,7 +75,7 @@ const argsSchema = [
     ["help", false],
 ];
 export function autocomplete(data) {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 export async function main(ns) {
@@ -65,13 +114,13 @@ export async function main(ns) {
     }
 }
 async function maybeStartGrafting(ns, options) {
-    const resetInfo = await getNsDataThroughFile(ns, `ns.getResetInfo()`);
+    const resetInfo = await getNsDataThroughFile(ns, `ns.getResetInfo()`, null, [], false, 5, 50, false, parseGraftReset);
     const ownedSourceFiles = await getActiveSourceFiles(ns, false);
     const canAccessGrafting = resetInfo.currentNode == 10 || (ownedSourceFiles[10] || 0) > 0;
     if (!canAccessGrafting)
         return { status: "INFO: Grafting unavailable. Waiting for BN10 or SF10." };
-    const player = await getNsDataThroughFile(ns, `ns.getPlayer()`);
-    const currentWork = await getNsDataThroughFile(ns, `ns.singularity.getCurrentWork()`);
+    const player = await getNsDataThroughFile(ns, `ns.getPlayer()`, null, [], false, 5, 50, false, parseGraftPlayer);
+    const currentWork = await getNsDataThroughFile(ns, `ns.singularity.getCurrentWork()`, null, [], false, 5, 50, false, parseGraftWork);
     if (currentWork?.type == "GRAFTING")
         return { status: `INFO: Already grafting ${currentWork.augmentation}. Waiting for completion.` };
     if (currentWork && !options["allow-interrupt"])
@@ -91,11 +140,11 @@ async function maybeStartGrafting(ns, options) {
     if (options["dry-run"])
         return { status: `INFO: Would graft ${target.name}: ${target.reason}, cost ${formatMoney(target.price)}, time ${formatDuration(target.time)}, score ${target.score.toFixed(3)}.` };
     if (player.city != "New Tokyo") {
-        const travelled = await getNsDataThroughFile(ns, `ns.singularity.travelToCity(ns.args[0])`, null, ["New Tokyo"]);
+        const travelled = await getNsDataThroughFile(ns, `ns.singularity.travelToCity(ns.args[0])`, null, ["New Tokyo"], false, 5, 50, false, parseBoolean);
         if (!travelled)
             return { status: `WARN: Cannot travel to New Tokyo to graft ${target.name}.` };
     }
-    const started = await getNsDataThroughFile(ns, `ns.grafting.graftAugmentation(ns.args[0], ns.args[1])`, "/Temp/graft-augmentation.txt", [target.name, !options["no-focus"]]);
+    const started = await getNsDataThroughFile(ns, `ns.grafting.graftAugmentation(ns.args[0], ns.args[1])`, "/Temp/graft-augmentation.txt", [target.name, !options["no-focus"]], false, 5, 50, false, parseBoolean);
     if (!started)
         return { status: `WARN: Failed to start grafting ${target.name}; prerequisites or cash may have changed.` };
     log(ns, `SUCCESS: Started grafting ${target.name}: ${target.reason}. Cost ${formatMoney(target.price)}, time ${formatDuration(target.time)}.`, true, "success");
@@ -111,9 +160,9 @@ function getMinNetWorth(options) {
     return Math.max(0, parsed);
 }
 async function getGraftingCandidates(ns, options, player, resetInfo, reserve, netWorth) {
-    const graftable = await getNsDataThroughFile(ns, `ns.grafting.getGraftableAugmentations()`, "/Temp/graftable-augs.txt");
-    const owned = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations(true)`, "/Temp/graft-owned-augs.txt");
-    const installed = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations()`, "/Temp/graft-installed-augs.txt");
+    const graftable = await getNsDataThroughFile(ns, `ns.grafting.getGraftableAugmentations()`, "/Temp/graftable-augs.txt", [], false, 5, 50, false, parseStringArray);
+    const owned = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations(true)`, "/Temp/graft-owned-augs.txt", [], false, 5, 50, false, parseStringArray);
+    const installed = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations()`, "/Temp/graft-installed-augs.txt", [], false, 5, 50, false, parseStringArray);
     const bitNodeMults = await tryGetBitNodeMultipliers(ns);
     const daedalusNeed = bitNodeMults?.DaedalusAugsRequirement || Number.POSITIVE_INFINITY;
     const needDaedalusCount = installed.filter(aug => aug != strNF).length < daedalusNeed;
@@ -126,7 +175,7 @@ async function getGraftingCandidates(ns, options, player, resetInfo, reserve, ne
     for (const name of graftable) {
         if (name == strNF)
             continue;
-        const graftInfo = await getNsDataThroughFile(ns, `[ns.grafting.getAugmentationGraftPrice(ns.args[0]), ns.grafting.getAugmentationGraftTime(ns.args[0]), ns.singularity.getAugmentationStats(ns.args[0]), ns.singularity.getAugmentationPrereq(ns.args[0])]`, `/Temp/graft-info-${sanitizeFileName(name)}.txt`, [name]);
+        const graftInfo = await getNsDataThroughFile(ns, `[ns.grafting.getAugmentationGraftPrice(ns.args[0]), ns.grafting.getAugmentationGraftTime(ns.args[0]), ns.singularity.getAugmentationStats(ns.args[0]), ns.singularity.getAugmentationPrereq(ns.args[0])]`, `/Temp/graft-info-${sanitizeFileName(name)}.txt`, [name], false, 5, 50, false, parseGraftInfo);
         const [price, time, stats, prereqs] = graftInfo;
         if (!prereqs.every(prereq => owned.includes(prereq)))
             continue;

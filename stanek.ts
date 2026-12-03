@@ -2,7 +2,7 @@ import type { NS } from '@ns';
 import {
     log, disableLogs, getFilePath, getConfiguration, formatNumberShort, formatRam,
     getNsDataThroughFile, waitForProcessToComplete, getActiveSourceFiles, instanceCount, unEscapeArrayArgs,
-    tail, formatDuration
+    tail, formatDuration, optionalStringOption
 } from './helpers.js'
 
 // Name of the external script that will be created and called to generate charges
@@ -38,23 +38,53 @@ interface ChargeableFragment {
     numCharge: number;
 }
 
-const argsSchema: [string, ArgumentDefault][] = [
+function parseNumber(value: unknown): number {
+    if (typeof value !== 'number') throw new TypeError('Expected a number from the game API.');
+    return value;
+}
+
+function parseString(value: unknown): string {
+    if (typeof value !== 'string') throw new TypeError('Expected text from the game API.');
+    return value;
+}
+
+function parseStringArray(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.every((entry: unknown) => typeof entry === 'string')) throw new TypeError('Expected a string array.');
+    return value;
+}
+
+function parseNumberPair(value: unknown): [number, number] {
+    if (!Array.isArray(value) || value.length !== 2) throw new TypeError('Expected two reputation values.');
+    return [parseNumber(value[0]), parseNumber(value[1])];
+}
+
+function parseFragments(value: unknown): ChargeableFragment[] {
+    if (!Array.isArray(value)) throw new TypeError('Expected active fragments as an array.');
+    return value.map((entry: unknown) => {
+        if (typeof entry !== 'object' || entry === null) throw new TypeError('Invalid fragment data.');
+        return { id: parseNumber(Reflect.get(entry, 'id')), x: parseNumber(Reflect.get(entry, 'x')),
+            y: parseNumber(Reflect.get(entry, 'y')), highestCharge: parseNumber(Reflect.get(entry, 'highestCharge')),
+            numCharge: parseNumber(Reflect.get(entry, 'numCharge')) };
+    });
+}
+
+const argsSchema = [
     ['reserved-ram', 32], // Don't use this RAM
     ['reserved-ram-ideal', 64], // Leave this amount of RAM free if it represents less than 5% of available RAM
     ['max-charges', 120], // Stop charging when all fragments have this many charges (diminishing returns - num charges is ^0.07 )
     // By default, starting an augmentation with stanek.js will still spawn daemon.js, but will instruct it not to schedule any hack cycles against home by 'reserving' all its RAM
     // TODO: Set these defaults in some way that the user can explicitly specify that they want to run **no** startup script and **no** completion script
-    ['on-startup-script', null], // Spawn this script when stanek is launched
+    optionalStringOption('on-startup-script'), // Spawn this script when stanek is launched
     ['on-startup-script-args', []], // Args for the above
     // When stanek completes, it will run daemon.js again (which will terminate the initial ram-starved daemon that is running)
-    ['on-completion-script', null], // Spawn this script when max-charges is reached
+    optionalStringOption('on-completion-script'), // Spawn this script when max-charges is reached
     ['on-completion-script-args', []], // Optional args to pass to the script when launched
     ['no-tail', false], // By default, keeps a tail window open, because it's pretty important to know when this script is running (can't use home for anything else)
     ['reputation-threshold', 0.2], // By default, if we are this close to the rep needed for an unowned stanek upgrade (e.g. "Stanek's Gift - Serenity"), we will keep charging despite the 'max-charges' setting
-];
+] as const;
 
 export function autocomplete(data: { flags(schema: [string, ArgumentDefault][]): unknown }, _args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 
@@ -98,7 +128,7 @@ export async function main(ns: NS): Promise<unknown> {
             return log(ns, "ERROR: You must manually populate your stanek grid with your desired fragments before you run this script to charge them.", true, 'error');
     }
 
-    currentServer = await getNsDataThroughFile(ns, `ns.getHostname()`);
+    currentServer = await getNsDataThroughFile(ns, `ns.getHostname()`, null, [], false, 5, 50, false, parseString);
     maxCharges = options['max-charges']; // Don't bother adding charges beyond this amount
     idealReservedRam = 32; // Reserve this much RAM, if it wouldnt make a big difference anyway. Leaves room for other temp-scripts to spawn.
     let startupScript = options['on-startup-script'];
@@ -128,13 +158,13 @@ export async function main(ns: NS): Promise<unknown> {
     if (sf4Level == 0) {
         log(ns, `INFO: SF4 required to get owned faction rep and augmentation info. Ignoring the --reputation-threshold setting.`);
     } else {
-        const ownedAugmentations = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations(true)`, '/Temp/player-augs-purchased.txt');
+        const ownedAugmentations = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations(true)`, '/Temp/player-augs-purchased.txt', [], false, 5, 50, false, parseStringArray);
         const [strAwakening, strSerenity] = ["Stanek's Gift - Awakening", "Stanek's Gift - Serenity"];
         const [awakeningOwned, serenityOwned] = [ownedAugmentations.includes(strAwakening), ownedAugmentations.includes(strSerenity)];
         if (!awakeningOwned || !serenityOwned) {
             [awakeningRep, serenityRep] = await getNsDataThroughFile(ns,
                 `[${[strAwakening, strSerenity].map(a => `ns.singularity.getAugmentationRepReq(\"${a}\")`)}]`,
-                '/Temp/stanek-aug-rep-reqs.txt');
+                '/Temp/stanek-aug-rep-reqs.txt', [], false, 5, 50, false, parseNumberPair);
             log(ns, `INFO: Stanek Augmentations Rep Requirements are Awakening: ${formatNumberShort(awakeningRep)}, ` +
                 `Serenity: ${formatNumberShort(serenityRep)} (--reputation-threshold = ${options['reputation-threshold']})`);
         }
@@ -191,7 +221,7 @@ async function getFragmentsToCharge(ns: NS): Promise<ChargeableFragment[] | unde
         return undefined;
     }
     // If we have SF4, get our updated faction rep, and determine if we should continue past --max-charges to earn rep for the next augmentation
-    const churchRep = sf4Level ? await getNsDataThroughFile(ns, 'ns.singularity.getFactionRep(ns.args[0])', null, ["Church of the Machine God"]) : 0;
+    const churchRep = sf4Level ? await getNsDataThroughFile(ns, 'ns.singularity.getFactionRep(ns.args[0])', null, ["Church of the Machine God"], false, 5, 50, false, parseNumber) : 0;
     const shouldContinue = shouldContinueForAug(churchRep);
 
     // Collect information about each fragment's charge status, and prepare a status update
@@ -280,5 +310,5 @@ async function tryChargeAllFragments(ns: NS, fragmentsToCharge: ChargeableFragme
  * @param {NS} ns
  * @returns {Promise<ActiveFragment[]>} **/
 async function getActiveFragments(ns: NS): Promise<ChargeableFragment[]> {
-    return await getNsDataThroughFile(ns, 'ns.stanek.activeFragments()');
+    return await getNsDataThroughFile(ns, 'ns.stanek.activeFragments()', null, [], false, 5, 50, false, parseFragments);
 }

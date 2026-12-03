@@ -17,14 +17,14 @@ interface AnalyzeOptions {
     'disable-formulas-api': boolean;
 }
 
-const argsSchema: Array<[string, string | number | boolean | string[] | null]> = [
+const argsSchema = [
     ['all', false], // Set to true to report on all servers, not just the ones within our hack level
     ['silent', false], // Set to true to disable outputting the best servers to the terminal
     ['at-hack-level', 0], // Simulate expected gains when the player reaches the specified hack level. 0 means use the player's current hack level.
     ['hack-percent', -1], // Compute gains when hacking a certain percentage of each server's money. -1 estimates hack percentage based on current ram available, capped at 98%
     ['include-hacknet-ram', false], // Whether to include hacknet servers' RAM when computing current ram available
     ['disable-formulas-api', false], // Disables use of the formulas API even if it is available (useful for debugging the fallback logic used when formulas is unavailable)
-];
+] as const;
 
 export function autocomplete(data: { flags: (schema: typeof argsSchema) => unknown }, args: string[]): string[] {
     data.flags(argsSchema);

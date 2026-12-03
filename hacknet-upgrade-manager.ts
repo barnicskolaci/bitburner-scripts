@@ -1,4 +1,4 @@
-import { getConfiguration, disableLogs, formatDuration, formatMoney, } from './helpers.js'
+import { getConfiguration, disableLogs, formatDuration, formatMoney, optionalNumberOption } from './helpers.js'
 import { hacknetProduction, chooseHacknetInvestment, progressionReserve, infrastructureGoalFile, type HacknetOffer, type InstallState, type InfrastructureGoal } from './infrastructure-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
 
@@ -28,8 +28,6 @@ interface HacknetUpgrade {
     addedProduction: (stats: HacknetStats) => number;
 }
 
-type HacknetArgument = [string, string | boolean | number | null];
-
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -46,22 +44,22 @@ function isInfrastructureGoal(value: unknown): value is InfrastructureGoal {
 }
 
 let haveHacknetServers = true; // Cached flag after detecting whether we do (or don't) have hacknet servers
-const argsSchema: HacknetArgument[] = [
+const argsSchema = [
     ['max-payoff-time', '1h'], // Controls how far to upgrade hacknets. Can be a number of seconds, or an expression of minutes/hours (e.g. '123m', '4h')
     ['continuous', false], // Set to true to run continuously, otherwise, it runs once
     ['interval', 1000], // Rate at which the program purchases upgrades when running continuously
     ['max-spend', Number.MAX_VALUE], // The maximum amount of money to spend on upgrades
     ['toast', false], // Set to true to toast purchases
-    ['reserve', null], // Reserve this much cash (defaults to contents of reserve.txt if not specified)
+    optionalNumberOption('reserve'), // Reserve this much cash (defaults to contents of reserve.txt if not specified)
     ['max-upgrades-per-run', 1], // Bounded batch for periodically scheduled ROI purchases.
     ['calibrated-roi', false], // Enabled by daemon for ordinary routes only.
     ['hash-servers', false],
     ['node-money-multiplier', 1],
 
-];
+] as const;
 
 export function autocomplete(data: { flags: (schema: typeof argsSchema) => void }, _args: readonly string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 

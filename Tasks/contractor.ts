@@ -24,7 +24,11 @@ export async function main(ns: NS): Promise<void | string> {
 
     disableLogs(ns, ["scan"]);
     ns.print("Getting server list...");
-    const normalServers: string[] = await getNsDataThroughFile(ns, 'scanAllServers(ns)');
+    const normalServers = await getNsDataThroughFile(ns, 'scanAllServers(ns)', null, [], false, 5, 50, false, (value: unknown): string[] => {
+        if (!Array.isArray(value) || !value.every((entry: unknown) => typeof entry === 'string'))
+            throw new TypeError('Network scan did not return server names.');
+        return value;
+    });
     const darknetServers: string[] = await getKnownDarknetServers(ns);
     const servers = [...new Set([...normalServers, ...darknetServers])];
     ns.print(`Got ${normalServers.length} normal and ${darknetServers.length} known Darknet servers. ` +

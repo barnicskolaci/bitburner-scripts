@@ -1,11 +1,31 @@
-import { log, getConfiguration, getNsDataThroughFile } from './helpers.js';
+import { log, getConfiguration, getNsDataThroughFile, optionalNumberOption } from './helpers.js';
 const argsSchema = [
     ['clear', false], // If set to true, will clear whatever layout is already there and create a new one
-    ['force-width', null], // Force the layout less than or equal to the specified width
-    ['force-height', null], // Force the layout less than or equal to the specified height
+    optionalNumberOption('force-width'), // Force the layout less than or equal to the specified width
+    optionalNumberOption('force-height'), // Force the layout less than or equal to the specified height
 ];
+function parseNumber(value) {
+    if (typeof value !== 'number')
+        throw new TypeError('Expected a number from the game API.');
+    return value;
+}
+function parseBoolean(value) {
+    if (typeof value !== 'boolean')
+        throw new TypeError('Expected a boolean from the game API.');
+    return value;
+}
+function parseArray(value) {
+    if (!Array.isArray(value))
+        throw new TypeError('Expected an array from the game API.');
+    return value;
+}
+function parseCurrentNode(value) {
+    if (typeof value !== 'object' || value === null)
+        throw new TypeError('Invalid reset information.');
+    return parseNumber(Reflect.get(value, 'currentNode'));
+}
 export function autocomplete(data, _args) {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 /** @param {NS} ns */
@@ -15,13 +35,13 @@ export async function main(ns) {
         return;
     // Check if stanek was previously placed
     if (!options['clear']) {
-        const fragments = await getNsDataThroughFile(ns, 'ns.stanek.activeFragments()');
+        const fragments = await getNsDataThroughFile(ns, 'ns.stanek.activeFragments()', null, [], false, 5, 50, false, parseArray);
         if (fragments.length > 0)
             return log(ns, `WARNING: Nothing to do, you've already populated Stanek's Gift. Exiting...`, true);
     }
     // Find the saved layout that best matches
-    const height = options['force-height'] || await getNsDataThroughFile(ns, 'ns.stanek.giftHeight()');
-    const width = options['force-width'] || await getNsDataThroughFile(ns, 'ns.stanek.giftWidth()');
+    const height = options['force-height'] || await getNsDataThroughFile(ns, 'ns.stanek.giftHeight()', null, [], false, 5, 50, false, parseNumber);
+    const width = options['force-width'] || await getNsDataThroughFile(ns, 'ns.stanek.giftWidth()', null, [], false, 5, 50, false, parseNumber);
     const usableLayouts = layouts.filter(l => l.height <= height && l.width <= width);
     const bestLayout = usableLayouts.sort((l1, l2) => // Use the layout with the least amount of unused rows/columns
      (height - l1.height + width - l1.width) - (height - l2.height + width - l2.width))[0];
@@ -31,15 +51,14 @@ export async function main(ns) {
         `has height: ${bestLayout.height} width: ${bestLayout.width} fragments: ${bestLayout.fragments.length}`);
     // Clear any prior layout if enabled
     if (options['clear']) {
-        await getNsDataThroughFile(ns, 'ns.stanek.clearGift() || true', '/Temp/stanek-clearGift.txt');
+        await getNsDataThroughFile(ns, 'ns.stanek.clearGift() || true', '/Temp/stanek-clearGift.txt', [], false, 5, 50, false, parseBoolean);
         log(ns, 'Cleared any existing stanek layout.');
     }
     // If we're in a bladeburner BN, and there's no bladeburner piece in our selected layout (id=30),
     // replace the identically shaped hacking multi piece  with this one.
     const has0butNot30 = bestLayout.fragments.some(p => p.id == 0) && !bestLayout.fragments.some(p => p.id == 30);
     if (has0butNot30) {
-        const bitnodeN = (await getNsDataThroughFile(ns, 'ns.getResetInfo()')).currentNode;
-        ;
+        const bitnodeN = await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseCurrentNode);
         if (bitnodeN == 6 || bitnodeN == 7) {
             log(ns, `We're in a bladeburner node, replacing a hack piece with the bladeburner piece.`);
             const hackingFragment = bestLayout.fragments.find(p => p.id == 0);
@@ -49,7 +68,7 @@ export async function main(ns) {
     }
     // Place the layout
     log(ns, `Placing ${bestLayout.fragments.length} fragments:\n` + JSON.stringify(bestLayout.fragments));
-    const result = await getNsDataThroughFile(ns, 'JSON.parse(ns.args[0]).reduce((t, f) => ns.stanek.placeFragment(f.x, f.y, f.rotation, f.id) && t, true)', '/Temp/stanek-placeFragments.txt', [JSON.stringify(bestLayout.fragments)]);
+    const result = await getNsDataThroughFile(ns, 'JSON.parse(ns.args[0]).reduce((t, f) => ns.stanek.placeFragment(f.x, f.y, f.rotation, f.id) && t, true)', '/Temp/stanek-placeFragments.txt', [JSON.stringify(bestLayout.fragments)], false, 5, 50, false, parseBoolean);
     if (result)
         log(ns, `SUCCESS: Placed ${bestLayout.fragments.length} Stanek fragments.`, true, 'success');
     else

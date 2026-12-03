@@ -1,4 +1,4 @@
-import { getConfiguration, disableLogs, formatDuration, formatMoney, } from './helpers.js';
+import { getConfiguration, disableLogs, formatDuration, formatMoney, optionalNumberOption } from './helpers.js';
 import { hacknetProduction, chooseHacknetInvestment, progressionReserve, infrastructureGoalFile } from './infrastructure-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
 function isRecord(value) {
@@ -20,14 +20,14 @@ const argsSchema = [
     ['interval', 1000], // Rate at which the program purchases upgrades when running continuously
     ['max-spend', Number.MAX_VALUE], // The maximum amount of money to spend on upgrades
     ['toast', false], // Set to true to toast purchases
-    ['reserve', null], // Reserve this much cash (defaults to contents of reserve.txt if not specified)
+    optionalNumberOption('reserve'), // Reserve this much cash (defaults to contents of reserve.txt if not specified)
     ['max-upgrades-per-run', 1], // Bounded batch for periodically scheduled ROI purchases.
     ['calibrated-roi', false], // Enabled by daemon for ordinary routes only.
     ['hash-servers', false],
     ['node-money-multiplier', 1],
 ];
 export function autocomplete(data, _args) {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 /** @param {NS} ns **/

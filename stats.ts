@@ -23,14 +23,111 @@ function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const argsSchema: [string, boolean][] = [
+function parseNumber(value: unknown): number {
+    if (typeof value !== 'number') throw new TypeError('Expected a number from the game API.');
+    return value;
+}
+
+function parseBoolean(value: unknown): boolean {
+    if (typeof value !== 'boolean') throw new TypeError('Expected a boolean from the game API.');
+    return value;
+}
+
+function parseStringArray(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.every((entry: unknown) => typeof entry === 'string')) throw new TypeError('Expected a string array.');
+    return value;
+}
+
+function parseNumberPair(value: unknown): [number, number] {
+    if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== 'number' || typeof value[1] !== 'number')
+        throw new TypeError('Expected a pair of numeric values.');
+    return [value[0], value[1]];
+}
+
+function parseResetNode(value: unknown): number {
+    if (!isRecord(value)) throw new TypeError('Invalid reset information.');
+    return parseNumber(value['currentNode']);
+}
+
+function parseProcessSnapshots(value: unknown): ManagerProcessSnapshot[] {
+    if (!Array.isArray(value)) throw new TypeError('Expected a process list.');
+    return value.map((entry: unknown) => {
+        if (!isRecord(entry) || typeof entry['filename'] !== 'string' || typeof entry['pid'] !== 'number' || !Array.isArray(entry['args']) ||
+            !entry['args'].every((arg: unknown) => typeof arg === 'string' || typeof arg === 'number' || typeof arg === 'boolean'))
+            throw new TypeError('Invalid process information.');
+        return { filename: entry['filename'], pid: entry['pid'], args: entry['args'] };
+    });
+}
+
+function parseProgressionSample(value: unknown): ProgressionSample {
+    if (!isRecord(value)) throw new TypeError('Invalid progression sample.');
+    const rep = value['rep'];
+    if (rep !== undefined && rep !== null && typeof rep !== 'number') throw new TypeError('Invalid faction reputation value.');
+    const workValue = value['work'];
+    const sample: ProgressionSample = {};
+    if (rep !== undefined) sample.rep = rep;
+    if (workValue === null) sample.work = null;
+    else if (workValue !== undefined) {
+        if (!isRecord(workValue)) throw new TypeError('Invalid work snapshot.');
+        const work: CurrentWorkSnapshot = {};
+        for (const key of ['type', 'classType', 'crimeType', 'companyName', 'factionName'] as const) {
+            const field = workValue[key];
+            if (field !== undefined) {
+                if (typeof field !== 'string') throw new TypeError('Work snapshot fields must be text.');
+                work[key] = field;
+            }
+        }
+        sample.work = work;
+    }
+    return sample;
+}
+
+function parseGangInfo(value: unknown): GangHudInfo | false {
+    if (value === false) return false;
+    if (!isRecord(value)) throw new TypeError('Invalid gang information.');
+    const faction = value['faction'];
+    if (typeof faction !== 'string') throw new TypeError('Invalid gang faction.');
+    const fields = ['moneyGainRate', 'respect', 'respectGainRate', 'territory', 'power', 'territoryClashChance'] as const;
+    const values = fields.map(key => parseNumber(value[key]));
+    if (typeof value['isHacking'] !== 'boolean' || typeof value['territoryWarfareEngaged'] !== 'boolean')
+        throw new TypeError('Invalid gang status flags.');
+    const [moneyGainRate, respect, respectGainRate, territory, power, territoryClashChance] = values;
+    if (moneyGainRate === undefined || respect === undefined || respectGainRate === undefined || territory === undefined || power === undefined || territoryClashChance === undefined)
+        throw new TypeError('Incomplete gang information.');
+    return { moneyGainRate, faction, respect, respectGainRate, territory, isHacking: value['isHacking'], power,
+        territoryWarfareEngaged: value['territoryWarfareEngaged'], territoryClashChance };
+}
+
+function parseHudServers(value: unknown): HudServerInfo[] {
+    if (!Array.isArray(value)) throw new TypeError('Expected a server list.');
+    return value.map((entry: unknown) => {
+        if (!isRecord(entry) || typeof entry['hostname'] !== 'string' || typeof entry['hasAdminRights'] !== 'boolean' ||
+            typeof entry['purchasedByPlayer'] !== 'boolean' || typeof entry['maxRam'] !== 'number' ||
+            typeof entry['ramUsed'] !== 'number' || typeof entry['cpuCores'] !== 'number')
+            throw new TypeError('Invalid server information.');
+        return { hostname: entry['hostname'], hasAdminRights: entry['hasAdminRights'], purchasedByPlayer: entry['purchasedByPlayer'],
+            maxRam: entry['maxRam'], ramUsed: entry['ramUsed'], cpuCores: entry['cpuCores'] };
+    });
+}
+
+function parseDarknetData(value: unknown): DarknetData {
+    if (!isRecord(value) || !Array.isArray(value['logs'])) throw new TypeError('Invalid Darknet HUD data.');
+    const money = parseNumber(value['money']), max = parseNumber(value['max']), used = parseNumber(value['used']), active = parseNumber(value['active']);
+    const logs: [number, string[]][] = value['logs'].map((entry: unknown) => {
+        if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== 'number') throw new TypeError('Invalid Darknet log entry.');
+        return [entry[0], parseStringArray(entry[1])];
+    });
+    return { money, max, used, active, logs };
+}
+
+const argsSchema = [
     ['show-peoplekilled', false],
     ['hide-stocks', false],
     ['hide-RAM-utilization', false],
-];
+] as const;
 
 export function autocomplete(data: { flags(schema: [string, string | number | boolean | string[]][]): unknown }, args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 
@@ -46,8 +143,7 @@ export async function main(ns: NS): Promise<void> {
     if (!options || (await instanceCount(ns)) > 1) return; // Prevent multiple instances of this script from being started, even with different args.
 
     const dictSourceFiles = await getActiveSourceFiles(ns, false); // Find out what source files the user has unlocked
-    let resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()');
-    const bitNode = resetInfo.currentNode;
+    const bitNode = await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseResetNode);
     disableLogs(ns, ['sleep']);
 
     // Globals need to reset at startup. Otherwise, they can survive e.g. flumes and new BNs and return stale results
@@ -182,7 +278,7 @@ async function getHudData(ns: NS, bitNode: number, dictSourceFiles: Record<numbe
         const val1: HudRowConfig = ["Hashes"];
         const val2: HudRowConfig = [" "]; // Blank line placeholder for when hashes are being liquidated
         if (9 in dictSourceFiles || 9 == bitNode) { // Section not relevant if you don't have access to hacknet servers
-            const hashes = await getNsDataThroughFile(ns, '[ns.hacknet.numHashes(), ns.hacknet.hashCapacity()]', '/Temp/hash-stats.txt')
+            const hashes = await getNsDataThroughFile(ns, '[ns.hacknet.numHashes(), ns.hacknet.hashCapacity()]', '/Temp/hash-stats.txt', [], false, 5, 50, false, parseNumberPair)
             if (hashes[1] > 0) {
                 val1.push(true, `${formatNumberShort(hashes[0], 3, 1)}/${formatNumberShort(hashes[1], 3, 1)}`,
                     `Current Hashes ${hashes[0].toLocaleString('en')} / Current Hash Capacity ${hashes[1].toLocaleString('en')}`)
@@ -191,7 +287,7 @@ async function getHudData(ns: NS, bitNode: number, dictSourceFiles: Record<numbe
                 const liquidatingHashes: HudProcessInfo[] = await (async () =>
                     await getNsDataThroughFile(ns,
                         `ns.ps('home').filter(p => p.filename == ns.args[0] && p.args.includes('--liquidate'))`,
-                        '/Temp/hash-liquidation-scripts.txt', [spendHashesScript])
+                        '/Temp/hash-liquidation-scripts.txt', [spendHashesScript], false, 5, 50, false, parseProcessSnapshots)
                 )();
                 if (liquidatingHashes.length > 0)
                     val2.push(true, "Liquidating", `You have ${liquidatingHashes.length} script` +
@@ -218,8 +314,8 @@ async function getHudData(ns: NS, bitNode: number, dictSourceFiles: Record<numbe
     }
 
     // Show total instantaneous script income and experience per second (values provided directly by the game)
-    const totalScriptInc = await getNsDataThroughFile(ns, 'ns.getTotalScriptIncome()');
-    const totalScriptExp = await getNsDataThroughFile(ns, 'ns.getTotalScriptExpGain()');
+    const totalScriptInc = await getNsDataThroughFile(ns, 'ns.getTotalScriptIncome()', null, [], false, 5, 50, false, parseNumberPair);
+    const totalScriptExp = await getNsDataThroughFile(ns, 'ns.getTotalScriptExpGain()', null, [], false, 5, 50, false, parseNumber);
     hudData.push(["Scr Inc", true, formatMoney(totalScriptInc[0], 3, 2) + '/sec', "Total 'instantaneous' income per second being earned across all scripts running on all servers."]);
     hudData.push(["Scr Exp", true, formatNumberShort(totalScriptExp, 3, 2) + '/sec', "Total 'instantaneous' hack experience per second being earned across all scripts running on all servers."]);
 
@@ -280,8 +376,7 @@ async function getHudData(ns: NS, bitNode: number, dictSourceFiles: Record<numbe
     {
         const val: HudRowConfig = ["Kills"]
         if (options['show-peoplekilled']) {
-            const playerInfo = await getNsDataThroughFile(ns, 'ns.getPlayer()');
-            const numPeopleKilled = playerInfo.numPeopleKilled;
+            const numPeopleKilled = await getNsDataThroughFile(ns, 'ns.getPlayer().numPeopleKilled', null, [], false, 5, 50, false, parseNumber);
             val.push(true, formatSixSigFigs(numPeopleKilled), "Count of successful Homicides. Note: The most kills you need is 30 for 'Speakers for the Dead'");
         } else val.push(false)
         hudData.push(val)
@@ -294,9 +389,9 @@ async function getHudData(ns: NS, bitNode: number, dictSourceFiles: Record<numbe
         // Bladeburner API unlocked
         if ((7 in dictSourceFiles || 7 == bitNode)
             // Check if we're in bladeburner. Once we find we are, we don't have to check again.
-            && (playerInBladeburner = playerInBladeburner || await getNsDataThroughFile(ns, 'ns.bladeburner.inBladeburner()'))) {
-            const bbRank = await getNsDataThroughFile(ns, 'ns.bladeburner.getRank()');
-            const bbSP = await getNsDataThroughFile(ns, 'ns.bladeburner.getSkillPoints()');
+            && (playerInBladeburner = playerInBladeburner || await getNsDataThroughFile(ns, 'ns.bladeburner.inBladeburner()', null, [], false, 5, 50, false, parseBoolean))) {
+            const bbRank = await getNsDataThroughFile(ns, 'ns.bladeburner.getRank()', null, [], false, 5, 50, false, parseNumber);
+            const bbSP = await getNsDataThroughFile(ns, 'ns.bladeburner.getSkillPoints()', null, [], false, 5, 50, false, parseNumber);
             val1.push(true, formatSixSigFigs(bbRank), "Your current bladeburner rank");
             val2.push(true, formatSixSigFigs(bbSP), "Your current unspent bladeburner skill points");
         } else {
@@ -356,7 +451,7 @@ async function getHudData(ns: NS, bitNode: number, dictSourceFiles: Record<numbe
     // Show current share power
     {
         const val: HudRowConfig = ["Share Pwr"]
-        const sharePower = await getNsDataThroughFile(ns, 'ns.getSharePower()');
+        const sharePower = await getNsDataThroughFile(ns, 'ns.getSharePower()', null, [], false, 5, 50, false, parseNumber);
         // Bitburner bug: Trace amounts of share power sometimes left over after we stop sharing
         if (sharePower > 1.0001) {
             val.push(true, formatNumberShort(sharePower, 3, 2),
@@ -466,7 +561,7 @@ async function progressionRows(ns: NS, bitNode: number, sf: Record<number, numbe
                 ns,
                 '({work: ns.singularity.getCurrentWork(), rep: ns.args[0] ? ns.singularity.getFactionRep(ns.args[0]) : null})',
                 "/Temp/progression-hud-sample.txt",
-                [faction], false, 1, 50, true
+                [faction], false, 1, 50, true, parseProgressionSample
             );
         } catch {
             progressionSample = null;
@@ -552,14 +647,14 @@ function formatSixSigFigs(value: number, minDecimalPlaces = 0, maxDecimalPlaces 
 /** @param {NS} ns
  *  @returns {Promise<GangGenInfo|boolean>} Gang information, if we're in a gang, or False */
 async function getGangInfo(ns: NS): Promise<GangHudInfo | false> {
-    return await getNsDataThroughFile(ns, 'ns.gang.inGang() ? ns.gang.getGangInformation() : false', '/Temp/gang-stats.txt')
+    return await getNsDataThroughFile(ns, 'ns.gang.inGang() ? ns.gang.getGangInformation() : false', '/Temp/gang-stats.txt', [], false, 5, 50, false, parseGangInfo)
 }
 
 /** @param {NS} ns
  * @returns {Promise<Server[]>} **/
 async function getAllServersInfo(ns: NS): Promise<HudServerInfo[]> {
-    const serverNames = await getNsDataThroughFile(ns, 'scanAllServers(ns)');
-    return await getNsDataThroughFile(ns, 'ns.args.map(ns.getServer)', '/Temp/getServers.txt', serverNames);
+    const serverNames = await getNsDataThroughFile(ns, 'scanAllServers(ns)', null, [], false, 5, 50, false, parseStringArray);
+    return await getNsDataThroughFile(ns, 'ns.args.map(ns.getServer)', '/Temp/getServers.txt', serverNames, false, 5, 50, false, parseHudServers);
 }
 
 /** Inject the CSS that controls how custom HUD elements are displayed. */
@@ -671,7 +766,7 @@ async function darknetHud(ns: NS): Promise<HudRowConfig[]> {
                 })()`,
                 "/Temp/darknet-hud-sample.txt",
                 [JSON.stringify([...dnHosts])],
-                false, 1, 50, true
+                false, 1, 50, true, parseDarknetData
             );
 
             dnError = false;

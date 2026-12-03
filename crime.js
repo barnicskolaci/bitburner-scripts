@@ -40,7 +40,12 @@ async function legacyAutoCrime(ns, crime = "Mug") {
             return;
         }
         tail(ns); // Force a tail window open when auto-criming, or else it's very difficult to stop if it was accidentally closed.
-        let wait = 10 + (await getNsDataThroughFile(ns, 'ns.singularity.commitCrime(ns.args[0])', null, [crime]));
+        const crimeTime = await getNsDataThroughFile(ns, 'ns.singularity.commitCrime(ns.args[0])', null, [crime], false, 5, 50, false, (value) => {
+            if (typeof value !== 'number')
+                throw new TypeError('Crime API did not return a duration.');
+            return value;
+        });
+        let wait = 10 + crimeTime;
         ns.print(`Karma: ${formatNumberShort(ns.heart.break())} Committing crime \"${crime}\" and sleeping for ${formatDuration(wait)}...`);
         await ns.sleep(wait);
     }

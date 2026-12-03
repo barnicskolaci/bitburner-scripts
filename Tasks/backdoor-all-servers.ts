@@ -2,17 +2,48 @@ import type { NS } from '../types/NetscriptDefinitions.js';
 
 import { getNsDataThroughFile, getFilePath, getConfiguration, instanceCount, log, getErrorInfo } from '../helpers.js'
 
-const argsSchema: Array<[string, string | number | boolean | string[]]> = [
+const argsSchema = [
     ['spawn-delay', 50], // Delay to allow time for `installBackdoor` to start running before a we connect back to 'home' and optionally start backdooring the next server
     ['reserved-home-ram', 22], // Don't spawn additional backdoor scripts if home free ram dips below this amount (each parallel backdoor consumes 3.6 GB)
-];
+] as const;
+
+function parseNumberResult(value: unknown): number {
+    if (typeof value !== 'number') throw new TypeError('Expected a number from the game API.');
+    return value;
+}
+
+function parseStringArrayResult(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.every((entry: unknown) => typeof entry === 'string'))
+        throw new TypeError('Expected server names from the game API.');
+    return value;
+}
+
+function parseNumberRecordResult(value: unknown): Record<string, number> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('Expected a number record.');
+    const result: Record<string, number> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (typeof entry !== 'number') throw new TypeError('Server hacking levels must be numeric.');
+        result[key] = entry;
+    }
+    return result;
+}
+
+function parseBooleanRecordResult(value: unknown): Record<string, boolean> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('Expected a boolean record.');
+    const result: Record<string, boolean> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (typeof entry !== 'boolean') throw new TypeError('Server root flags must be boolean.');
+        result[key] = entry;
+    }
+    return result;
+}
 
 interface BackdoorAutocompleteData {
     flags(schema: Array<[string, string | number | boolean | string[]]>): unknown;
 }
 
 export function autocomplete(data: BackdoorAutocompleteData, args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 
@@ -22,7 +53,8 @@ export function autocomplete(data: BackdoorAutocompleteData, args: string[]): st
 export async function main(ns: NS): Promise<unknown> {
     let notAtHome = false;
     try {
-        const options: { 'spawn-delay': number; 'reserved-home-ram': number } = getConfiguration(ns, argsSchema);
+        const options = getConfiguration(ns, argsSchema);
+        if (!options) return;
 
         // Prevent multiple instances of this script from being started
         if (await instanceCount(ns, "home", false, false) > 1)
@@ -32,13 +64,13 @@ export async function main(ns: NS): Promise<unknown> {
 
         const servers: string[] = ["home"];
         const routes: Record<string, string[]> = { home: ["home"] };
-        const myHackingLevel: number = await getNsDataThroughFile(ns, 'ns.getHackingLevel()');
+        const myHackingLevel = await getNsDataThroughFile(ns, 'ns.getHackingLevel()', null, [], false, 5, 50, false, parseNumberResult);
         // Scan all servers and keep track of the path to get to them
         ns.disableLog("scan");
         for (let i = 0; i < servers.length; i++) {
             const server = servers[i];
             if (server === undefined) continue;
-            const connectedServers: string[] = await getNsDataThroughFile(ns, `ns.scan(ns.args[0])`, null, [server]);
+            const connectedServers = await getNsDataThroughFile(ns, `ns.scan(ns.args[0])`, null, [server], false, 5, 50, false, parseStringArrayResult);
             for (const next of connectedServers) {
                 if (servers.includes(next)) continue;
                 const parentRoute = routes[server];
@@ -50,19 +82,19 @@ export async function main(ns: NS): Promise<unknown> {
         }
 
         // Keep owned servers in the scan routes and exclude them from the target list.
-        const hackableServers: string[] = await getNsDataThroughFile(ns,
+        const hackableServers = await getNsDataThroughFile(ns,
             'ns.args.filter(host => !ns.getServer(host).purchasedByPlayer)',
-            '/Temp/backdoor-unowned-servers.txt', servers);
+            '/Temp/backdoor-unowned-servers.txt', servers, false, 5, 50, false, parseStringArrayResult);
         if (hackableServers.length === 0) return;
 
         // Get the required hacking level of each server
-        const dictRequiredHackingLevels: Record<string, number> = await getNsDataThroughFile(ns,
+        const dictRequiredHackingLevels = await getNsDataThroughFile(ns,
             `Object.fromEntries(ns.args.map(server => [server, ns.getServerRequiredHackingLevel(server)]))`,
-            '/Temp/getServerRequiredHackingLevel-all.txt', hackableServers);
+            '/Temp/getServerRequiredHackingLevel-all.txt', hackableServers, false, 5, 50, false, parseNumberRecordResult);
         // Get the root status for each server
-        const dictRootAccess: Record<string, boolean> = await getNsDataThroughFile(ns,
+        const dictRootAccess = await getNsDataThroughFile(ns,
             `Object.fromEntries(ns.args.map(server => [server, ns.hasRootAccess(server)]))`,
-            '/Temp/hasRootAccess-all.txt', hackableServers);
+            '/Temp/hasRootAccess-all.txt', hackableServers, false, 5, 50, false, parseBooleanRecordResult);
 
         ns.print(`${hackableServers.length} not-owned servers on the network.`);
         ns.print(`${hackableServers.filter(s => dictRootAccess[s]).length} servers are currently rooted.`);
@@ -70,9 +102,9 @@ export async function main(ns: NS): Promise<unknown> {
         ns.print(`${hackableServers.filter(s => myHackingLevel > (dictRequiredHackingLevels[s] ?? Number.NaN) && dictRootAccess[s] === true).length} rooted servers are within our hack level (${myHackingLevel})`);
 
         // Get the set of servers that do not yet have a backdoor installed
-        let toBackdoor: string[] = await getNsDataThroughFile(ns,
+        let toBackdoor = await getNsDataThroughFile(ns,
             `ns.args.filter(server => !ns.getServer(server).backdoorInstalled)`,
-            '/Temp/getServers-where-not-backdoorInstalled.txt', hackableServers);
+            '/Temp/getServers-where-not-backdoorInstalled.txt', hackableServers, false, 5, 50, false, parseStringArrayResult);
         let count = toBackdoor.length;
         // Early exit condition if there are no servers left to backdoor
         ns.print(`${count} servers have yet to be backdoored.`);
@@ -93,9 +125,9 @@ export async function main(ns: NS): Promise<unknown> {
 
         // Collect information about any servers still being backdoored (from a prior run), so we can skip them
         let scriptPath = getFilePath('/Tasks/backdoor-all-servers.js.backdoor-one.js');
-        const serversBeingBackdoored: string[] = await getNsDataThroughFile(ns,
+        const serversBeingBackdoored = await getNsDataThroughFile(ns,
             'ns.ps().filter(script => script.filename == ns.args[0]).map(script => script.args[0])',
-            '/Temp/servers-being-backdoored.txt', [scriptPath]);
+            '/Temp/servers-being-backdoored.txt', [scriptPath], false, 5, 50, false, parseStringArrayResult);
 
         for (const server of toBackdoor) {
             if (serversBeingBackdoored.includes(server)) {
@@ -106,7 +138,7 @@ export async function main(ns: NS): Promise<unknown> {
             // If we're running low on home ram, don't spawn any more backdoor scripts
             const homeFreeRam = await getNsDataThroughFile(ns,
                 'ns.getServerMaxRam(ns.args[0]) - ns.getServerUsedRam(ns.args[0])',
-                '/Temp/getServerFreeRam.txt', ["home"]);
+                '/Temp/getServerFreeRam.txt', ["home"], false, 5, 50, false, parseNumberResult);
             if (homeFreeRam < options['reserved-home-ram'])
                 return log(ns, `WARNING: Home is low on RAM, will skip backdooring remaining servers.`);
 

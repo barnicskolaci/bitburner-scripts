@@ -1,5 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
-import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js'
+import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration, optionalNumberOption } from './helpers.js'
 import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, refreshCloudSpending } from './infrastructure-policy.js';
 
 import type { NS } from '@ns';
@@ -36,13 +36,13 @@ let pctReservedMoney: number;
 let budget: number;
 
 let options: HostManagerOptions;
-const argsSchema: [string, string | number | boolean | null][] = [
+const argsSchema = [
     ['run-continuously', false], // Set to true to run continuously
     ['interval', 10000], // Update interval (in milliseconds) when running continuously
     ['min-ram-exponent', 5], // the minimum amount of ram to purchase
     ['roi-gate', false], // Enabled by daemon for ordinary hacking nodes.
     ['utilization-trigger', 0.80], // the percentage utilization that will trigger an attempted purchase
-    ['absolute-reserve', null], // Set to reserve a fixed amount of money. Defaults to the contents of reserve.txt on home
+    optionalNumberOption('absolute-reserve'), // Set to reserve a fixed amount of money. Defaults to the contents of reserve.txt on home
     ['reserve-percent', 0.9], // Set to reserve a percentage of home money
     ['reserve-by-time', false], // Experimental exponential decay by time in the run. Starts willing to spend lots of money, falls off over time.
     ['reserve-by-time-decay-factor', 0.2], // Controls how quickly our % reserve increases from --reserve-percent to 100% over time. For example, if --reserve-percent is set to 0.05 (allow spending 95% of money), time to reduce spending to ~25% of money is ~6hrs at 0.2, ~4hrs at 0.3, ~2hrs at 0.5
@@ -50,7 +50,47 @@ const argsSchema: [string, string | number | boolean | null][] = [
     ['allow-worse-purchases', false], // Set to true to allow purchase of servers worse than our current best purchased server
     ['compare-to-home-threshold', 0.25], // Do not bother buying servers unless they are at least this big compared to current home RAM
     ['compare-to-network-ram-threshold', 0.02], // Do not bother buying servers unless they are at least this big compared to total network RAM
-];
+] as const;
+
+function parseNumber(value: unknown): number {
+    if (typeof value !== 'number') throw new TypeError('Expected a numeric result from the game API.');
+    return value;
+}
+
+function parseBoolean(value: unknown): boolean {
+    if (typeof value !== 'boolean') throw new TypeError('Expected a boolean result from the game API.');
+    return value;
+}
+
+function parseString(value: unknown): string {
+    if (typeof value !== 'string') throw new TypeError('Expected a text result from the game API.');
+    return value;
+}
+
+function parseStringArray(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.every((entry: unknown) => typeof entry === 'string'))
+        throw new TypeError('Expected a string array from the game API.');
+    return value;
+}
+
+function parseNullableStringArray(value: unknown): string[] | null {
+    return value === null ? null : parseStringArray(value);
+}
+
+function parseNumberRecord(value: unknown): Record<number, number> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('Expected a numeric record.');
+    const result: Record<number, number> = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (typeof entry !== 'number') throw new TypeError('Numeric record values must be numbers.');
+        result[Number(key)] = entry;
+    }
+    return result;
+}
+
+function parseLastAugReset(value: unknown): number {
+    if (typeof value !== 'object' || value === null || !('lastAugReset' in value)) throw new TypeError('Invalid reset information.');
+    return parseNumber(Reflect.get(value, 'lastAugReset'));
+}
 
 function costAtExponent(exponent: number): number {
     return costByRamExponent[exponent] ?? Number.NaN;
@@ -71,18 +111,18 @@ export async function main(ns: NS): Promise<unknown> {
     ns.disableLog('ALL')
 
     // Get the maximum number of purchased servers in this bitnode
-    maxPurchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerLimit()');
+    maxPurchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerLimit()', null, [], false, 5, 50, false, parseNumber);
     log(ns, `INFO: Max purchasable servers has been detected as ${maxPurchasedServers.toFixed(0)}.`);
     if (maxPurchasedServers == 0)
         return log(ns, `INFO: Shutting down due to host purchasing being disabled in this BN...`);
 
     // Get the maximum size of purchased servers in this bitnode
-    const purchasedServerMaxRam = await getNsDataThroughFile(ns, 'ns.cloud.getRamLimit()');
+    const purchasedServerMaxRam = await getNsDataThroughFile(ns, 'ns.cloud.getRamLimit()', null, [], false, 5, 50, false, parseNumber);
     maxPurchasableServerRamExponent = Math.log2(purchasedServerMaxRam);
     log(ns, `INFO: Max purchasable RAM has been detected as 2^${maxPurchasableServerRamExponent} (${formatRam(2 ** maxPurchasableServerRamExponent)}).`);
 
     // Gather one-time info in advance about how much RAM each size of server costs (Up to 2^30 to be future-proof, but we expect everything above 2^20 to be Infinity)
-    costByRamExponent = await getNsDataThroughFile(ns, 'Object.fromEntries([...Array(30).keys()].map(i => [i, ns.cloud.getServerCost(2**i)]))', '/Temp/host-costs.txt');
+    costByRamExponent = await getNsDataThroughFile(ns, 'Object.fromEntries([...Array(30).keys()].map(i => [i, ns.cloud.getServerCost(2**i)]))', '/Temp/host-costs.txt', [], false, 5, 50, false, parseNumberRecord);
 
     keepRunning = options['run-continuously'];
     pctReservedMoney = options['reserve-percent'];
@@ -138,10 +178,10 @@ function setStatus(ns: Pick<NS, 'print'>, logMessage: string): void | false {
   * Attempts to buy a server at or better than your home machine. **/
 async function tryToBuyBestServerPossible(ns: NS): Promise<void | false | string> {
     // Scan the set of all servers on the network that we own (or rooted) to get a sense of current RAM utilization
-    let rootedServers: string[] = await getNsDataThroughFile(ns, 'scanAllServers(ns).filter(s => ns.hasRootAccess(s))', '/Temp/rooted-servers.txt');
+    let rootedServers: string[] = await getNsDataThroughFile(ns, 'scanAllServers(ns).filter(s => ns.hasRootAccess(s))', '/Temp/rooted-servers.txt', [], false, 5, 50, false, parseStringArray);
     // Gether the list of all purchased servers.
     let purchasedServers: string[] | null = null;
-    try { purchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerNames()', null, null, null, 3, 5, /* silent errors */ true); } catch { /* Ignore */ }
+    try { purchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerNames()', null, null, null, 3, 5, true, parseNullableStringArray); } catch { /* Ignore */ }
     if (purchasedServers == null) // Early game, if we have insufficient RAM (1.05 GB cloud.getServerNames + 1.6 base cost), we can fall-back to guessing based on their name
         purchasedServers = rootedServers.filter(s => s.startsWith(purchasedServerName));
     // If some of the servers are hacknet servers, and they aren't being used for scripts, ignore the RAM they have available
@@ -177,12 +217,12 @@ async function tryToBuyBestServerPossible(ns: NS): Promise<void | false | string
     let prefix = 'Host-manager wants to buy another server, but ';
 
     // Determine our budget for spending money on home RAM
-    let cashMoney = await getNsDataThroughFile(ns, `ns.getServerMoneyAvailable(ns.args[0])`, null, ["home"]);
+    let cashMoney = await getNsDataThroughFile(ns, `ns.getServerMoneyAvailable(ns.args[0])`, null, ["home"], false, 5, 50, false, parseNumber);
     if (options['reserve-by-time']) { // Option to vary pctReservedMoney by time since augment.
         // Decay factor of 0.2 = Starts willing to spend 95% of our money, backing down to ~75% at 1 hour, ~60% at 2 hours, ~25% at 6 hours, and ~10% at 10 hours.
         // Decay factor of 0.3 = Starts willing to spend 95% of our money, backing down to ~66% at 1 hour, ~45% at 2 hours, ~23% at 4 hours, ~10% at 6 hours
         // Decay factor of 0.5 = Starts willing to spend 95% of our money, then halving every hour (to ~48% at 1 hour, ~24% at 2 hours, ~12% at 3 hours, etc)
-        const timeSinceLastAug = Date.now() - (await getNsDataThroughFile(ns, 'ns.getResetInfo()')).lastAugReset;
+        const timeSinceLastAug = Date.now() - await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseLastAugReset);
         const t = timeSinceLastAug / (60 * 60 * 1000); // Time since last aug, in hours.
         const decayFactor = options['reserve-by-time-decay-factor'];
         pctReservedMoney = 1.0 - (1.0 - options['reserve-percent']) * Math.pow(1 - decayFactor, t);
@@ -267,7 +307,7 @@ async function tryToBuyBestServerPossible(ns: NS): Promise<void | false | string
             if(size<minSize)break;
             if(exp<maxPurchasableServerRamExponent&&(size<homeRam*options['compare-to-home-threshold']||
                 size<totalMaxRam*options['compare-to-network-ram-threshold']))break;
-            const actualCost=upgrading?await getNsDataThroughFile(ns,'ns.cloud.getServerUpgradeCost(ns.args[0], ns.args[1])',null,[worstServerName,size]):costAtExponent(exp);
+            const actualCost=upgrading?await getNsDataThroughFile(ns,'ns.cloud.getServerUpgradeCost(ns.args[0], ns.args[1])',null,[worstServerName,size],false,5,50,false,parseNumber):costAtExponent(exp);
             const deltaRam=size-(upgrading?worstServerRam:0);
             roi=checkInfrastructure(ns,{kind:"cloud",cost:actualCost,addedRam:deltaRam,cash:ns.getServerMoneyAvailable("home"),
                 reserve:absReservedMoney,homeRam,networkRam:totalMaxRam});
@@ -303,10 +343,10 @@ async function tryToBuyBestServerPossible(ns: NS): Promise<void | false | string
         if(!options['roi-gate'])cost -= costAtExponent(Math.log2(worstServerRam))
         isUpgrade = true
         purchasedServer = (await getNsDataThroughFile(ns, `ns.cloud.upgradeServer(ns.args[0], ns.args[1])`, null,
-            [worstServerName, maxRamPossibleToBuy])) ? worstServerName : "";
+            [worstServerName, maxRamPossibleToBuy], false, 5, 50, false, parseBoolean)) ? worstServerName : "";
     } else {
         purchasedServer = await getNsDataThroughFile(ns, `ns.cloud.purchaseServer(ns.args[0], ns.args[1])`, null,
-            [purchasedServerName, maxRamPossibleToBuy]);
+            [purchasedServerName, maxRamPossibleToBuy], false, 5, 50, false, parseString);
     }
     if (purchasedServer) {
         try { await refreshCloudSpending(ns, getNsDataThroughFile); }

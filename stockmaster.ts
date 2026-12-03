@@ -1,6 +1,6 @@
 // INFRASTRUCTURE-ECONOMY-V1
 import {
-    instanceCount, getConfiguration, getNsDataThroughFile, runCommand, getActiveSourceFiles, tryGetBitNodeMultipliers,
+    instanceCount, getConfiguration, getNsDataThroughFile, runCommand, getActiveSourceFiles, tryGetBitNodeMultipliers, optionalNumberOption,
     formatMoney, formatNumberShort, formatDuration, getStockSymbols
 } from './helpers.js'
 
@@ -131,8 +131,41 @@ let resetInfo: StockResetInfo; // Information about the current bitnode
 let bitNodeMults: StockBitNodeMultipliers;
 const liquidationPauseFile = "/Temp/stockmaster-liquidation-pause.txt";
 
+function parseNumber(value: unknown): number {
+    if (typeof value !== 'number') throw new TypeError('Expected a number from the game API.');
+    return value;
+}
+
+function parseBoolean(value: unknown): boolean {
+    if (typeof value !== 'boolean') throw new TypeError('Expected a boolean from the game API.');
+    return value;
+}
+
+function parseStockResetInfo(value: unknown): StockResetInfo {
+    if (typeof value !== 'object' || value === null) throw new TypeError('Invalid reset information.');
+    return { currentNode: parseNumber(Reflect.get(value, 'currentNode')),
+        lastNodeReset: parseNumber(Reflect.get(value, 'lastNodeReset')), lastAugReset: parseNumber(Reflect.get(value, 'lastAugReset')) };
+}
+
+function parseStockPlayer(value: unknown): StockPlayer {
+    if (typeof value !== 'object' || value === null) throw new TypeError('Invalid player information.');
+    return { money: parseNumber(Reflect.get(value, 'money')) };
+}
+
+function parsePosition(value: unknown): [number, number, number, number] {
+    if (!Array.isArray(value) || value.length !== 4) throw new TypeError('Invalid stock position.');
+    return [parseNumber(value[0]), parseNumber(value[1]), parseNumber(value[2]), parseNumber(value[3])];
+}
+
+function parseStockRecord<Value>(value: unknown, parseValue: (entry: unknown) => Value): Record<string, Value> {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new TypeError('Invalid stock data record.');
+    const result: Record<string, Value> = {};
+    for (const [key, entry] of Object.entries(value)) result[key] = parseValue(entry);
+    return result;
+}
+
 let options: StockmasterOptions;
-const argsSchema: Array<[string, string | number | boolean | string[] | null]> = [
+const argsSchema = [
     ['liquidate', false], // Sell all stocks. In BN8, keeps the live trader alive unless --kill-trader is set.
     ['keep-trader', false], // Liquidate positions without killing an existing trading instance, preserving pre-4S history.
     ['kill-trader', false], // Force --liquidate to kill an existing trading instance, even where keep-trader would be preferred.
@@ -140,7 +173,7 @@ const argsSchema: Array<[string, string | number | boolean | string[] | null]> =
     ['mock', false], // If set to true, will "mock" buy/sell but not actually buy/sell anything
     ['noisy', false], // If set to true, tprints and announces each time stocks are bought/sold
     ['disable-shorts', false], // If set to true, will not short any stocks. Will be set depending on having SF8.2 by default.
-    ['reserve', null], // A fixed amount of money to not spend
+    optionalNumberOption('reserve'), // A fixed amount of money to not spend
     ['fracB', 0.4], // Fraction of assets to have as liquid before we consider buying more stock
     ['fracH', 0.2], // Fraction of assets to retain as cash in hand when buying
     ['buy-threshold', 0.0001], // Buy only stocks forecasted to earn better than a 0.01% return (1 Basis Point)
@@ -160,10 +193,10 @@ const argsSchema: Array<[string, string | number | boolean | string[] | null]> =
     ['pre-4s-min-blackout-window', 10], // Do not make any new purchases this many ticks before the detected stock market cycle tick, to avoid buying a position that reverses soon after
     ['pre-4s-minimum-hold-time', 10], // A recently bought position must be held for this long before selling, to avoid rash decisions due to noise after a fresh market cycle. (Default 10)
     ['buy-4s-budget', 0.8], // Maximum corpus value we will sacrifice in order to buy 4S. Setting to 0 will never buy 4s.
-];
+] as const;
 
 export function autocomplete(data: StockAutocompleteData, _args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 
@@ -175,10 +208,10 @@ export async function main(ns: NS): Promise<void | string> {
 
     // If given the "liquidate" command, try to kill any versions of this script trading in stocks
     // NOTE: We must do this immediately before we start resetting / overwriting global state below (which is shared between script instances)
-    const hasTixApiAccess = await getNsDataThroughFile(ns, 'ns.stock.hasTixApiAccess()');
+    const hasTixApiAccess = await getNsDataThroughFile(ns, 'ns.stock.hasTixApiAccess()', null, [], false, 5, 50, false, parseBoolean);
     if (runOptions.liquidate) {
         if (!hasTixApiAccess) return log(ns, 'ERROR: Cannot liquidate stocks because we do not have Tix Api Access', true, 'error');
-        const currentResetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()');
+        const currentResetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseStockResetInfo);
         const keepTrader = runOptions['keep-trader'] || (!runOptions['kill-trader'] && currentResetInfo.currentNode == 8);
         if (keepTrader) {
             const pauseUntil = Date.now() + Math.max(0, Number(runOptions['liquidation-pause-ms']) || 0);
@@ -217,7 +250,7 @@ export async function main(ns: NS): Promise<void | string> {
     lastTick = 0, totalProfit = 0, lastLog = "", marketCycleDetected = false, detectedCycleTick = 0, inversionAgreementThreshold = 6;
     let myStocks: Stock[] = [], allStocks: Stock[] = [];
     let player = await getPlayerInfo(ns);
-    resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()');
+    resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseStockResetInfo);
 
     if (!hasTixApiAccess) { // You cannot use the stockmaster until you have API access
         if (options['disable-purchase-tix-api'])
@@ -418,7 +451,7 @@ export async function main(ns: NS): Promise<void | string> {
  * @param {NS} ns
  * @returns {Promise<Player>} */
 async function getPlayerInfo(ns: NS): Promise<StockPlayer> {
-    return await getNsDataThroughFile(ns, `ns.getPlayer()`);
+    return await getNsDataThroughFile(ns, `ns.getPlayer()`, null, [], false, 5, 50, false, parseStockPlayer);
 }
 
 function getTimeInBitnode(): number { return Date.now() - resetInfo.lastNodeReset; }
@@ -440,17 +473,18 @@ let purchaseOrder = (a: Stock, b: Stock): number => (Math.ceil(a.timeToCoverTheS
 
 /** @param {NS} ns
  * Generic helper for dodging the hefty RAM requirements of stock functions by spawning a temporary script to collect info for us. */
-async function getStockInfoDict<Value>(ns: NS, stockFunction: string): Promise<Record<string, Value>> {
+async function getStockInfoDict<Value>(ns: NS, stockFunction: string, parseValue: (value: unknown) => Value): Promise<Record<string, Value>> {
     allStockSymbols ??= await getStockSymbols(ns);
     if (allStockSymbols == null) throw new Error(`No WSE API Access yet, this call to ns.stock.${stockFunction} is premature.`);
-    return await getNsDataThroughFile(ns,
+    const queryValue = await getNsDataThroughFile(ns,
         `Object.fromEntries(ns.args.map(sym => [sym, ns.stock.${stockFunction}(sym)]))`,
         `/Temp/stock-${stockFunction}.txt`, allStockSymbols);
+    return parseStockRecord(queryValue, parseValue);
 };
 
 /** @param {NS} ns **/
 async function initAllStocks(ns: NS): Promise<Stock[]> {
-    const dictMaxShares = await getStockInfoDict<number>(ns, 'getMaxShares'); // Only need to get this once, it never changes
+    const dictMaxShares = await getStockInfoDict(ns, 'getMaxShares', parseNumber); // Only need to get this once, it never changes
     const symbols = allStockSymbols;
     if (symbols === null) throw new Error('No WSE API Access yet, stock symbols are unavailable.');
     return symbols.map(s => {
@@ -513,11 +547,11 @@ async function refresh(ns: NS, has4s: boolean, allStocks: Stock[], myStocks: Sto
     let holdings = 0;
 
     // Dodge hefty RAM requirements by spawning a sequence of temporary scripts to collect info for us one function at a time
-    const dictAskPrices = await getStockInfoDict<number>(ns, 'getAskPrice');
-    const dictBidPrices = await getStockInfoDict<number>(ns, 'getBidPrice');
-    const dictVolatilities = has4s ? await getStockInfoDict<number>(ns, 'getVolatility') : {};
-    const dictForecasts = has4s ? await getStockInfoDict<number>(ns, 'getForecast') : {};
-    const dictPositions = mock ? null : await getStockInfoDict<[number, number, number, number]>(ns, 'getPosition');
+    const dictAskPrices = await getStockInfoDict(ns, 'getAskPrice', parseNumber);
+    const dictBidPrices = await getStockInfoDict(ns, 'getBidPrice', parseNumber);
+    const dictVolatilities = has4s ? await getStockInfoDict(ns, 'getVolatility', parseNumber) : {};
+    const dictForecasts = has4s ? await getStockInfoDict(ns, 'getForecast', parseNumber) : {};
+    const dictPositions = mock ? null : await getStockInfoDict(ns, 'getPosition', parsePosition);
     const ticked = allStocks.some(stk => stk.ask_price != dictAskPrices[stk.sym]); // If any price has changed since our last update, the stock market has "ticked"
 
     if (ticked) {
@@ -685,7 +719,7 @@ let buyShortWrapper = async (ns: NS, sym: string, numShares: number): Promise<nu
 let sellStockWrapper = async (ns: NS, sym: string, numShares: number): Promise<number> => await transactStock(ns, sym, numShares, 'sellStock'); // ns.stock.sellStock(sym, numShares);
 let sellShortWrapper = async (ns: NS, sym: string, numShares: number): Promise<number> => await transactStock(ns, sym, numShares, 'sellShort'); // ns.stock.sellShort(sym, numShares);
 let transactStock = async (ns: NS, sym: string, numShares: number, action: StockTransaction): Promise<number> =>
-    await getNsDataThroughFile(ns, `ns.stock.${action}(ns.args[0], ns.args[1])`, null, [sym, numShares]);
+    await getNsDataThroughFile(ns, `ns.stock.${action}(ns.args[0], ns.args[1])`, null, [sym, numShares], false, 5, 50, false, parseNumber);
 
 /** @param {NS} ns
  * Automatically buys either a short or long position depending on the outlook of the stock. */
@@ -814,7 +848,7 @@ async function liquidate(ns: NS): Promise<void> {
     allStockSymbols ??= await getStockSymbols(ns);
     if (allStockSymbols == null) return; // Nothing to liquidate, no API Access
     let totalStocks = 0, totalSharesLong = 0, totalSharesShort = 0, totalRevenue = 0;
-    const dictPositions = mock ? null : await getStockInfoDict<[number, number, number, number]>(ns, 'getPosition');
+    const dictPositions = mock ? null : await getStockInfoDict(ns, 'getPosition', parsePosition);
     for (const sym of allStockSymbols) {
         const positions = dictPositions;
         if (positions === null) throw new Error('Cannot liquidate stock positions in mock mode.');
@@ -866,7 +900,7 @@ async function tryGet4SApi(ns: NS, playerStats: StockPlayer, budget: number): Pr
 // BENCHMARK-V1: reuse existing stock access checks; no additional API queries.
 const benchmarkStockAccess = new Set();
 async function checkAccess(ns: NS, stockFn: StockAccessQuery): Promise<boolean> {
-    const access = await getNsDataThroughFile(ns, `ns.stock.${stockFn}()`);
+    const access = await getNsDataThroughFile(ns, `ns.stock.${stockFn}()`, null, [], false, 5, 50, false, parseBoolean);
     if (access && !benchmarkStockAccess.has(stockFn)) {
         benchmarkStockAccess.add(stockFn);
         try {
@@ -886,7 +920,7 @@ async function checkAccess(ns: NS, stockFn: StockAccessQuery): Promise<boolean> 
  * @param {"purchaseWseAccount"|"purchaseTixApi"|"purchase4SMarketData"|"purchase4SMarketDataTixApi"} stockFn
  * Helper to try and buy a stock access. Yes, the code is the same as above, but I wanted to be explicit. */
 async function tryBuy(ns: NS, stockFn: StockAccessPurchase): Promise<boolean> {
-    return await getNsDataThroughFile(ns, `ns.stock.${stockFn}()`)
+    return await getNsDataThroughFile(ns, `ns.stock.${stockFn}()`, null, [], false, 5, 50, false, parseBoolean)
 }
 
 /** @param {NS} ns

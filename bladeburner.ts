@@ -1,7 +1,10 @@
 import { log, disableLogs, getConfiguration, instanceCount, getNsDataThroughFile, getFilePath, getActiveSourceFiles, formatNumberShort, formatDuration } from './helpers.js'
 import type { AutocompleteData, NS } from '@ns';
 
-type BladeburnerPlayer = Pick<ReturnType<NS['getPlayer']>, 'factions' | 'skills'>;
+interface BladeburnerPlayer {
+    factions: string[];
+    skills: Pick<ReturnType<NS['getPlayer']>['skills'], 'strength' | 'defense' | 'dexterity' | 'agility'>;
+}
 type BladeburnerReset = Pick<ReturnType<NS['getResetInfo']>, 'currentNode' | 'lastNodeReset'>;
 type ActionChance = [number, number];
 type CurrentBladeburnerAction = NonNullable<ReturnType<NS['bladeburner']['getCurrentAction']>>;
@@ -58,7 +61,7 @@ let player: BladeburnerPlayer;
 let resetInfo: BladeburnerReset;
 let options: BladeburnerOptions;
 
-const argsSchema: Array<[string, number | boolean]> = [
+const argsSchema = [
     ['success-threshold', 0.99], // Attempt the best action whose minimum chance of success exceeds this threshold
     ['chaos-recovery-threshold', 50], // Prefer to do "Stealth Retirement" operations to reduce chaos when it reaches this number
     ['max-chaos', 100], // If chaos exceeds this amount in every city, we will reluctantly resort to diplomacy to reduce it.
@@ -73,7 +76,7 @@ const argsSchema: Array<[string, number | boolean]> = [
     ['allow-raiding-highest-pop-city', false], // Set to true, we will allow Raid to be used even in our highest-population city (disabled by default)
     ['reserved-action-count', 200], // Some operation types are "reserved" for chaos reduction / population estimate increase. Start by reserving this many, reduced automatically as we approach maxRankNeeded
     ['disable-spending-hashes', false], // Set to true to not spawn spend-hacknet-hashes.js to spend hashes on bladeburner
-];
+] as const;
 
 function parseNumber(value: unknown): number {
     if (typeof value !== 'number') throw new TypeError('Expected a numeric Bladeburner API result');
@@ -113,6 +116,27 @@ function parseCurrentAction(value: unknown): CurrentBladeburnerAction | null {
     return { type: value['type'], name: value['name'] };
 }
 
+function parseBladeburnerPlayer(value: unknown): BladeburnerPlayer {
+    if (!isRecord(value)) throw new TypeError('Expected player information from the game API');
+    const skills = value['skills'];
+    if (!isRecord(skills)) throw new TypeError('Expected player skills from the game API');
+    return {
+        factions: parseStringArray(value['factions']),
+        skills: {
+            strength: parseNumber(skills['strength']),
+            defense: parseNumber(skills['defense']),
+            dexterity: parseNumber(skills['dexterity']),
+            agility: parseNumber(skills['agility']),
+        },
+    };
+}
+
+function parseBladeburnerReset(value: unknown): BladeburnerReset {
+    if (!isRecord(value) || typeof value['currentNode'] !== 'number' || typeof value['lastNodeReset'] !== 'number')
+        throw new TypeError('Expected reset information from the game API');
+    return { currentNode: value['currentNode'], lastNodeReset: value['lastNodeReset'] };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -134,7 +158,7 @@ function errorMessage(err: unknown): string {
     return JSON.stringify(err);
 }
 export function autocomplete(data: AutocompleteData, _args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 
@@ -144,8 +168,8 @@ export async function main(ns: NS): Promise<void> {
     if (!runOptions || await instanceCount(ns) > 1) return; // Prevent multiple instances of this script from being started, even with different args.
     options = runOptions; // We don't set the global "options" until we're sure this is the only running instance
     disableLogs(ns, ['sleep'])
-    player = await getNsDataThroughFile(ns, 'ns.getPlayer()');
-    resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()');
+    player = await getNsDataThroughFile(ns, 'ns.getPlayer()', null, [], false, 5, 50, false, parseBladeburnerPlayer);
+    resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseBladeburnerReset);
     // Ensure we have access to bladeburner
     ownedSourceFiles = await getActiveSourceFiles(ns);
     //if (!(6 in ownedSourceFiles) && resetInfo.currentNode != 7) // NOTE: Despite the SF6 description, it seems you don't need SF6
@@ -212,7 +236,7 @@ async function gatherBladeburnerInfo(ns: NS): Promise<void> {
     maxRankNeeded = blackOpsRanks[remainingBlackOpsNames[remainingBlackOpsNames.length - 1] ?? ''] ?? 0;
     // Check if we have the aug that lets us do bladeburner while otherwise busy
     haveSimulacrum = !(4 in ownedSourceFiles) ? true : // If player doesn't have SF4, we cannot check, so hope for the best.
-        await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations().includes("${simulacrumAugName}")`, '/Temp/bladeburner-hasSimulacrum.txt');
+        await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations().includes("${simulacrumAugName}")`, '/Temp/bladeburner-hasSimulacrum.txt', [], false, 5, 50, false, parseBoolean);
     // Initialize some flags that may change over time
     lastAssignedTask = null;
     lastBlackOpComplete = false; // Flag will track whether we've notified the user that the last black-op is ready
@@ -622,7 +646,7 @@ async function beingInBladeburner(ns: NS): Promise<boolean> {
                 break;
             } else
                 log(ns, 'WARNING: Failed to joined Bladeburner despite physical stats. Will try again...', false, 'warning');
-            player = await getNsDataThroughFile(ns, 'ns.getPlayer()');
+            player = await getNsDataThroughFile(ns, 'ns.getPlayer()', null, [], false, 5, 50, false, parseBladeburnerPlayer);
         }
         catch (err) {
             log(ns, `WARNING: bladeburner.js Caught (and suppressed) an unexpected error while waiting to join bladeburner, but will keep going:\n` +

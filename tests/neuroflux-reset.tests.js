@@ -42,6 +42,7 @@ const ascendUrl = new URL('../ascend.js', import.meta.url).href;
 const helpers = `
     export const log = (ns, text) => ns.logs.push(text);
     export const getConfiguration = ns => ns.options;
+    export const optionalStringOption = name => [name, null];
     export const getFilePath = path => path;
     export const getActiveSourceFiles = async () => ({ 4: 3 });
     export const waitForProcessToComplete = async () => {};

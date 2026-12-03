@@ -1,12 +1,12 @@
 import type { NS } from '@ns';
 import { getConfiguration, formatRam, formatMoney, formatNumber } from './helpers.js'
 
-const argsSchema: [string, string | number | boolean | string[]][] = [
+const argsSchema = [
     ['hide-stats', false], // Set to false to hide detailed server statistics (RAM, max money, etc...)
-];
+] as const;
 
 export function autocomplete(data: { flags(schema: [string, string | number | boolean | string[]][]): unknown }, _args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 
@@ -16,6 +16,7 @@ export function autocomplete(data: { flags(schema: [string, string | number | bo
  */
 export function main(ns: NS): void {
     const options = getConfiguration(ns, argsSchema);
+    if (!options) return;
     const showStats = !options['hide-stats'];
     const factionServers = ["CSEC", "avmnite-02h", "I.I.I.I", "run4theh111z", "w0r1d_d43m0n", "fulcrumassets"];
     const css = `    <style id="scanCSS">

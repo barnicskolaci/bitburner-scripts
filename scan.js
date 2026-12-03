@@ -3,7 +3,7 @@ const argsSchema = [
     ['hide-stats', false], // Set to false to hide detailed server statistics (RAM, max money, etc...)
 ];
 export function autocomplete(data, _args) {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 /**
@@ -12,6 +12,8 @@ export function autocomplete(data, _args) {
  */
 export function main(ns) {
     const options = getConfiguration(ns, argsSchema);
+    if (!options)
+        return;
     const showStats = !options['hide-stats'];
     const factionServers = ["CSEC", "avmnite-02h", "I.I.I.I", "run4theh111z", "w0r1d_d43m0n", "fulcrumassets"];
     const css = `    <style id="scanCSS">

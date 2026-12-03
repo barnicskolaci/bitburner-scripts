@@ -1,5 +1,5 @@
 import {
-    log, getConfiguration, getFilePath, runCommand, waitForProcessToComplete, getNsDataThroughFile,
+    log, getConfiguration, getFilePath, runCommand, waitForProcessToComplete, getNsDataThroughFile, optionalStringOption,
     getActiveSourceFiles, getStockSymbols
 } from './helpers.js'
 
@@ -68,11 +68,57 @@ interface NeuroFluxSweepResult {
 type ResetRecord = (event: string, fields: object) => void;
 type AffordableNeuroFluxCounter = (offer: NeuroFluxOffer) => number;
 
+function parseBooleanResult(value: unknown): boolean {
+    if (typeof value !== 'boolean') throw new TypeError('Expected a boolean result from the game API.');
+    return value;
+}
+
+function parseNumberResult(value: unknown): number {
+    if (typeof value !== 'number') throw new TypeError('Expected a numeric result from the game API.');
+    return value;
+}
+
+function parseStringArrayResult(value: unknown): string[] {
+    if (!Array.isArray(value) || !value.every((entry: unknown) => typeof entry === 'string'))
+        throw new TypeError('Expected a string array from the game API.');
+    return value;
+}
+
+function parseResetState(value: unknown): ResetState {
+    if (typeof value !== 'object' || value === null || !('currentNode' in value) || !('lastNodeReset' in value) || !('lastAugReset' in value))
+        throw new TypeError('Expected reset information from the game API.');
+    const currentNode = Reflect.get(value, 'currentNode');
+    const lastNodeReset = Reflect.get(value, 'lastNodeReset');
+    const lastAugReset = Reflect.get(value, 'lastAugReset');
+    if (typeof currentNode !== 'number' || typeof lastNodeReset !== 'number' || typeof lastAugReset !== 'number')
+        throw new TypeError('Reset information did not contain numeric node values.');
+    return { currentNode, lastNodeReset, lastAugReset };
+}
+
+function parseNeuroFluxSweepResult(value: unknown): NeuroFluxSweepResult {
+    if (typeof value !== 'object' || value === null) throw new TypeError('Expected a NeuroFlux sweep result.');
+    const fields = ['bought', 'spent', 'cashBefore', 'cashAfter', 'reason'] as const;
+    const read = (key: typeof fields[number]): unknown => Reflect.get(value, key);
+    const bought = read('bought'), spent = read('spent'), cashBefore = read('cashBefore'), cashAfter = read('cashAfter'), reason = read('reason');
+    if (typeof bought !== 'number' || typeof spent !== 'number' || typeof cashBefore !== 'number' || typeof cashAfter !== 'number' || typeof reason !== 'string')
+        throw new TypeError('NeuroFlux sweep result had an invalid shape.');
+    const optionalNumber = (key: 'nextPrice' | 'nextRep' | 'bestRep'): number | null => {
+        const entry = Reflect.get(value, key);
+        if (entry !== null && typeof entry !== 'number') throw new TypeError(`NeuroFlux result field ${key} was invalid.`);
+        return entry;
+    };
+    return { bought, spent, cashBefore, cashAfter, reason, nextPrice: optionalNumber('nextPrice'), nextRep: optionalNumber('nextRep'), bestRep: optionalNumber('bestRep') };
+}
+
+function queryData<T>(ns: NS, command: string, parser: (value: unknown) => T, fName: string | null = null, args: unknown[] = []): Promise<T> {
+    return getNsDataThroughFile(ns, command, fName, args, false, 5, 50, false, parser);
+}
+
 function logWithLegacyToastStyle(ns: NS, message: string, alsoPrintToTerminal: boolean, toastStyle: string): unknown {
     return Reflect.apply(log, undefined, [ns, message, alsoPrintToTerminal, toastStyle]);
 }
 
-const argsSchema: Array<[string, string | number | boolean | string[] | null]> = [
+const argsSchema = [
     ['install-augmentations', false], // By default, augs will only be purchased. Set this flag to install (a.k.a reset)
     /* OR */['reset', false], // An alias for the above flag, does the same thing.
     ['allow-soft-reset', false], // If set to true, allows ascend.js to invoke a **soft** reset (installs no augs) when no augs are affordable. This is useful e.g. when ascending rapidly to grind hacknet hash upgrades.
@@ -85,11 +131,11 @@ const argsSchema: Array<[string, string | number | boolean | string[] | null]> =
     ['skip-faction-manager-purchase', false], // Caller already purchased the intended augmentation batch.
     ['skip-staneks-gift', false], // By default, we get stanek's gift before our first install (except in BN8). If set to true, skip this step.
     // Spawn this script after installing augmentations (Note: Args not supported by the game)
-    ['on-reset-script', null], // By default, will start with `stanek.js` if you have stanek's gift, otherwise `daemon.js`.
+    optionalStringOption('on-reset-script'), // By default, will start with `stanek.js` if you have stanek's gift, otherwise `daemon.js`.
     ['ticks-to-wait-for-additional-purchases', 10], // Don't reset until we've gone this many game ticks without any new purchases being made (10 * 200ms (game tick time) ~= 2 seconds)
     ['max-wait-time', 60000], // The maximum number of milliseconds we'll wait for external scripts to purchase whatever permanent upgrades they can before we ascend anyway.
     ['prioritize-home-ram', false], // If set to true, will spend as much money as possible on upgrading home RAM before buying augmentations
-];
+] as const;
 
 const ascendVersion = "2026-12-01-neuroflux-reset.1";
 const augCashRoot = "CashRoot Starter Kit";
@@ -100,7 +146,7 @@ interface AscendAutocompleteData {
 }
 
 export function autocomplete(data: AscendAutocompleteData, args: string[]): string[] {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     const lastFlag = args.length > 1 ? args[args.length - 2] : null;
     if (lastFlag !== null && lastFlag !== undefined && ["--on-reset-script"].includes(lastFlag))
         return data.scripts;
@@ -165,11 +211,11 @@ export async function main(ns: NS): Promise<string | void> {
     }
 
     // If we do not have tix api access, we cannot automate checking on or selling stocks, so skip this
-    const hasTixApiAccess = !verifyStocks && await getNsDataThroughFile(ns, `ns.stock.hasTixApiAccess()`);
+    const hasTixApiAccess = !verifyStocks && await queryData(ns, `ns.stock.hasTixApiAccess()`, parseBooleanResult);
     if (hasTixApiAccess) {
         const stkSymbols = await getStockSymbols(ns);
-        const countOwnedStocks = async () => await getNsDataThroughFile(ns, `ns.args.map(sym => ns.stock.getPosition(sym))` +
-            `.reduce((t, stk) => t + (stk[0] + stk[2] > 0 ? 1 : 0), 0)`, '/Temp/owned-stocks.txt', stkSymbols);
+        const countOwnedStocks = async () => await queryData(ns, `ns.args.map(sym => ns.stock.getPosition(sym))` +
+            `.reduce((t, stk) => t + (stk[0] + stk[2] > 0 ? 1 : 0), 0)`, parseNumberResult, '/Temp/owned-stocks.txt', stkSymbols ?? []);
         let ownedStocks;
         do {
             log(ns, `INFO: Waiting for ${ownedStocks} owned stocks to be sold...`, false, 'info');
@@ -194,7 +240,7 @@ export async function main(ns: NS): Promise<string | void> {
     // There is now an API to accept stanek's gift without resorting to exploits. We must do this before installing augs for the first time
     if (13 in dictSourceFiles) {
         // By feature request: Auto-skip stanek in BN8 (requires a separate API check to get current BN)
-        let isInBn8 = 8 === (await getNsDataThroughFile(ns, `ns.getResetInfo()`)).currentNode;
+        let isInBn8 = 8 === (await queryData(ns, `ns.getResetInfo()`, parseResetState)).currentNode;
 
         if (options['skip-staneks-gift'])
             log(ns, 'INFO: --skip-staneks-gift was set, we will not accept it.');
@@ -217,8 +263,8 @@ export async function main(ns: NS): Promise<string | void> {
         const queuePriceMultiplier = queuedAugmentationPriceMultiplier(
             reset.ownedSF instanceof Map ? reset.ownedSF.get(11) : dictSourceFiles[11]);
         await sweepNeuroFlux(ns, record, exclusions.factions, minimumNeuroFlux, queuePriceMultiplier);
-        const purchased = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations(true)', '/Temp/player-augs-purchased.txt');
-        const installed = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations()', '/Temp/player-augs-installed.txt');
+        const purchased = await queryData(ns, 'ns.singularity.getOwnedAugmentations(true)', parseStringArrayResult, '/Temp/player-augs-purchased.txt');
+        const installed = await queryData(ns, 'ns.singularity.getOwnedAugmentations()', parseStringArrayResult, '/Temp/player-augs-installed.txt');
         const queued = countQueuedNeuroFlux(installed, purchased);
         if (queued < minimumNeuroFlux)
             return log(ns, `WARNING: Only ${queued}/${minimumNeuroFlux} NeuroFlux levels queued. Keeping the current cycle.`, true, 'warning');
@@ -254,8 +300,8 @@ export async function main(ns: NS): Promise<string | void> {
 
     // If we are not slated to install any augmentations, ABORT
     // Get owned + purchased augmentations, then installed augmentations. Ensure there's a difference
-    let purchasedAugmentations = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations(true)', '/Temp/player-augs-purchased.txt');
-    let installedAugmentations = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations()', '/Temp/player-augs-installed.txt');
+    let purchasedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations(true)', parseStringArrayResult, '/Temp/player-augs-purchased.txt');
+    let installedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations()', parseStringArrayResult, '/Temp/player-augs-installed.txt');
     let noAugsToInstall = purchasedAugmentations.length == installedAugmentations.length;
     if (noAugsToInstall && !options['allow-soft-reset'] && !managed)
         return log(ns, `ERROR: See above faction-manager.js logs - there are no new purchased augs. ` +
@@ -266,10 +312,10 @@ export async function main(ns: NS): Promise<string | void> {
         // Core purchases are secured. Give permanent RAM one ROI-checked opportunity before optional spending.
         try{
             const homeRam=ns.getServerMaxRam("home"),cash=ns.getServerMoneyAvailable("home");
-            const cost=await getNsDataThroughFile(ns,"ns.singularity.getUpgradeHomeRamCost()");
+            const cost=await queryData(ns,"ns.singularity.getUpgradeHomeRamCost()",parseNumberResult);
             const decision=checkResetHomeRam(ns,{cash,protectedCost:0,cost,homeRam});
             record("reset_home_ram_evaluation",{phase:"after-core-batch",cash,cost,homeRam,...decision});
-            if(decision.allow&&await getNsDataThroughFile(ns,"ns.singularity.upgradeHomeRam()")){
+            if(decision.allow&&await queryData(ns,"ns.singularity.upgradeHomeRam()",parseBooleanResult)){
                 await markInfrastructurePurchase(ns,"home",cost,decision);
                 record("home_ram_upgrade",{phase:"after-core-batch",previousRam:homeRam,ram:homeRam*2,cost});
             }
@@ -290,8 +336,8 @@ export async function main(ns: NS): Promise<string | void> {
         }else record("intelligence_harvest_end",{phase:"pre-reset",workerStarted:false,completed:false,
             reason:options['disable-reset-sweep']?"disabled":"stock-liquidation-failed"});
         // SoA can install immediately; re-read actual queued ordinary augs before deciding soft reset.
-        purchasedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations(true)','/Temp/player-augs-purchased.txt');
-        installedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations()','/Temp/player-augs-installed.txt');
+        purchasedAugmentations=await queryData(ns,'ns.singularity.getOwnedAugmentations(true)',parseStringArrayResult,'/Temp/player-augs-purchased.txt');
+        installedAugmentations=await queryData(ns,'ns.singularity.getOwnedAugmentations()',parseStringArrayResult,'/Temp/player-augs-installed.txt');
         noAugsToInstall=purchasedAugmentations.length===installedAugmentations.length;
         if(noAugsToInstall&&!options['allow-soft-reset'])return log(ns,"ERROR: No queued augmentations; refusing reset.",true,"error");
     }else if (!options['prioritize-home-ram']) await spendOnHomeRam();
@@ -325,7 +371,7 @@ export async function main(ns: NS): Promise<string | void> {
         await tryUpgradeHomeCore(ns,getNsDataThroughFile,{resetMode:true,record});
 
     // STEP 9: Join every faction we've been invited to (gives a little INT XP)
-    let invites = await getNsDataThroughFile(ns, 'ns.singularity.checkFactionInvitations()');
+    let invites = await queryData(ns, 'ns.singularity.checkFactionInvitations()', parseStringArrayResult);
     if (invites.length > 0) {
         pid = await runCommand(ns, 'ns.args.forEach(f => ns.singularity.joinFaction(f))', '/Temp/join-factions.js', invites);
         await waitForProcessToComplete(ns, pid, true);
@@ -340,7 +386,7 @@ export async function main(ns: NS): Promise<string | void> {
     while (ticksWithoutPurchases < options['ticks-to-wait-for-additional-purchases'] && (Date.now() < maxWait)) {
         const start = Date.now(); // Used to wait for the game to tick.
         const refreshMoney = async () => money =
-            await getNsDataThroughFile(ns, `ns.getServerMoneyAvailable(ns.args[0])`, null, ["home"]);
+            await queryData(ns, `ns.getServerMoneyAvailable(ns.args[0])`, parseNumberResult, null, ["home"]);
         while ((Date.now() - start <= 200) && lastMoney == await refreshMoney())
             await ns.sleep(10); // Wait for game to tick (money to change) - might happen sooner than 200ms
         ticksWithoutPurchases = money < lastMoney ? 0 : ticksWithoutPurchases + 1;
@@ -379,8 +425,8 @@ export async function main(ns: NS): Promise<string | void> {
     if (allowFinalNf) await sweepNeuroFlux(ns, record, exclusions.factions);
     else if(installing) record("neuroflux_policy",{phase:"final-live-sweep",reason:"excluded-or-special-mode"});
     if(installing){
-        purchasedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations(true)','/Temp/player-augs-purchased.txt');
-        installedAugmentations=await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations()','/Temp/player-augs-installed.txt');
+        purchasedAugmentations=await queryData(ns,'ns.singularity.getOwnedAugmentations(true)',parseStringArrayResult,'/Temp/player-augs-purchased.txt');
+        installedAugmentations=await queryData(ns,'ns.singularity.getOwnedAugmentations()',parseStringArrayResult,'/Temp/player-augs-installed.txt');
         noAugsToInstall=purchasedAugmentations.length===installedAugmentations.length;
         if(noAugsToInstall&&!options['allow-soft-reset'])return log(ns,"ERROR: No queued augmentations; refusing reset.",true,"error");
     }
@@ -435,8 +481,8 @@ async function sweepNeuroFlux(
             const queued = (${countQueuedNeuroFlux.toString()})(ns.singularity.getOwnedAugmentations(), ns.singularity.getOwnedAugmentations(true));
             return queued + (${quoteNeuroFluxLevels.toString()})(offer).levels;
         }` : 'null';
-        const result = await getNsDataThroughFile(ns, `(${finalNeuroFluxSweep.toString()})(ns, JSON.parse(ns.args[0]), ${countAffordable})`,
-            '/Temp/final-neuroflux-result.txt', [JSON.stringify({ factions, minimum, queuePriceMultiplier })]);
+        const result = await queryData(ns, `(${finalNeuroFluxSweep.toString()})(ns, JSON.parse(ns.args[0]), ${countAffordable})`,
+            parseNeuroFluxSweepResult, '/Temp/final-neuroflux-result.txt', [JSON.stringify({ factions, minimum, queuePriceMultiplier })]);
         record('neuroflux_policy', { phase: 'final-live-sweep', minimum, ...result });
         log(ns, `INFO: Final NeuroFlux sweep bought ${result.bought} level(s), stopped on ${result.reason}. ` +
             `Cash remaining ${result.cashAfter}.`, true, 'info');

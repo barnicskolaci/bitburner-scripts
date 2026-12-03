@@ -83,6 +83,27 @@ function parseCurrentAction(value) {
         throw new TypeError('Expected a current Bladeburner action or null');
     return { type: value['type'], name: value['name'] };
 }
+function parseBladeburnerPlayer(value) {
+    if (!isRecord(value))
+        throw new TypeError('Expected player information from the game API');
+    const skills = value['skills'];
+    if (!isRecord(skills))
+        throw new TypeError('Expected player skills from the game API');
+    return {
+        factions: parseStringArray(value['factions']),
+        skills: {
+            strength: parseNumber(skills['strength']),
+            defense: parseNumber(skills['defense']),
+            dexterity: parseNumber(skills['dexterity']),
+            agility: parseNumber(skills['agility']),
+        },
+    };
+}
+function parseBladeburnerReset(value) {
+    if (!isRecord(value) || typeof value['currentNode'] !== 'number' || typeof value['lastNodeReset'] !== 'number')
+        throw new TypeError('Expected reset information from the game API');
+    return { currentNode: value['currentNode'], lastNodeReset: value['lastNodeReset'] };
+}
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -107,7 +128,7 @@ function errorMessage(err) {
     return JSON.stringify(err);
 }
 export function autocomplete(data, _args) {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 /** @param {NS} ns */
@@ -117,8 +138,8 @@ export async function main(ns) {
         return; // Prevent multiple instances of this script from being started, even with different args.
     options = runOptions; // We don't set the global "options" until we're sure this is the only running instance
     disableLogs(ns, ['sleep']);
-    player = await getNsDataThroughFile(ns, 'ns.getPlayer()');
-    resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()');
+    player = await getNsDataThroughFile(ns, 'ns.getPlayer()', null, [], false, 5, 50, false, parseBladeburnerPlayer);
+    resetInfo = await getNsDataThroughFile(ns, 'ns.getResetInfo()', null, [], false, 5, 50, false, parseBladeburnerReset);
     // Ensure we have access to bladeburner
     ownedSourceFiles = await getActiveSourceFiles(ns);
     //if (!(6 in ownedSourceFiles) && resetInfo.currentNode != 7) // NOTE: Despite the SF6 description, it seems you don't need SF6
@@ -184,7 +205,7 @@ async function gatherBladeburnerInfo(ns) {
     maxRankNeeded = blackOpsRanks[remainingBlackOpsNames[remainingBlackOpsNames.length - 1] ?? ''] ?? 0;
     // Check if we have the aug that lets us do bladeburner while otherwise busy
     haveSimulacrum = !(4 in ownedSourceFiles) ? true : // If player doesn't have SF4, we cannot check, so hope for the best.
-        await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations().includes("${simulacrumAugName}")`, '/Temp/bladeburner-hasSimulacrum.txt');
+        await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations().includes("${simulacrumAugName}")`, '/Temp/bladeburner-hasSimulacrum.txt', [], false, 5, 50, false, parseBoolean);
     // Initialize some flags that may change over time
     lastAssignedTask = null;
     lastBlackOpComplete = false; // Flag will track whether we've notified the user that the last black-op is ready
@@ -590,7 +611,7 @@ async function beingInBladeburner(ns) {
             }
             else
                 log(ns, 'WARNING: Failed to joined Bladeburner despite physical stats. Will try again...', false, 'warning');
-            player = await getNsDataThroughFile(ns, 'ns.getPlayer()');
+            player = await getNsDataThroughFile(ns, 'ns.getPlayer()', null, [], false, 5, 50, false, parseBladeburnerPlayer);
         }
         catch (err) {
             log(ns, `WARNING: bladeburner.js Caught (and suppressed) an unexpected error while waiting to join bladeburner, but will keep going:\n` +

@@ -1,14 +1,127 @@
-import { log, getConfiguration, instanceCount, disableLogs, getActiveSourceFiles, getNsDataThroughFile, runCommand, formatMoney, formatDuration } from './helpers.js';
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function parseNumber(value) {
+    if (typeof value !== 'number')
+        throw new TypeError('Expected a number from the game API.');
+    return value;
+}
+function parseBoolean(value) {
+    if (typeof value !== 'boolean')
+        throw new TypeError('Expected a boolean from the game API.');
+    return value;
+}
+function parseString(value) {
+    if (typeof value !== 'string')
+        throw new TypeError('Expected text from the game API.');
+    return value;
+}
+function parsePlayer(value) {
+    if (!isRecord(value) || typeof value['money'] !== 'number' || !Array.isArray(value['factions']) ||
+        !value['factions'].every((entry) => typeof entry === 'string'))
+        throw new TypeError('Invalid player information.');
+    const factions = value['factions'].filter((entry) => typeof entry === 'string');
+    return { money: value['money'], factions };
+}
+function parseReset(value) {
+    if (!isRecord(value) || typeof value['currentNode'] !== 'number' || typeof value['lastNodeReset'] !== 'number')
+        throw new TypeError('Invalid reset information.');
+    return { currentNode: value['currentNode'], lastNodeReset: value['lastNodeReset'] };
+}
+function parseSleeve(value) {
+    if (!isRecord(value) || typeof value['shock'] !== 'number' || typeof value['sync'] !== 'number' ||
+        typeof value['memory'] !== 'number' || typeof value['city'] !== 'string' || !isRecord(value['hp']) || !isRecord(value['skills']))
+        throw new TypeError('Invalid sleeve information.');
+    const currentHp = value['hp']['current'], maxHp = value['hp']['max'];
+    const skills = value['skills'];
+    if (typeof currentHp !== 'number' || typeof maxHp !== 'number')
+        throw new TypeError('Sleeve data did not include valid health and skill values.');
+    const hacking = parseNumber(skills['hacking']), strength = parseNumber(skills['strength']);
+    const defense = parseNumber(skills['defense']), dexterity = parseNumber(skills['dexterity']);
+    const agility = parseNumber(skills['agility']), charisma = parseNumber(skills['charisma']);
+    return {
+        shock: value['shock'], sync: value['sync'], memory: value['memory'], city: value['city'],
+        hp: { current: currentHp, max: maxHp },
+        skills: {
+            hacking, strength, defense, dexterity, agility, charisma,
+        },
+    };
+}
+function parseSleeves(value) {
+    if (!Array.isArray(value))
+        throw new TypeError('Expected sleeve data as an array.');
+    return value.map(parseSleeve);
+}
+function parseSleeveAugs(value) {
+    if (!Array.isArray(value))
+        throw new TypeError('Expected sleeve augmentations as an array.');
+    return value.map((entry) => {
+        if (!isRecord(entry) || typeof entry['name'] !== 'string' || typeof entry['cost'] !== 'number')
+            throw new TypeError('Invalid sleeve augmentation data.');
+        return { name: entry['name'], cost: entry['cost'] };
+    });
+}
+function parsePurchaseResult(value) {
+    if (!isRecord(value) || typeof value['success'] !== 'boolean' ||
+        (value['message'] !== undefined && typeof value['message'] !== 'string'))
+        throw new TypeError('Invalid sleeve purchase result.');
+    return value['message'] === undefined ? { success: value['success'] } : { success: value['success'], message: value['message'] };
+}
+function parseNumberRecord(value) {
+    if (!isRecord(value))
+        throw new TypeError('Expected numeric values in a game API record.');
+    const result = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (typeof entry !== 'number')
+            throw new TypeError('Game API record values must be numbers.');
+        result[key] = entry;
+    }
+    return result;
+}
+function parseSleeveWork(value) {
+    if (value === null)
+        return {};
+    if (!isRecord(value))
+        throw new TypeError('Invalid current work information.');
+    const work = {};
+    for (const key of ['type', 'factionName', 'companyName']) {
+        const entry = value[key];
+        if (entry !== undefined) {
+            if (typeof entry !== 'string')
+                throw new TypeError('Current work fields must be text.');
+            work[key] = entry;
+        }
+    }
+    return work;
+}
+function parseCrimeStats(value) {
+    if (!isRecord(value) || typeof value['difficulty'] !== 'number')
+        throw new TypeError('Invalid crime statistics.');
+    const result = { difficulty: value['difficulty'] };
+    for (const key of ['hacking_success_weight', 'strength_success_weight', 'defense_success_weight', 'dexterity_success_weight', 'agility_success_weight', 'charisma_success_weight']) {
+        const entry = value[key];
+        if (entry !== undefined) {
+            if (typeof entry !== 'number')
+                throw new TypeError(`Crime stat ${key} must be numeric.`);
+            result[key] = entry;
+        }
+    }
+    return result;
+}
+function query(ns, command, parser, fName = null, args = []) {
+    return getNsDataThroughFile(ns, command, fName, args, false, 5, 50, false, parser);
+}
+import { log, getConfiguration, instanceCount, disableLogs, getActiveSourceFiles, getNsDataThroughFile, runCommand, formatMoney, formatDuration, optionalNumberOption, optionalStringOption } from './helpers.js';
 const argsSchema = [
     ['min-shock-recovery', 97], // Minimum shock recovery before attempting to train or do crime (Set to 100 to disable, 0 to recover fully)
     ['shock-recovery', 0.05], // Set to a number between 0 and 1 to devote that ratio of time to periodic shock recovery (until shock is at 0)
-    ['crime', null], // If specified, sleeves will perform only this crime regardless of stats
+    optionalStringOption('crime'), // If specified, sleeves will perform only this crime regardless of stats
     ['homicide-chance-threshold', 0.5], // Sleeves on crime will automatically start homicide once their chance of success exceeds this ratio
     ['disable-gang-homicide-priority', false], // By default, sleeves will do homicide to farm Karma until we're in a gang. Set this flag to disable this priority.
     ['aug-budget', 0.1], // Spend up to this much of current cash on augs per tick (Default is high, because these are permanent for the rest of the BN)
     ['buy-cooldown', 60 * 1000], // Must wait this may milliseconds before buying more augs for a sleeve
     ['min-aug-batch', 20], // Must be able to afford at least this many augs before we pull the trigger (or fewer if buying all remaining augs)
-    ['reserve', null], // Reserve this much cash before determining spending budgets (defaults to contents of reserve.txt if not specified)
+    optionalNumberOption('reserve'), // Reserve this much cash before determining spending budgets (defaults to contents of reserve.txt if not specified)
     ['disable-follow-player', false], // Set to true to disable having Sleeve 0 work for the same faction/company as the player to boost reputation gain rates
     ['disable-training', false], // Set to true to disable having sleeves workout at the gym (costs money)
     ['train-to-strength', 105], // Sleeves will go to the gym until they reach this much Str
@@ -17,7 +130,7 @@ const argsSchema = [
     ['train-to-agility', 70], // Sleeves will go to the gym until they reach this much Agi
     ['study-to-hacking', 25], // Sleeves will go to university until they reach this much Hak
     ['study-to-charisma', 25], // Sleeves will go to university until they reach this much Cha
-    ['training-reserve', null], // Defaults to global reserve.txt. Can be set to a negative number to allow debt. Sleeves will not train if money is below this amount.
+    optionalNumberOption('training-reserve'), // Defaults to global reserve.txt. Can be set to a negative number to allow debt. Sleeves will not train if money is below this amount.
     ['training-cap-seconds', 2 * 60 * 60 /* 2 hours */], // Time since the start of the bitnode after which we will no longer attempt to train sleeves to their target "train-to" settings
     ['disable-spending-hashes-for-gym-upgrades', false], // Set to true to disable spending hashes on gym upgrades when training up sleeves.
     ['disable-spending-hashes-for-study-upgrades', false], // Set to true to disable spending hashes on study upgrades when smarting up sleeves.
@@ -63,7 +176,7 @@ let bladeburnerContractCounts = {};
 let followPlayerSleeve;
 let options;
 export function autocomplete(data, _args) {
-    data.flags(argsSchema);
+    Reflect.apply(data.flags, data, [argsSchema]);
     return [];
 }
 /** @param {NS} ns **/
@@ -102,8 +215,8 @@ async function manageSleeveAugs(ns, i, budget) {
     let sleeveAugs = availableAugs[i];
     if (sleeveAugs == null || Date.now() > (cacheExpiry[i] ?? 0)) {
         cacheExpiry[i] = Date.now() + 60000;
-        sleeveAugs = (await getNsDataThroughFile(ns, `ns.sleeve.getSleevePurchasableAugs(ns.args[0])`, // list of { name, cost }
-        null, [i])).sort((a, b) => a.cost - b.cost);
+        sleeveAugs = (await query(ns, `ns.sleeve.getSleevePurchasableAugs(ns.args[0])`, parseSleeveAugs, null, [i]))
+            .sort((a, b) => a.cost - b.cost);
         availableAugs[i] = sleeveAugs;
     }
     if (sleeveAugs.length == 0)
@@ -118,7 +231,7 @@ async function manageSleeveAugs(ns, i, budget) {
     if (cooldownLeft == 0 && batchCount > 0 && ((batchCount >= sleeveAugs.length - 1) || batchCount >= options['min-aug-batch'])) { // Don't require the last aug it's so much more expensive
         let strAction = `Purchase ${batchCount}/${sleeveAugs.length} augmentations for sleeve ${i} at total cost of ${formatMoney(batchCost)}`;
         let toPurchase = sleeveAugs.splice(0, batchCount);
-        if (await getNsDataThroughFile(ns, `ns.args.slice(1).reduce((s, aug) => s && ns.sleeve.purchaseSleeveAug(ns.args[0], aug), true)`, '/Temp/sleeve-purchase.txt', [i, ...toPurchase.map(a => a.name)])) {
+        if (await query(ns, `ns.args.slice(1).reduce((s, aug) => s && ns.sleeve.purchaseSleeveAug(ns.args[0], aug), true)`, parseBoolean, '/Temp/sleeve-purchase.txt', [i, ...toPurchase.map(a => a.name)])) {
             log(ns, `SUCCESS: ${strAction}`, true, 'success');
             [lastSleeveHp[i], lastSleeveShock[i]] = [undefined, undefined]; // Sleeve stats are reset on installation of augs, so forget saved health info
         }
@@ -132,17 +245,17 @@ async function manageSleeveAugs(ns, i, budget) {
 /** @param {NS} ns
  * @returns {Promise<Player>} the result of ns.getPlayer() */
 async function getPlayerInfo(ns) {
-    return await getNsDataThroughFile(ns, `ns.getPlayer()`);
+    return await query(ns, `ns.getPlayer()`, parsePlayer);
 }
 /** @param {NS} ns
  * @returns {Promise<Task>} */
 async function getCurrentWorkInfo(ns) {
-    return (await getNsDataThroughFile(ns, 'ns.singularity.getCurrentWork()')) ?? {};
+    return await query(ns, 'ns.singularity.getCurrentWork()', parseSleeveWork);
 }
 /** @param {NS} ns
  * @returns {Promise<ResetInfo>} */
 async function getResetInfo(ns) {
-    return await getNsDataThroughFile(ns, 'ns.getResetInfo()');
+    return await query(ns, 'ns.getResetInfo()', parseReset);
 }
 function getEffectiveReserve(resetInfo, reserve) {
     return resetInfo.currentNode == 8 ? Math.max(reserve || 0, bn8CashReserve) : reserve;
@@ -154,7 +267,7 @@ function canAffordSleeveSpend(playerInfo, reserve, spend = 0) {
  * @param {number} numSleeves
  * @returns {Promise<SleevePerson[]>} */
 async function getAllSleeves(ns, numSleeves) {
-    return await getNsDataThroughFile(ns, `ns.args.map(i => ns.sleeve.getSleeve(i))`, `/Temp/sleeve-getSleeve-all.txt`, [...Array(numSleeves).keys()]);
+    return await query(ns, `ns.args.map(i => ns.sleeve.getSleeve(i))`, parseSleeves, `/Temp/sleeve-getSleeve-all.txt`, [...Array(numSleeves).keys()]);
 }
 /** @param {NS} ns
  * @param {number} sleeveNumber
@@ -166,7 +279,7 @@ async function getAffordableMemoryUpgradeAmount(ns, sleeveNumber, currentMemory,
     let high = 100 - currentMemory;
     while (low < high) {
         const mid = Math.ceil((low + high) / 2);
-        const cost = await getNsDataThroughFile(ns, 'ns.sleeve.getMemoryUpgradeCost(ns.args[0], ns.args[1])', null, [sleeveNumber, mid]);
+        const cost = await query(ns, 'ns.sleeve.getMemoryUpgradeCost(ns.args[0], ns.args[1])', parseNumber, null, [sleeveNumber, mid]);
         if (cost <= budget)
             low = mid;
         else
@@ -191,10 +304,10 @@ async function manageSleeveInfrastructure(ns, playerInfo, resetInfo, reserve, cu
     let availableMoney = playerInfo.money - (resetInfo.currentNode == 10 ? 0 : reserve);
     const targetSleeveCount = Math.min(8, 6 + (earnedSourceFiles[10] || 0));
     while (numSleeves < targetSleeveCount) {
-        const cost = await getNsDataThroughFile(ns, 'ns.sleeve.getSleeveCost()');
+        const cost = await query(ns, 'ns.sleeve.getSleeveCost()', parseNumber);
         if (!Number.isFinite(cost) || cost > availableMoney)
             break;
-        const result = await getNsDataThroughFile(ns, 'ns.sleeve.purchaseSleeve()');
+        const result = await query(ns, 'ns.sleeve.purchaseSleeve()', parsePurchaseResult);
         if (!result?.success) {
             log(ns, `WARNING: Failed to purchase an additional sleeve: ${result?.message || "unknown error"}`, false, 'warning');
             return { spent, numSleeves, sleeveInfo: sleeves };
@@ -215,8 +328,8 @@ async function manageSleeveInfrastructure(ns, playerInfo, resetInfo, reserve, cu
         const amount = await getAffordableMemoryUpgradeAmount(ns, i, sleeve.memory, availableMoney);
         if (amount <= 0)
             continue;
-        const cost = await getNsDataThroughFile(ns, 'ns.sleeve.getMemoryUpgradeCost(ns.args[0], ns.args[1])', null, [i, amount]);
-        const result = await getNsDataThroughFile(ns, 'ns.sleeve.upgradeMemory(ns.args[0], ns.args[1])', null, [i, amount]);
+        const cost = await query(ns, 'ns.sleeve.getMemoryUpgradeCost(ns.args[0], ns.args[1])', parseNumber, null, [i, amount]);
+        const result = await query(ns, 'ns.sleeve.upgradeMemory(ns.args[0], ns.args[1])', parsePurchaseResult, null, [i, amount]);
         if (!result?.success) {
             log(ns, `WARNING: Failed to upgrade sleeve ${i} memory by ${amount}: ${result?.message || "unknown error"}`, false, 'warning');
             continue;
@@ -232,15 +345,15 @@ async function manageSleeveInfrastructure(ns, playerInfo, resetInfo, reserve, cu
  * Main loop that gathers data, checks on all sleeves, and manages them. */
 async function mainLoop(ns) {
     // Update info
-    numSleeves = await getNsDataThroughFile(ns, `ns.sleeve.getNumSleeves()`);
+    numSleeves = await query(ns, `ns.sleeve.getNumSleeves()`, parseNumber);
     const playerInfo = await getPlayerInfo(ns);
     const resetInfo = await getResetInfo(ns);
     // If we have not yet detected that we are in bladeburner, do that now (unless disabled)
     if (!options['disable-bladeburner'] && !playerInBladeburner)
-        playerInBladeburner = await getNsDataThroughFile(ns, 'ns.bladeburner.inBladeburner()');
+        playerInBladeburner = await query(ns, 'ns.bladeburner.inBladeburner()', parseBoolean);
     const playerWorkInfo = await getCurrentWorkInfo(ns);
     if (!playerInGang)
-        playerInGang = !(2 in ownedSourceFiles) ? false : await getNsDataThroughFile(ns, 'ns.gang.inGang()');
+        playerInGang = !(2 in ownedSourceFiles) ? false : await query(ns, 'ns.gang.inGang()', parseBoolean);
     let globalReserve = Number(ns.read("reserve.txt") || 0);
     const reserve = getEffectiveReserve(resetInfo, options['reserve'] ?? globalReserve);
     const trainingReserve = getEffectiveReserve(resetInfo, Number(options['training-reserve'] ||
@@ -256,17 +369,17 @@ async function mainLoop(ns) {
         (playerInfo.money - costByNextLoop) > trainingReserve;
     // If any sleeve is training at the gym, see if we can purchase a gym upgrade to help them
     if (canTrain && task.some(t => t?.startsWith("train")) && !options['disable-spending-hashes-for-gym-upgrades'])
-        if (await getNsDataThroughFile(ns, 'ns.hacknet.spendHashes("Improve Gym Training")', '/Temp/spend-hashes-on-gym.txt'))
+        if (await query(ns, 'ns.hacknet.spendHashes("Improve Gym Training")', parseBoolean, '/Temp/spend-hashes-on-gym.txt'))
             log(ns, `SUCCESS: Bought "Improve Gym Training" to speed up Sleeve training.`, false, 'success');
     if (canTrain && task.some(t => t?.startsWith("study")) && !options['disable-spending-hashes-for-study-upgrades'])
-        if (await getNsDataThroughFile(ns, 'ns.hacknet.spendHashes("Improve Studying")', '/Temp/spend-hashes-on-study.txt'))
+        if (await query(ns, 'ns.hacknet.spendHashes("Improve Studying")', parseBoolean, '/Temp/spend-hashes-on-study.txt'))
             log(ns, `SUCCESS: Bought "Improve Studying" to speed up Sleeve studying.`, false, 'success');
     if (playerInBladeburner && (7 in ownedSourceFiles)) {
-        const bladeburnerCity = await getNsDataThroughFile(ns, `ns.bladeburner.getCity()`);
-        bladeburnerCityChaos = await getNsDataThroughFile(ns, `ns.bladeburner.getCityChaos(ns.args[0])`, null, [bladeburnerCity]);
+        const bladeburnerCity = await query(ns, `ns.bladeburner.getCity()`, parseString);
+        bladeburnerCityChaos = await query(ns, `ns.bladeburner.getCityChaos(ns.args[0])`, parseNumber, null, [bladeburnerCity]);
         // There is currently no way to get sleeve chance, so assume it is the same as player chance for now. (EDIT: This is a terrible assumption)
-        bladeburnerContractChances = await getNsDataThroughFile(ns, 'Object.fromEntries(ns.args.map(c => [c, ns.bladeburner.getActionEstimatedSuccessChance("Contracts", c)[0]]))', '/Temp/sleeve-bladeburner-success-chances.txt', sleeveBbContractNames);
-        bladeburnerContractCounts = await getNsDataThroughFile(ns, 'Object.fromEntries(ns.args.map(c => [c, ns.bladeburner.getActionCountRemaining("Contracts", c)]))', '/Temp/sleeve-bladeburner-contract-counts.txt', sleeveBbContractNames);
+        bladeburnerContractChances = await query(ns, 'Object.fromEntries(ns.args.map(c => [c, ns.bladeburner.getActionEstimatedSuccessChance("Contracts", c)[0]]))', parseNumberRecord, '/Temp/sleeve-bladeburner-success-chances.txt', sleeveBbContractNames);
+        bladeburnerContractCounts = await query(ns, 'Object.fromEntries(ns.args.map(c => [c, ns.bladeburner.getActionCountRemaining("Contracts", c)]))', parseNumberRecord, '/Temp/sleeve-bladeburner-contract-counts.txt', sleeveBbContractNames);
     }
     else
         bladeburnerCityChaos = 0, bladeburnerContractChances = {}, bladeburnerContractCounts = {};
@@ -352,7 +465,7 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
                 if (!canAffordSleeveSpend(playerInfo, trainingReserve, cityTravelCost))
                     return shockRecoveryTask(sleeve, i, `BN8 cash reserve blocks travel for paid gym training`);
                 log(ns, `Moving Sleeve ${i} from ${sleeve.city} to Sector-12 so that they can study at Powerhouse Gym.`);
-                await getNsDataThroughFile(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', null, [i, ns.enums.CityName.Sector12]);
+                await query(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', parseBoolean, null, [i, ns.enums.CityName.Sector12]);
             }
             var trainStat = untrainedStats.reduce((min, s) => sleeve.skills[s] < sleeve.skills[min] ? s : min, firstUntrainedStat);
             var gym = ns.enums.LocationName.Sector12PowerhouseGym;
@@ -372,7 +485,7 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
                 if (!canAffordSleeveSpend(playerInfo, trainingReserve, cityTravelCost))
                     return shockRecoveryTask(sleeve, i, `BN8 cash reserve blocks travel for paid studying`);
                 log(ns, `Moving Sleeve ${i} from ${sleeve.city} to Volhaven so that they can study at ZB Institute.`);
-                await getNsDataThroughFile(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', null, [i, ns.enums.CityName.Volhaven]);
+                await query(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', parseBoolean, null, [i, ns.enums.CityName.Volhaven]);
             }
             var trainSmart = untrainedSmarts.reduce((min, s) => sleeve.skills[s] < sleeve.skills[min] ? s : min, firstUntrainedSmart);
             var univ = ns.enums.LocationName.VolhavenZBInstituteOfTechnology;
@@ -490,7 +603,7 @@ async function crimeTask(ns, crime, i, sleeve, reason) {
 async function setSleeveTask(ns, i, designatedTask, command, args) {
     let strAction = `Set sleeve ${i} to ${designatedTask}`;
     try { // Assigning a task can throw an error rather than simply returning false. We must suppress this
-        if (await getNsDataThroughFile(ns, command, `/Temp/sleeve-${command.slice(10, command.indexOf("("))}.txt`, args)) {
+        if (await query(ns, command, parseBoolean, `/Temp/sleeve-${command.slice(10, command.indexOf("("))}.txt`, args)) {
             task[i] = designatedTask;
             log(ns, `SUCCESS: ${strAction}`);
             return true;
@@ -538,11 +651,13 @@ async function promptForTrainingBudget(ns) {
 async function calculateCrimeChance(ns, sleeve, crimeName) {
     // If not in the cache, retrieve this crime's stats
     const crimeStats = cachedCrimeStats[crimeName] ?? (cachedCrimeStats[crimeName] = (4 in ownedSourceFiles ?
-        await getNsDataThroughFile(ns, `ns.singularity.getCrimeStats(ns.args[0])`, null, [crimeName]) :
+        await query(ns, `ns.singularity.getCrimeStats(ns.args[0])`, parseCrimeStats, null, [crimeName]) :
         // Hack: To support players without SF4, hard-code values as of the current release
         crimeName == "Homicide" ? { difficulty: 1, strength_success_weight: 2, defense_success_weight: 2, dexterity_success_weight: 0.5, agility_success_weight: 0.5 } :
             crimeName == "Mug" ? { difficulty: 0.2, strength_success_weight: 1.5, defense_success_weight: 0.5, dexterity_success_weight: 1.5, agility_success_weight: 0.5, } :
                 undefined));
+    if (!crimeStats)
+        throw new TypeError(`No crime statistics are available for ${crimeName}.`);
     let chance = (crimeStats.hacking_success_weight || 0) * sleeve.skills.hacking +
         (crimeStats.strength_success_weight || 0) * sleeve.skills.strength +
         (crimeStats.defense_success_weight || 0) * sleeve.skills.defense +
