@@ -159,7 +159,7 @@ interface ResetIntent {
     augStart: number | null;
 }
 
-export type DataThroughFile = (ns: NS, script: string, file: string, args?: readonly unknown[], silent?: boolean, retries?: number) => Promise<unknown>;
+export type DataThroughFile = (ns: NS, script: string, file: string | null, args?: unknown[] | null, verbose?: boolean | null, maxRetries?: number) => Promise<unknown>;
 export type InfrastructureQuery = (ns: NS, script: string, file: string, args?: unknown[]) => Promise<unknown>;
 
 export const infrastructureSnapshotFile = "/Temp/infrastructure-roi.txt";

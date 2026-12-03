@@ -1,22 +1,18 @@
 import { writeBenchmark } from './benchmark-policy.js';
-import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js'
+import { log, getConfiguration, instanceCount, getNsDataThroughFile, formatMoney, formatRam, formatDuration } from './helpers.js';
 import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, refreshCloudSpending } from './infrastructure-policy.js';
-
 // The purpose of the host manager is to buy the best servers it can
 // until it thinks RAM is underutilized enough that you don't need to anymore.
-
 const purchasedServerName = "daemon"; // The name to give all purchased servers. Also used to determine which servers were purchased
 let maxPurchasableServerRamExponent; // The max server ram you can buy as an exponent (power of 2). Typically 1 petabyte (2^20), but less in some BNs
 let maxPurchasedServers; // The max number of servers you can have in your farm. Typically 25, but can be less in some BNs
 let costByRamExponent = {}; // A dictionary of how much each server size costs, prepped in advance.
-
 // The following globals are set via command line arguments specified below, along with their defaults
 let keepRunning = false;
 let minRamExponent;
 let absReservedMoney;
 let pctReservedMoney;
 let budget;
-
 let options;
 const argsSchema = [
     ['run-continuously', false], // Set to true to run continuously
@@ -33,35 +29,33 @@ const argsSchema = [
     ['compare-to-home-threshold', 0.25], // Do not bother buying servers unless they are at least this big compared to current home RAM
     ['compare-to-network-ram-threshold', 0.02], // Do not bother buying servers unless they are at least this big compared to total network RAM
 ];
-
-export function autocomplete(data, _) {
+function costAtExponent(exponent) {
+    return costByRamExponent[exponent] ?? Number.NaN;
+}
+export function autocomplete(data, _args) {
     data.flags(argsSchema);
     return [];
 }
-
 /** Note: In addition to this script's RAM footprint (2.7 GB last this was updated)
  *        This script requires 3.85 GB of DYNAMIC RAM (2.25 GB (for cloud.purchaseServer) + 1.6 GB Base Cost) used by getNsDataThroughFile)
  * @param {NS} ns **/
 export async function main(ns) {
     const runOptions = getConfiguration(ns, argsSchema);
-    if (!runOptions || await instanceCount(ns) > 1) return; // Prevent multiple instances of this script from being started, even with different args.
+    if (!runOptions || await instanceCount(ns) > 1)
+        return; // Prevent multiple instances of this script from being started, even with different args.
     options = runOptions; // We don't set the global "options" until we're sure this is the only running instance
-    ns.disableLog('ALL')
-
+    ns.disableLog('ALL');
     // Get the maximum number of purchased servers in this bitnode
     maxPurchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerLimit()');
     log(ns, `INFO: Max purchasable servers has been detected as ${maxPurchasedServers.toFixed(0)}.`);
     if (maxPurchasedServers == 0)
         return log(ns, `INFO: Shutting down due to host purchasing being disabled in this BN...`);
-
     // Get the maximum size of purchased servers in this bitnode
     const purchasedServerMaxRam = await getNsDataThroughFile(ns, 'ns.cloud.getRamLimit()');
     maxPurchasableServerRamExponent = Math.log2(purchasedServerMaxRam);
     log(ns, `INFO: Max purchasable RAM has been detected as 2^${maxPurchasableServerRamExponent} (${formatRam(2 ** maxPurchasableServerRamExponent)}).`);
-
     // Gather one-time info in advance about how much RAM each size of server costs (Up to 2^30 to be future-proof, but we expect everything above 2^20 to be Infinity)
     costByRamExponent = await getNsDataThroughFile(ns, 'Object.fromEntries([...Array(30).keys()].map(i => [i, ns.cloud.getServerCost(2**i)]))', '/Temp/host-costs.txt');
-
     keepRunning = options['run-continuously'];
     pctReservedMoney = options['reserve-percent'];
     minRamExponent = options['min-ram-exponent'];
@@ -72,7 +66,8 @@ export async function main(ns) {
             `but the maximum server RAM in this BN is ${maxPurchasableServerRamExponent} (${formatRam(2 ** maxPurchasableServerRamExponent)}), ` +
             `so the minimum has been lowered accordingly.`);
         minRamExponent = maxPurchasableServerRamExponent;
-    } else
+    }
+    else
         log(ns, `INFO: --min-ram-exponent is set to ${minRamExponent}: New servers will only be purchased ` +
             `if we can afford 2^${minRamExponent} (${formatRam(2 ** minRamExponent)}) or more in size.`);
     log(ns, `INFO: --compare-to-home-threshold is set to ${options['compare-to-home-threshold'] * 100}%: ` +
@@ -88,30 +83,33 @@ export async function main(ns) {
             `This means we will spend no more than ${((1 - pctReservedMoney) * 100).toFixed(1)}% of current Money on a new server.`);
     // Start the main loop (or run once)
     if (!keepRunning)
-        log(ns, `host-manager will run once. Run with argument "--run-continuously" to run continuously.`)
+        log(ns, `host-manager will run once. Run with argument "--run-continuously" to run continuously.`);
     do {
         absReservedMoney = options['absolute-reserve'] != null ? Number(options['absolute-reserve']) : Number(ns.read("reserve.txt") || 0);
         // BENCHMARK-V2: one decision record per manager pass, including rejected purchases.
         benchmarkHostDecision = { budget, absoluteReserve: absReservedMoney };
-        try { await tryToBuyBestServerPossible(ns); }
+        try {
+            await tryToBuyBestServerPossible(ns);
+        }
         finally {
-            try { writeBenchmark(ns, {
-                schema: 1, event: "cloud_evaluation", ts: Date.now(), ...benchmarkHostDecision
-            }, "host-manager", ns.getResetInfo()); } catch {}
+            try {
+                writeBenchmark(ns, {
+                    schema: 1, event: "cloud_evaluation", ts: Date.now(), ...benchmarkHostDecision
+                }, "host-manager", ns.getResetInfo());
+            }
+            catch { }
         }
         if (keepRunning)
             await ns.sleep(options['interval']);
     } while (keepRunning);
 }
-
 // Logging system to only print a log if it is different from the last log printed.
 let lastStatus = "";
 let benchmarkHostDecision = {};
 function setStatus(ns, logMessage) {
-    benchmarkHostDecision.reason = logMessage;
+    benchmarkHostDecision['reason'] = logMessage;
     return logMessage != lastStatus ? ns.print(lastStatus = logMessage) : false;
 }
-
 /** @param {NS} ns
   * Attempts to buy a server at or better than your home machine. **/
 async function tryToBuyBestServerPossible(ns) {
@@ -119,7 +117,10 @@ async function tryToBuyBestServerPossible(ns) {
     let rootedServers = await getNsDataThroughFile(ns, 'scanAllServers(ns).filter(s => ns.hasRootAccess(s))', '/Temp/rooted-servers.txt');
     // Gether the list of all purchased servers.
     let purchasedServers = null;
-    try { purchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerNames()', null, null, null, 3, 5, /* silent errors */ true); } catch { /* Ignore */ }
+    try {
+        purchasedServers = await getNsDataThroughFile(ns, 'ns.cloud.getServerNames()', null, null, null, 3, 5, /* silent errors */ true);
+    }
+    catch { /* Ignore */ }
     if (purchasedServers == null) // Early game, if we have insufficient RAM (1.05 GB cloud.getServerNames + 1.6 base cost), we can fall-back to guessing based on their name
         purchasedServers = rootedServers.filter(s => s.startsWith(purchasedServerName));
     // If some of the servers are hacknet servers, and they aren't being used for scripts, ignore the RAM they have available
@@ -129,11 +130,11 @@ async function tryToBuyBestServerPossible(ns) {
         const totalHacknetUsedRam = likelyHacknet.reduce((t, s) => t + ns.getServerUsedRam(s), 0);
         if (totalHacknetUsedRam == 0) {
             rootedServers = rootedServers.filter(s => !likelyHacknet.includes(s));
-            log(ns, `Removing ${likelyHacknet.length} hacknet servers from RAM statistics since they are not being utilized.`)
-        } else if (!keepRunning)
-            log(ns, `We are currently using ${formatRam(totalHacknetUsedRam)} of hacknet RAM, so including hacknet in our utilization stats.`)
+            log(ns, `Removing ${likelyHacknet.length} hacknet servers from RAM statistics since they are not being utilized.`);
+        }
+        else if (!keepRunning)
+            log(ns, `We are currently using ${formatRam(totalHacknetUsedRam)} of hacknet RAM, so including hacknet in our utilization stats.`);
     }
-
     const totalMaxRam = rootedServers.reduce((t, s) => t + ns.getServerMaxRam(s), 0);
     const totalUsedRam = rootedServers.reduce((t, s) => t + ns.getServerUsedRam(s), 0);
     Object.assign(benchmarkHostDecision, {
@@ -149,11 +150,8 @@ async function tryToBuyBestServerPossible(ns) {
         if (utilizationRate < options['utilization-trigger'])
             return;
     }
-
-
     // Check for other reasons not to go ahead with the purchase
     let prefix = 'Host-manager wants to buy another server, but ';
-
     // Determine our budget for spending money on home RAM
     let cashMoney = await getNsDataThroughFile(ns, `ns.getServerMoneyAvailable(ns.args[0])`, null, ["home"]);
     if (options['reserve-by-time']) { // Option to vary pctReservedMoney by time since augment.
@@ -168,14 +166,12 @@ async function tryToBuyBestServerPossible(ns) {
             log(ns, `After spending ${formatDuration(timeSinceLastAug)} in this augmentation, reserve % has grown from ` +
                 `${(options['reserve-percent'] * 100).toFixed(1)}% to ${(pctReservedMoney * 100).toFixed(1)}%`);
     }
-
     let spendableMoney = Math.min(budget, cashMoney * (1.0 - pctReservedMoney), cashMoney - absReservedMoney);
     Object.assign(benchmarkHostDecision, { cash: cashMoney, reserveFraction: pctReservedMoney,
         spendable: spendableMoney, homeThreshold: options['compare-to-home-threshold'],
         networkThreshold: options['compare-to-network-ram-threshold'] });
     if (spendableMoney <= 0.01) {
         if (!keepRunning) // Show a more detailed log if we aren't running continuously
-
             return setStatus(ns, `${prefix}all player cash (${formatMoney(cashMoney)}) is currently reserved (budget: ${formatMoney(budget)}, ` +
                 `abs reserve: ${formatMoney(absReservedMoney)}, ` +
                 `% reserve: ${(pctReservedMoney * 100).toFixed(1)}% (${formatMoney(cashMoney * (1.0 - pctReservedMoney))}))`);
@@ -183,15 +179,13 @@ async function tryToBuyBestServerPossible(ns) {
         return setStatus(ns, `${prefix}all player cash is currently reserved (budget: ${formatMoney(budget)}, ` +
             `abs reserve: ${formatMoney(absReservedMoney)}, % reserve: ${(pctReservedMoney * 100).toFixed(1)}%)`);
     }
-
     // Determine the most ram we can buy with our current money
     let exponentLevel = 1;
     for (; exponentLevel < maxPurchasableServerRamExponent; exponentLevel++)
-        if (costByRamExponent[exponentLevel + 1] > spendableMoney)
+        if (costAtExponent(exponentLevel + 1) > spendableMoney)
             break;
-    let cost = costByRamExponent[exponentLevel];
+    let cost = costAtExponent(exponentLevel);
     let maxRamPossibleToBuy = Math.pow(2, exponentLevel);
-
     // Don't buy if it would put us below our reserve (shouldn't happen, since we calculated how much to buy based on reserve amount)
     if (spendableMoney < cost)
         return setStatus(ns, `${prefix}spendableMoney (${formatMoney(spendableMoney)}) is less than the cost ` +
@@ -199,7 +193,7 @@ async function tryToBuyBestServerPossible(ns) {
     // Don't buy if we can't afford our configured --min-ram-exponent
     if (exponentLevel < minRamExponent)
         return setStatus(ns, `${prefix}The highest ram exponent we can afford (2^${exponentLevel} for ${formatMoney(cost)}) on our budget ` +
-            `of ${formatMoney(spendableMoney)} is less than the --min-ram-exponent (2^${minRamExponent} for ${formatMoney(costByRamExponent[minRamExponent])})`);
+            `of ${formatMoney(spendableMoney)} is less than the --min-ram-exponent (2^${minRamExponent} for ${formatMoney(costAtExponent(minRamExponent))})`);
     // Under some conditions, we consider the new server "not worthwhile". but only if it isn't the biggest possible server we can buy
     if (exponentLevel < maxPurchasableServerRamExponent) {
         // Abort if our home server is more than x times bettter (rough guage of how much we 'need' Daemon RAM at the current stage of the game?)
@@ -214,15 +208,11 @@ async function tryToBuyBestServerPossible(ns) {
             return setStatus(ns, `${prefix}the most RAM we can buy (${formatRam(maxRamPossibleToBuy)}) on our budget of ${formatMoney(spendableMoney)} ` +
                 `is less than --compare-to-network-ram-threshold (${networkThreshold}) x total network RAM (${formatRam(totalMaxRam)})`);
     }
-
     // Collect information about other previoulsy purchased servers
     const maxPurchasableServerRam = Math.pow(2, maxPurchasableServerRamExponent);
     const ramByServer = Object.fromEntries(purchasedServers.map(server => [server, ns.getServerMaxRam(server)]));
-    let [worstServerName, worstServerRam] = purchasedServers.reduce(([minS, minR], s) =>
-        ramByServer[s] < minR ? [s, ramByServer[s]] : [minS, minR], [null, maxPurchasableServerRam]);
-    let [bestServerName, bestServerRam] = purchasedServers.reduce(([maxS, maxR], s) =>
-        ramByServer[s] > maxR ? [s, ramByServer[s]] : [maxS, maxR], [null, 0]);
-
+    let [worstServerName, worstServerRam] = purchasedServers.reduce(([minS, minR], s) => (ramByServer[s] ?? Number.NaN) < minR ? [s, ramByServer[s] ?? Number.NaN] : [minS, minR], [null, maxPurchasableServerRam]);
+    let [bestServerName, bestServerRam] = purchasedServers.reduce(([maxS, maxR], s) => (ramByServer[s] ?? Number.NaN) > maxR ? [s, ramByServer[s] ?? Number.NaN] : [maxS, maxR], [null, 0]);
     // Abort if our worst previously-purchased server is better than the one we're looking to buy (ensures we buy in sane increments of capacity)
     if (worstServerName != null && maxRamPossibleToBuy < worstServerRam && !options['allow-worse-purchases'])
         return setStatus(ns, `${prefix}the most RAM we can buy (${formatRam(maxRamPossibleToBuy)}) on our budget of ` +
@@ -231,67 +221,83 @@ async function tryToBuyBestServerPossible(ns) {
     if (bestServerRam != null && maxRamPossibleToBuy < bestServerRam && !options['allow-worse-purchases'])
         return setStatus(ns, `${prefix}the most RAM we can buy (${formatRam(maxRamPossibleToBuy)}) on our budget of ` +
             `${formatMoney(spendableMoney)} is less than our previously purchased server ${bestServerName} RAM ${formatRam(bestServerRam)}`);
-
     // Test smaller valid purchases too: the largest affordable server may fail the ROI cap.
-    let roi=null;
-    if(options['roi-gate']){
-        const upgrading=purchasedServers.length>=maxPurchasedServers;
-        const homeRam=ns.getServerMaxRam("home");
-        const minSize=Math.max(2**minRamExponent,upgrading?2*worstServerRam:0,
-            options['allow-worse-purchases']?0:bestServerRam);
-        let selected=false;
-        for(let exp=exponentLevel;exp>=minRamExponent;exp--){
-            const size=2**exp;
-            if(size<minSize)break;
-            if(exp<maxPurchasableServerRamExponent&&(size<homeRam*options['compare-to-home-threshold']||
-                size<totalMaxRam*options['compare-to-network-ram-threshold']))break;
-            const actualCost=upgrading?await getNsDataThroughFile(ns,'ns.cloud.getServerUpgradeCost(ns.args[0], ns.args[1])',null,[worstServerName,size]):costByRamExponent[exp];
-            const deltaRam=size-(upgrading?worstServerRam:0);
-            roi=checkInfrastructure(ns,{kind:"cloud",cost:actualCost,addedRam:deltaRam,cash:ns.getServerMoneyAvailable("home"),
-                reserve:absReservedMoney,homeRam,networkRam:totalMaxRam});
-            Object.assign(benchmarkHostDecision,{roi,candidateCost:actualCost,addedRam:deltaRam});
-            if(roi.allow&&actualCost<=spendableMoney){maxRamPossibleToBuy=size;cost=actualCost;selected=true;break;}
-            if(!["cash-fraction-limit","payback-too-long","reserved-cash"].includes(roi.reason))break;
+    let roi = null;
+    if (options['roi-gate']) {
+        const upgrading = purchasedServers.length >= maxPurchasedServers;
+        const homeRam = ns.getServerMaxRam("home");
+        const minSize = Math.max(2 ** minRamExponent, upgrading ? 2 * worstServerRam : 0, options['allow-worse-purchases'] ? 0 : bestServerRam);
+        let selected = false;
+        for (let exp = exponentLevel; exp >= minRamExponent; exp--) {
+            const size = 2 ** exp;
+            if (size < minSize)
+                break;
+            if (exp < maxPurchasableServerRamExponent && (size < homeRam * options['compare-to-home-threshold'] ||
+                size < totalMaxRam * options['compare-to-network-ram-threshold']))
+                break;
+            const actualCost = upgrading ? await getNsDataThroughFile(ns, 'ns.cloud.getServerUpgradeCost(ns.args[0], ns.args[1])', null, [worstServerName, size]) : costAtExponent(exp);
+            const deltaRam = size - (upgrading ? worstServerRam : 0);
+            roi = checkInfrastructure(ns, { kind: "cloud", cost: actualCost, addedRam: deltaRam, cash: ns.getServerMoneyAvailable("home"),
+                reserve: absReservedMoney, homeRam, networkRam: totalMaxRam });
+            Object.assign(benchmarkHostDecision, { roi, candidateCost: actualCost, addedRam: deltaRam });
+            if (roi.allow && actualCost <= spendableMoney) {
+                maxRamPossibleToBuy = size;
+                cost = actualCost;
+                selected = true;
+                break;
+            }
+            if (!["cash-fraction-limit", "payback-too-long", "reserved-cash"].includes(roi.reason ?? ""))
+                break;
         }
-        if(!selected)return setStatus(ns,`INFO: Cloud ROI gate: ${roi?.reason??"no-valid-increment"}`);
+        if (!selected)
+            return setStatus(ns, `INFO: Cloud ROI gate: ${roi?.reason ?? "no-valid-increment"}`);
     }
-    let purchasedServer,
-        isUpgrade = false
-    let locked=false;
-    if(options['roi-gate']){
-        locked=await claimInfrastructurePurchase(ns);
-        if(!locked)return setStatus(ns,"INFO: Another infrastructure purchase is in progress.");
+    let purchasedServer, isUpgrade = false;
+    let locked = false;
+    if (options['roi-gate']) {
+        locked = await claimInfrastructurePurchase(ns);
+        if (!locked)
+            return setStatus(ns, "INFO: Another infrastructure purchase is in progress.");
     }
-    try{
-        if(locked){
-            const currentNetwork=rootedServers.reduce((t,s)=>t+ns.getServerMaxRam(s),0);
-            roi=checkInfrastructure(ns,{kind:"cloud",cost,addedRam:maxRamPossibleToBuy-
-                (purchasedServers.length>=maxPurchasedServers?worstServerRam:0),cash:ns.getServerMoneyAvailable("home"),
-                reserve:absReservedMoney,homeRam:ns.getServerMaxRam("home"),networkRam:currentNetwork});
-            if(!roi.allow)return setStatus(ns,`INFO: Cloud ROI recheck: ${roi.reason}`);
+    try {
+        if (locked) {
+            const currentNetwork = rootedServers.reduce((t, s) => t + ns.getServerMaxRam(s), 0);
+            roi = checkInfrastructure(ns, { kind: "cloud", cost, addedRam: maxRamPossibleToBuy -
+                    (purchasedServers.length >= maxPurchasedServers ? worstServerRam : 0), cash: ns.getServerMoneyAvailable("home"),
+                reserve: absReservedMoney, homeRam: ns.getServerMaxRam("home"), networkRam: currentNetwork });
+            if (!roi.allow)
+                return setStatus(ns, `INFO: Cloud ROI recheck: ${roi.reason}`);
         }
-    // if we're at capacity, check to see if we can improve the current worst purchased server. If so, upgrade it.
-    if (purchasedServers.length >= maxPurchasedServers) {
-        if (worstServerRam == maxPurchasableServerRam) {
-            keepRunning = false;
-            return setStatus(ns, `INFO: We are at the max number of servers ${maxPurchasedServers}, ` +
-                `and all have the maximum possible RAM (${formatRam(maxPurchasableServerRam)}).`);
+        // if we're at capacity, check to see if we can improve the current worst purchased server. If so, upgrade it.
+        if (purchasedServers.length >= maxPurchasedServers) {
+            if (worstServerRam == maxPurchasableServerRam) {
+                keepRunning = false;
+                return setStatus(ns, `INFO: We are at the max number of servers ${maxPurchasedServers}, ` +
+                    `and all have the maximum possible RAM (${formatRam(maxPurchasableServerRam)}).`);
+            }
+            if (!options['roi-gate'])
+                cost -= costAtExponent(Math.log2(worstServerRam));
+            isUpgrade = true;
+            purchasedServer = (await getNsDataThroughFile(ns, `ns.cloud.upgradeServer(ns.args[0], ns.args[1])`, null, [worstServerName, maxRamPossibleToBuy])) ? worstServerName : "";
         }
-
-        if(!options['roi-gate'])cost -= costByRamExponent[Math.log2(worstServerRam)]
-        isUpgrade = true
-        purchasedServer = (await getNsDataThroughFile(ns, `ns.cloud.upgradeServer(ns.args[0], ns.args[1])`, null,
-            [worstServerName, maxRamPossibleToBuy])) ? worstServerName : "";
-    } else {
-        purchasedServer = await getNsDataThroughFile(ns, `ns.cloud.purchaseServer(ns.args[0], ns.args[1])`, null,
-            [purchasedServerName, maxRamPossibleToBuy]);
+        else {
+            purchasedServer = await getNsDataThroughFile(ns, `ns.cloud.purchaseServer(ns.args[0], ns.args[1])`, null, [purchasedServerName, maxRamPossibleToBuy]);
+        }
+        if (purchasedServer) {
+            try {
+                await refreshCloudSpending(ns, getNsDataThroughFile);
+            }
+            catch (err) {
+                log(ns, `WARNING: Cloud spending refresh failed after purchase. ${String(err)}`, false, 'warning');
+            }
+        }
+        if (purchasedServer && locked)
+            await markInfrastructurePurchase(ns, "cloud", cost, roi);
     }
-    if (purchasedServer) {
-        try { await refreshCloudSpending(ns, getNsDataThroughFile); }
-        catch (err) { log(ns, `WARNING: Cloud spending refresh failed after purchase. ${String(err)}`, false, 'warning'); }
+    finally {
+        if (locked)
+            releaseInfrastructurePurchase(ns);
     }
-    if(purchasedServer&&locked)await markInfrastructurePurchase(ns,"cloud",cost,roi);
-    }finally{if(locked)releaseInfrastructurePurchase(ns);}
     if (!purchasedServer)
         setStatus(ns, `${prefix}Could not ${isUpgrade ? 'upgrade' : 'purchase'} a server with ${formatRam(maxRamPossibleToBuy)} ` +
             `RAM for ${formatMoney(cost)} with a budget of ${formatMoney(spendableMoney)}.`);
@@ -304,7 +310,8 @@ async function tryToBuyBestServerPossible(ns) {
                 server: purchasedServer, ram: maxRamPossibleToBuy,
                 upgrade: isUpgrade, cost
             }, "host-manager", ns.getResetInfo());
-        } catch {}
+        }
+        catch { }
         Object.assign(benchmarkHostDecision, { purchased: true, server: purchasedServer, ram: maxRamPossibleToBuy, cost, upgrade: isUpgrade, reason: 'purchased' });
         budget -= cost;
     }
