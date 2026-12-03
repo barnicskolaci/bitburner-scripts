@@ -35,6 +35,7 @@ function filterArgsForGame(game, rawArgs) {
         '--find-sleep-time',
         '--enable-logging',
         '--training-bet',
+        '--disable-gym-training',
         '--kill-all-scripts',
         '--no-deleting-remote-files',
         '--on-completion-script',
