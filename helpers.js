@@ -569,7 +569,7 @@ export async function autoRetry(ns, fnFunctionThatMayFail, fnSuccessCondition, e
 }
 
 /** Helper for extracting the error message from an error thrown by the game.
- * @param {Error|string} err A thrown error message or object
+ * @param {unknown} err A thrown error message or object
 */
 export function getErrorInfo(err) {
     if (err === undefined || err == null) return "(null error)"; // Nothing caught
