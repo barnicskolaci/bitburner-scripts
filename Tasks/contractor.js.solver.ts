@@ -35,6 +35,15 @@ type NetscriptWithRewardOption = NS & {
 
 let heartbeat: number | null = null;
 
+function getElement(values: string, index: number): string;
+function getElement<Item>(values: readonly Item[], index: number): Item;
+function getElement(values: string, index: number): string;
+function getElement<Item>(values: string | readonly Item[], index: number): string | Item {
+    const value = values[index];
+    if (value === undefined) throw new Error(`Missing item at index ${index}`);
+    return value;
+}
+
 function isNumber(value: unknown): value is number {
     return typeof value === 'number';
 }
@@ -50,7 +59,9 @@ function isBigInt(value: unknown): value is bigint {
 function isArrayOf<Value>(value: unknown, isValue: InputGuard<Value>): value is DenseArray<Value> {
     if (!Array.isArray(value)) return false;
     for (let index = 0; index < value.length; index += 1) {
-        if (!Object.hasOwn(value, index) || !isValue(value[index])) return false;
+        if (!Object.hasOwn(value, index)) return false;
+        const item: unknown = value[index];
+        if (!isValue(item)) return false;
     }
     return true;
 }
@@ -275,7 +286,7 @@ defineSolution("Find Largest Prime Factor", isNumber, function (data: ContractIn
 defineSolution("Subarray with Maximum Sum", isNumberArray, function (data: ContractInput<"Subarray with Maximum Sum">) {
         const nums = data.slice()
         for (let i = 1; i < nums.length; i++) {
-            nums[i] = Math.max(nums[i]!, nums[i]! + nums[i - 1]!)
+            nums[i] = Math.max(getElement((nums), (i)), getElement((nums), (i)) + getElement((nums), (i - 1)))
         }
         return Math.max.apply(Math, nums)
     }),
@@ -285,28 +296,28 @@ defineSolution("Total Ways to Sum", isNumber, function (data: ContractInput<"Tot
         ways.fill(0, 1)
         for (let i = 1; i < data; ++i) {
             for (let j = i; j <= data; ++j) {
-                ways[j] = ways[j]! + ways[j - i]!
+                ways[j] = getElement((ways), (j)) + getElement((ways), (j - i))
             }
         }
-        return ways[data]!
+        return getElement((ways), (data))
     }),
 defineSolution("Total Ways to Sum II", isNumberArrayPair, function (data: ContractInput<"Total Ways to Sum II">) {
-        const n = data[0]!;
-        const s = data[1]!;
+        const n = data[0];
+        const s = data[1];
         const ways: number[] = [1];
         ways.length = n + 1;
         ways.fill(0, 1);
         for (let i = 0; i < s.length; i++) {
-            for (let j = s[i]!; j <= n; j++) {
-                ways[j] = ways[j]! + ways[j - s[i]!]!;
+            for (let j = getElement((s), (i)); j <= n; j++) {
+                ways[j] = getElement(ways, j) + getElement(ways, j - getElement(s, i));
             }
         }
-        return ways[n]!;
+        return getElement((ways), (n));
     }),
 defineSolution("Spiralize Matrix", isNumberMatrix, function (data: ContractInput<"Spiralize Matrix">) {
-        const spiral = []
+        const spiral: number[] = []
         const m = data.length
-        const n = data[0]!.length
+        const n = getElement((data), (0)).length
         let u = 0
         let d = m - 1
         let l = 0
@@ -315,7 +326,7 @@ defineSolution("Spiralize Matrix", isNumberMatrix, function (data: ContractInput
         while (true) {
             // Up
             for (let col = l; col <= r; col++) {
-                spiral[k] = data[u]![col]!
+                spiral[k] = getElement(getElement(data, u), col)
                 ++k
             }
             if (++u > d) {
@@ -323,7 +334,7 @@ defineSolution("Spiralize Matrix", isNumberMatrix, function (data: ContractInput
             }
             // Right
             for (let row = u; row <= d; row++) {
-                spiral[k] = data[row]![r]!
+                spiral[k] = getElement(getElement(data, row), r)
                 ++k
             }
             if (--r < l) {
@@ -331,7 +342,7 @@ defineSolution("Spiralize Matrix", isNumberMatrix, function (data: ContractInput
             }
             // Down
             for (let col = r; col >= l; col--) {
-                spiral[k] = data[d]![col]!
+                spiral[k] = getElement(getElement(data, d), col)
                 ++k
             }
             if (--d < u) {
@@ -339,7 +350,7 @@ defineSolution("Spiralize Matrix", isNumberMatrix, function (data: ContractInput
             }
             // Left
             for (let row = d; row >= u; row--) {
-                spiral[k] = data[row]![l]!
+                spiral[k] = getElement(getElement(data, row), l)
                 ++k
             }
             if (++l > r) {
@@ -353,13 +364,13 @@ defineSolution("Array Jumping Game", isNumberArray, function (data: ContractInpu
         const n = data.length
         let i = 0
         for (let reach = 0; i < n && i <= reach; ++i) {
-            reach = Math.max(i + data[i]!, reach)
+            reach = Math.max(i + getElement((data), (i)), reach)
         }
         const solution = i === n
         return solution ? 1 : 0
     }),
 defineSolution("Array Jumping Game II", isNumberArray, function (data: ContractInput<"Array Jumping Game II">) {
-        if (data[0]! == 0)
+        if (getElement((data), (0)) == 0)
             return '0';
         const n = data.length;
         let reach = 0;
@@ -368,8 +379,8 @@ defineSolution("Array Jumping Game II", isNumberArray, function (data: ContractI
         while (reach < n - 1) {
             let jumpedFrom = -1;
             for (let i = reach; i > lastJump; i--) {
-                if (i + data[i]! > reach) {
-                    reach = i + data[i]!;
+                if (i + getElement((data), (i)) > reach) {
+                    reach = i + getElement((data), (i));
                     jumpedFrom = i;
                 }
             }
@@ -385,18 +396,18 @@ defineSolution("Array Jumping Game II", isNumberArray, function (data: ContractI
 defineSolution("Merge Overlapping Intervals", isNumberIntervals, function (data: ContractInput<"Merge Overlapping Intervals">) {
         const intervals = data.slice()
         intervals.sort(function (a, b) {
-            return a[0]! - b[0]!
+            return a[0] - b[0]
         })
         const result: number[][] = []
-        let start = intervals[0]![0]!
-        let end = intervals[0]![1]!
+        let start = getElement((intervals), (0))[0]
+        let end = getElement((intervals), (0))[1]
         for (const interval of intervals) {
-            if (interval[0]! <= end) {
-                end = Math.max(end, interval[1]!)
+            if (interval[0] <= end) {
+                end = Math.max(end, interval[1])
             } else {
                 result.push([start, end])
-                start = interval[0]!
-                end = interval[1]!
+                start = interval[0]
+                end = interval[1]
             }
         }
         result.push([start, end])
@@ -431,7 +442,7 @@ defineSolution("Algorithmic Stock Trader I", isNumberArray, function (data: Cont
         let maxCur = 0
         let maxSoFar = 0
         for (let i = 1; i < data.length; ++i) {
-            maxCur = Math.max(0, (maxCur += data[i]! - data[i - 1]!))
+            maxCur = Math.max(0, (maxCur += getElement((data), (i)) - getElement((data), (i - 1))))
             maxSoFar = Math.max(maxCur, maxSoFar)
         }
         return maxSoFar.toString()
@@ -439,7 +450,7 @@ defineSolution("Algorithmic Stock Trader I", isNumberArray, function (data: Cont
 defineSolution("Algorithmic Stock Trader II", isNumberArray, function (data: ContractInput<"Algorithmic Stock Trader II">) {
         let profit = 0
         for (let p = 1; p < data.length; ++p) {
-            profit += Math.max(data[p]! - data[p - 1]!, 0)
+            profit += Math.max(getElement((data), (p)) - getElement((data), (p - 1)), 0)
         }
         return profit.toString()
     }),
@@ -457,8 +468,8 @@ defineSolution("Algorithmic Stock Trader III", isNumberArray, function (data: Co
         return release2.toString()
     }),
 defineSolution("Algorithmic Stock Trader IV", isNumberArrayPair, function (data: ContractInput<"Algorithmic Stock Trader IV">) {
-        const k = data[0]!
-        const prices = data[1]!
+        const k = data[0]
+        const prices = data[1]
         const len = prices.length
         if (len < 2) {
             return 0
@@ -466,7 +477,7 @@ defineSolution("Algorithmic Stock Trader IV", isNumberArrayPair, function (data:
         if (k > len / 2) {
             let res = 0
             for (let i = 1; i < len; ++i) {
-                res += Math.max(prices[i]! - prices[i - 1]!, 0)
+                res += Math.max(getElement((prices), (i)) - getElement((prices), (i - 1)), 0)
             }
             return res
         }
@@ -480,27 +491,27 @@ defineSolution("Algorithmic Stock Trader IV", isNumberArrayPair, function (data:
         }
         let cur
         for (let i = 0; i < len; ++i) {
-            cur = prices[i]!
+            cur = getElement((prices), (i))
             for (let j = k; j > 0; --j) {
-                rele[j] = Math.max(rele[j]!, hold[j]! + cur)
-                hold[j] = Math.max(hold[j]!, rele[j - 1]! - cur)
+                rele[j] = Math.max(getElement((rele), (j)), getElement((hold), (j)) + cur)
+                hold[j] = Math.max(getElement((hold), (j)), getElement((rele), (j - 1)) - cur)
             }
         }
-        return rele[k]!
+        return getElement((rele), (k))
     }),
 defineSolution("Minimum Path Sum in a Triangle", isNumberMatrix, function (data: ContractInput<"Minimum Path Sum in a Triangle">) {
         const n = data.length
-        const dp = data[n - 1]!.slice()
+        const dp = getElement((data), (n - 1)).slice()
         for (let i = n - 2; i > -1; --i) {
-            for (let j = 0; j < data[i]!.length; ++j) {
-                dp[j] = Math.min(dp[j]!, dp[j + 1]!) + data[i]![j]!
+            for (let j = 0; j < getElement((data), (i)).length; ++j) {
+                dp[j] = Math.min(getElement((dp), (j)), getElement((dp), (j + 1))) + getElement(getElement(data, i), j)
             }
         }
-        return dp[0]!
+        return getElement((dp), (0))
     }),
 defineSolution("Unique Paths in a Grid I", isNumberPair, function (data: ContractInput<"Unique Paths in a Grid I">) {
-        const n = data[0]! // Number of rows
-        const m = data[1]! // Number of columns
+        const n = data[0] // Number of rows
+        const m = data[1] // Number of columns
         const currentRow: number[] = []
         currentRow.length = n
         for (let i = 0; i < n; i++) {
@@ -508,49 +519,49 @@ defineSolution("Unique Paths in a Grid I", isNumberPair, function (data: Contrac
         }
         for (let row = 1; row < m; row++) {
             for (let i = 1; i < n; i++) {
-                currentRow[i] = currentRow[i]! + currentRow[i - 1]!
+                currentRow[i] = getElement((currentRow), (i)) + getElement((currentRow), (i - 1))
             }
         }
-        return currentRow[n - 1]!
+        return getElement((currentRow), (n - 1))
     }),
 defineSolution("Unique Paths in a Grid II", isBinaryMatrix, function (data: ContractInput<"Unique Paths in a Grid II">) {
-        const obstacleGrid: number[][] = []
+        const obstacleGrid: DenseArray<DenseArray<number>> = []
         obstacleGrid.length = data.length
         for (let i = 0; i < obstacleGrid.length; ++i) {
-            obstacleGrid[i] = data[i]!.slice()
+            obstacleGrid[i] = getElement((data), (i)).slice()
         }
         for (let i = 0; i < obstacleGrid.length; i++) {
-            for (let j = 0; j < obstacleGrid[0]!.length; j++) {
-                if (obstacleGrid[i]![j]! == 1) {
-                    obstacleGrid[i]![j] = 0
+            const row = getElement(obstacleGrid, i);
+            for (let j = 0; j < getElement(obstacleGrid, 0).length; j++) {
+                if (getElement(row, j) == 1) {
+                    row[j] = 0
                 } else if (i == 0 && j == 0) {
-                    obstacleGrid[0]![0] = 1
+                    row[0] = 1
                 } else {
-                    obstacleGrid[i]![j] = (i > 0 ? obstacleGrid[i - 1]![j]! : 0) + (j > 0 ? obstacleGrid[i]![j - 1]! : 0)
+                    row[j] = (i > 0 ? getElement(getElement(obstacleGrid, i - 1), j) : 0) + (j > 0 ? getElement(row, j - 1) : 0)
                 }
             }
         }
-        return obstacleGrid[obstacleGrid.length - 1]![obstacleGrid[0]!.length - 1]!
+        return getElement(getElement(obstacleGrid, obstacleGrid.length - 1), getElement(obstacleGrid, 0).length - 1)
     }),
 defineSolution("Shortest Path in a Grid", isBinaryMatrix, function (data: ContractInput<"Shortest Path in a Grid">) {
         //slightly adapted and simplified to get rid of MinHeap usage, and construct a valid path from potential candidates
         //MinHeap replaced by simple array acting as queue (breadth first search)
-        const width = data[0]!.length;
+        const width = getElement((data), (0)).length;
         const height = data.length;
         const dstY = height - 1;
         const dstX = width - 1;
 
-        const distance = new Array(height);
+        const distance: DenseArray<DenseArray<number>> = [];
         //const prev: [[number, number] | undefined][] = new Array(height);
-        const queue: [number, number][] = [];
+        const queue: DenseArray<[number, number]> = [];
 
         for (let y = 0; y < height; y++) {
             distance[y] = new Array(width).fill(Infinity);
-            //prev[y] = new Array(width).fill(undefined) as [undefined];
         }
 
         function validPosition(y: number, x: number): boolean {
-            return y >= 0 && y < height && x >= 0 && x < width && data[y]![x]! == 0;
+            return y >= 0 && y < height && x >= 0 && x < width && getElement((data), (y))[x] == 0;
         }
 
         // List in-bounds and passable neighbors
@@ -562,17 +573,16 @@ defineSolution("Shortest Path in a Grid", isBinaryMatrix, function (data: Contra
         }
 
         // Prepare starting point
-        distance[0]![0] = 0;
+        getElement(distance, 0)[0] = 0;
 
         //## Original version
         // queue.push([0, 0], 0);
         // // Take next-nearest position and expand potential paths from there
         // while (queue.size > 0) {
-        //   const [y, x] = queue.pop() as [number, number];
         //   for (const [yN, xN] of neighbors(y, x)) {
         //     const d = distance[y][x] + 1;
         //     if (d < distance[yN][xN]) {
-        //       if (distance[yN][xN] == Infinity)
+        //       if (getElement(getElement(distance, yN), xN) == Infinity)
         //         // Not reached previously
         //         queue.push([yN, xN], d);
         //       // Found a shorter path
@@ -587,25 +597,27 @@ defineSolution("Shortest Path in a Grid", isBinaryMatrix, function (data: Contra
         //algo always expands shortest path, distance != infinity means a <= lenght path reaches it, only remaining case to solve is infinity
         queue.push([0, 0]);
         while (queue.length > 0) {
-            const [y, x] = queue.shift()!
+            const next = queue.shift();
+            if (next === undefined) break;
+            const [y, x] = next;
             for (const [yN, xN] of neighbors(y, x)) {
-                if (distance[yN]![xN]! == Infinity) {
+                if (getElement(getElement(distance, yN), xN) == Infinity) {
                     queue.push([yN, xN])
-                    distance[yN]![xN] = distance[y]![x]! + 1
+                    getElement(distance, yN)[xN] = getElement(getElement(distance, y), x) + 1
                 }
             }
         }
 
         // No path at all?
-        if (distance[dstY]![dstX]! == Infinity) return "";
+        if (getElement(getElement(distance, dstY), dstX) == Infinity) return "";
 
         //trace a path back to start
         let path = ""
         let [yC, xC] = [dstY, dstX]
         while (xC != 0 || yC != 0) {
-            const dist = distance[yC]![xC]!;
+            const dist = getElement(getElement(distance, yC), xC);
             for (const [yF, xF] of neighbors(yC, xC)) {
-                if (distance[yF]![xF]! == dist - 1) {
+                if (getElement(getElement(distance, yF), xF) == dist - 1) {
                     path = (xC == xF ? (yC == yF + 1 ? "D" : "U") : (xC == xF + 1 ? "R" : "L")) + path;
                     [yC, xC] = [yF, xF]
                     break
@@ -620,9 +632,9 @@ defineSolution("Sanitize Parentheses in Expression", isString, function (data: C
         let right = 0
         const res: string[] = []
         for (let i = 0; i < data.length; ++i) {
-            if (data[i]! === '(') {
+            if (getElement((data), (i)) === '(') {
                 ++left
-            } else if (data[i]! === ')') {
+            } else if (getElement((data), (i)) === ')') {
                 left > 0 ? --left : ++right
             }
         }
@@ -631,7 +643,7 @@ defineSolution("Sanitize Parentheses in Expression", isString, function (data: C
             if (s.length === index) {
                 if (left === 0 && right === 0 && pair === 0) {
                     for (let i = 0; i < res.length; i++) {
-                        if (res[i]! === solution) {
+                        if (getElement((res), (i)) === solution) {
                             return
                         }
                     }
@@ -639,16 +651,16 @@ defineSolution("Sanitize Parentheses in Expression", isString, function (data: C
                 }
                 return
             }
-            if (s[index]! === '(') {
+            if (getElement((s), (index)) === '(') {
                 if (left > 0) {
                     dfs(pair, index + 1, left - 1, right, s, solution, res)
                 }
-                dfs(pair + 1, index + 1, left, right, s, solution + s[index]!, res)
-            } else if (s[index]! === ')') {
+                dfs(pair + 1, index + 1, left, right, s, solution + s[index], res)
+            } else if (getElement((s), (index)) === ')') {
                 if (right > 0) dfs(pair, index + 1, left, right - 1, s, solution, res)
-                if (pair > 0) dfs(pair - 1, index + 1, left, right, s, solution + s[index]!, res)
+                if (pair > 0) dfs(pair - 1, index + 1, left, right, s, solution + s[index], res)
             } else {
-                dfs(pair, index + 1, left, right, s, solution + s[index]!, res)
+                dfs(pair, index + 1, left, right, s, solution + getElement((s), (index)), res)
             }
         }
         dfs(0, 0, left, right, data, '', res)
@@ -656,8 +668,8 @@ defineSolution("Sanitize Parentheses in Expression", isString, function (data: C
         return res
     }),
 defineSolution("Find All Valid Math Expressions", isStringNumberPair, function (data: ContractInput<"Find All Valid Math Expressions">) {
-        const num = data[0]!
-        const target = data[1]!
+        const num = data[0]
+        const target = data[1]
 
         function helper(res: string[], path: string, num: string, target: number, pos: number, evaluated: number, multed: number): void {
             if (pos === num.length) {
@@ -667,7 +679,7 @@ defineSolution("Find All Valid Math Expressions", isStringNumberPair, function (
                 return
             }
             for (let i = pos; i < num.length; ++i) {
-                if (i != pos && num[pos]! == '0') {
+                if (i != pos && getElement((num), (pos)) == '0') {
                     break
                 }
                 const cur = parseInt(num.substring(pos, i + 1))
@@ -706,7 +718,7 @@ defineSolution("HammingCodes: Integer to Encoded Binary", isNumber, function (va
             const tempcount = index + 1; // set the "stepsize" for the parityBit
             const temparray = []; // temporary array to store the extracted bits
             const tempdata = [...build]; // only work with a copy of the build
-            while (tempdata[index]! !== undefined) {
+            while (tempdata[index] !== undefined) {
                 // as long as there are bits on the starting index, do "cut"
                 const temp = tempdata.splice(index, tempcount * 2); // cut stepsize*2 bits, then...
                 temparray.push(...temp.splice(0, tempcount)); // ... cut the result again and keep the first half
@@ -732,7 +744,7 @@ defineSolution("HammingCodes: Encoded Binary to Integer", isString, function (da
             const tempStep = tempIndex + 1; // set the stepsize
             const tempData = [...build]; // get a "copy" of the build-data for working
             const tempArray = []; // init empty array for "testing"
-            while (tempData[tempIndex]! != undefined) {
+            while (tempData[tempIndex] != undefined) {
                 // extract from the copied data until the "starting" index is undefined
                 const temp = [...tempData.splice(tempIndex, tempStep * 2)]; // extract 2*stepsize
                 tempArray.push(...temp.splice(0, tempStep)); // and cut again for keeping first half
@@ -744,15 +756,15 @@ defineSolution("HammingCodes: Encoded Binary to Integer", isString, function (da
         let fixIndex = 0; // init the "fixing" index and start with 0
         for (let i = 1; i < sumParity + 1; i++) {
             // simple binary adding for every boolean in the testArray, starting from 2nd index of it
-            fixIndex += testArray[i]! ? 0 : Math.pow(2, i) / 2;
+            fixIndex += getElement((testArray), (i)) ? 0 : Math.pow(2, i) / 2;
         }
         build.unshift(overallParity); // now we need the "overall" parity back in it's place
         // try fix the actual encoded binary string if there is an error
-        if (fixIndex > 0 && testArray[0]! == false) { // if the overall is false and the sum of calculated values is greater equal 0, fix the corresponding hamming-bit
-            build[fixIndex] = build[fixIndex]! == "0" ? "1" : "0";
-        } else if (testArray[0]! == false) { // otherwise, if the the overallparity is the only wrong, fix that one
+        if (fixIndex > 0 && getElement((testArray), (0)) == false) { // if the overall is false and the sum of calculated values is greater equal 0, fix the corresponding hamming-bit
+            build[fixIndex] = getElement((build), (fixIndex)) == "0" ? "1" : "0";
+        } else if (getElement((testArray), (0)) == false) { // otherwise, if the the overallparity is the only wrong, fix that one
             overallParity = overallParity == "0" ? "1" : "0";
-        } else if (testArray[0]! == true && testArray.some((truth) => truth == false)) {
+        } else if (getElement((testArray), (0)) == true && testArray.some((truth) => truth == false)) {
             return 0; // ERROR: There's some strange going on... 2 bits are altered? How? This should not happen
         }
         // oof.. halfway through... we fixed an possible altered bit, now "extract" the parity-bits from the build
@@ -765,13 +777,13 @@ defineSolution("HammingCodes: Encoded Binary to Integer", isString, function (da
     }),
 defineSolution("Proper 2-Coloring of a Graph", isGraphData, function (data: ContractInput<"Proper 2-Coloring of a Graph">) {
         // convert from edges to nodes
-        const nodes: number[][] = new Array(data[0]!).fill(0).map(() => [])
-        for (const e of data[1]!) {
-            nodes[e[0]!]!.push(e[1]!)
-            nodes[e[1]!]!.push(e[0]!)
+        const nodes: number[][] = new Array(data[0]).fill(0).map(() => [])
+        for (const e of data[1]) {
+            getElement((nodes), (e[0])).push(e[1])
+            getElement((nodes), (e[1])).push(e[0])
         }
         // solution graph starts out undefined and fills in with 0s and 1s
-        const solution: (0 | 1 | undefined)[] = new Array(data[0]!).fill(undefined)
+        const solution: (0 | 1 | undefined)[] = new Array(data[0]).fill(undefined)
         let oddCycleFound = false
         // recursive function for DFS
         const traverse = (index: number, color: 0 | 1): void => {
@@ -779,17 +791,17 @@ defineSolution("Proper 2-Coloring of a Graph", isGraphData, function (data: Cont
                 // leave immediately if an invalid cycle was found
                 return
             }
-            if (solution[index]! === color) {
+            if (solution[index] === color) {
                 // node was already hit and is correctly colored
                 return
             }
-            if (solution[index]! === (color ^ 1)) {
+            if (solution[index] === (color ^ 1)) {
                 // node was already hit and is incorrectly colored: graph is uncolorable
                 oddCycleFound = true
                 return
             }
             solution[index] = color
-            for (const n of nodes[index]!) {
+            for (const n of getElement((nodes), (index))) {
                 traverse(n, color === 0 ? 1 : 0)
             }
         }
@@ -798,7 +810,12 @@ defineSolution("Proper 2-Coloring of a Graph", isGraphData, function (data: Cont
             traverse(solution.indexOf(undefined), 0)
         }
         if (oddCycleFound) return "[]"; // TODO: Bug #3755 in bitburner requires a string literal. Will this be fixed?
-        return solution as (0 | 1)[]
+        const colors: (0 | 1)[] = [];
+        for (const color of solution) {
+            if (color === undefined) throw new Error('Graph coloring left a node unassigned');
+            colors.push(color);
+        }
+        return colors;
     }),
 defineSolution("Compression I: RLE Compression", isString, function (data: ContractInput<"Compression I: RLE Compression">) {
         //original code doesn't generate an answer, but validates it, fallback to this one-liner
@@ -837,7 +854,7 @@ defineSolution("Compression II: LZ Decompression", isString, function (compr: Co
                 }
 
                 for (let j = 0; j < backref_length; ++j) {
-                    plain += plain[plain.length - backref_offset]!;
+                    plain += getElement((plain), (plain.length - backref_offset));
                 }
 
                 i += 2;
@@ -851,28 +868,28 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
         let new_state: (string | null)[][] = Array.from(Array(10), () => Array(10));
 
         function set(state: (string | null)[][], i: number, j: number, str: string): void {
-            const current = state[i]![j]!;
+            const current = getElement((state), (i))[j];
             if (current == null || str.length < current.length) {
-                state[i]![j] = str;
+                getElement((state), (i))[j] = str;
             } else if (str.length === current.length && Math.random() < 0.5) {
                 // if two strings are the same length, pick randomly so that
                 // we generate more possible inputs to Compression II
-                state[i]![j] = str;
+                getElement((state), (i))[j] = str;
             }
         }
 
         // initial state is a literal of length 1
-        cur_state[0]![1] = "";
+        getElement((cur_state), (0))[1] = "";
 
         for (let i = 1; i < plain.length; ++i) {
             for (const row of new_state) {
                 row.fill(null);
             }
-            const c = plain[i]!;
+            const c = getElement((plain), (i));
 
             // handle literals
             for (let length = 1; length <= 9; ++length) {
-                const string = cur_state[0]![length]!;
+                const string = getElement((cur_state), (0))[length];
                 if (string == null) {
                     continue;
                 }
@@ -886,7 +903,7 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
                 }
 
                 for (let offset = 1; offset <= Math.min(9, i); ++offset) {
-                    if (plain[i - offset]! === c) {
+                    if (getElement((plain), (i - offset)) === c) {
                         // start new backreference
                         set(new_state, offset, 1, string + length + plain.substring(i - length, i));
                     }
@@ -896,12 +913,12 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
             // handle backreferences
             for (let offset = 1; offset <= 9; ++offset) {
                 for (let length = 1; length <= 9; ++length) {
-                    const string = cur_state[offset]![length]!;
+                    const string = getElement((cur_state), (offset))[length];
                     if (string == null) {
                         continue;
                     }
 
-                    if (plain[i - offset]! === c) {
+                    if (getElement((plain), (i - offset)) === c) {
                         if (length < 9) {
                             // extend current backreference
                             set(new_state, offset, length + 1, string);
@@ -916,7 +933,7 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
 
                     // end current backreference and start new backreference
                     for (let new_offset = 1; new_offset <= Math.min(9, i); ++new_offset) {
-                        if (plain[i - new_offset]! === c) {
+                        if (getElement((plain), (i - new_offset)) === c) {
                             set(new_state, new_offset, 1, string + length + offset + "0");
                         }
                     }
@@ -931,7 +948,7 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
         let result = null;
 
         for (let len = 1; len <= 9; ++len) {
-            let string = cur_state[0]![len]!;
+            let string = getElement((cur_state), (0))[len];
             if (string == null) {
                 continue;
             }
@@ -946,7 +963,7 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
 
         for (let offset = 1; offset <= 9; ++offset) {
             for (let len = 1; len <= 9; ++len) {
-                let string = cur_state[offset]![len]!;
+                let string = getElement((cur_state), (offset))[len];
                 if (string == null) {
                     continue;
                 }
@@ -965,19 +982,19 @@ defineSolution("Compression III: LZ Compression", isString, function (plain: Con
 defineSolution("Encryption I: Caesar Cipher", isStringNumberPair, function (data: ContractInput<"Encryption I: Caesar Cipher">) {
         // data = [plaintext, shift value]
         // build char array, shifting via map and join to final results
-        const cipher = [...data[0]!]
-            .map((a) => (a === " " ? a : String.fromCharCode(((a.charCodeAt(0) - 65 - data[1]! + 26) % 26) + 65)))
+        const cipher = [...data[0]]
+            .map((a) => (a === " " ? a : String.fromCharCode(((a.charCodeAt(0) - 65 - data[1] + 26) % 26) + 65)))
             .join("");
         return cipher;
     }),
 defineSolution("Encryption II: Vigen\u00e8re Cipher", isStringPair, function (data: ContractInput<"Encryption II: Vigen\u00e8re Cipher">) {
         // data = [plaintext, keyword]
         // build char array, shifting via map and corresponding keyword letter and join to final results
-        const cipher = [...data[0]!]
+        const cipher = [...data[0]]
             .map((a, i) => {
                 return a === " "
                     ? a
-                    : String.fromCharCode(((a.charCodeAt(0) - 2 * 65 + data[1]!.charCodeAt(i % data[1]!.length)) % 26) + 65);
+                    : String.fromCharCode(((a.charCodeAt(0) - 2 * 65 + data[1].charCodeAt(i % data[1].length)) % 26) + 65);
             })
             .join("");
         return cipher;
@@ -1006,16 +1023,16 @@ defineSolution("Square Root", isBigInt, function (n: ContractInput<"Square Root"
         return root.toString();
     }),
 defineSolution("Largest Rectangle in a Matrix", isBinaryMatrix, function (data: ContractInput<"Largest Rectangle in a Matrix">) {
-      const histograms = Array.from({ length: data.length }, () => Array(data[0]!.length).fill(0));
-      for (let i = 0; i < data[0]!.length; i++) {
+      const histograms: DenseArray<DenseArray<number>> = Array.from({ length: data.length }, () => Array(getElement(data, 0).length).fill(0));
+      for (let i = 0; i < getElement((data), (0)).length; i++) {
         let count = 0;
         for (let j = 0; j < data.length; j++) {
-          if (data[j]![i]! == 0) {
+          if (getElement((data), (j))[i] == 0) {
             count++;
           } else {
             count = 0;
           }
-          histograms[j]![i] = count;
+          getElement((histograms), (j))[i] = count;
         }
       }
       let maxArea = 0;
@@ -1024,24 +1041,23 @@ defineSolution("Largest Rectangle in a Matrix", isBinaryMatrix, function (data: 
       let maxU = 0;
       let maxD = 0;
       for (let i = 0; i < histograms.length; i++) {
-        const row = histograms[i]!;
+        const row = getElement(histograms, i);
         for (let j = 0; j < row.length; j++) {
-          if (row[j]! == 0) continue;
+          const height = getElement(row, j);
+          if (height == 0) continue;
           let left = j;
           let right = j;
-          // If the index is -1/row.length (out of bounds), it will return undefined. That's when comparing to a number
-          // also returns false.
-          while (row[left - 1]! >= row[j]!) {
+          while (left > 0 && getElement(row, left - 1) >= height) {
             left--;
           }
-          while (row[right + 1]! >= row[j]!) {
+          while (right + 1 < row.length && getElement(row, right + 1) >= height) {
             right++;
           }
-          if ((right - left + 1) * row[j]! > maxArea) {
-            maxArea = (right - left + 1) * row[j]!;
+          if ((right - left + 1) * height > maxArea) {
+            maxArea = (right - left + 1) * height;
             maxL = left;
             maxR = right;
-            maxU = i - row[j]! + 1;
+            maxU = i - height + 1;
             maxD = i;
           }
         }
@@ -1061,7 +1077,7 @@ defineSolution("Total Number of Primes", isNumberArray, function (data: Contract
         //We only need to check factors up to the square root of max
         for (let i = 2; i * i <= max; i++) {
           //and only the prime factors
-          if (!arr[i]!) {
+          if (!arr[i]) {
             //and we can then mark off all subsequent multiples of that prime
             for (let p = i * i; p <= max; p += i) {
               arr[p] = 1;
@@ -1070,7 +1086,7 @@ defineSolution("Total Number of Primes", isNumberArray, function (data: Contract
         }
         //It should be faster to loop over the array again than to check factors all the way to max and mark primes at the same time.
         for (let i = 2; i <= max; i++) {
-          if (!arr[i]!) {
+          if (!arr[i]) {
             primes.push(i);
           }
         }
@@ -1096,7 +1112,7 @@ defineSolution("Total Number of Primes", isNumberArray, function (data: Contract
           }
         }
         for (let a = 0; a <= high - low; a++) {
-          if (!arr[a]!) {
+          if (!arr[a]) {
             //We don't really care what the value of the prime is, just how many we find.
             ++primes;
           }
@@ -1105,7 +1121,7 @@ defineSolution("Total Number of Primes", isNumberArray, function (data: Contract
       }
 
       //We trust the player generated the appropriate list of primes (or is more accurate at guessing primes than Gauss was at this range) and as such they deserve the reward.
-      const primes = primeSieve(data[0]!, data[1]!);
+      const primes = primeSieve(getElement((data), (0)), getElement((data), (1)));
 
       return primes;
     })

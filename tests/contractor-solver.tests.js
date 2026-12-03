@@ -70,6 +70,10 @@ const cases = [
     [row('Total Number of Primes', [1, 10]), 4],
 ];
 
+const invalidInput = createNs([row('Find Largest Prime Factor', 'not a number')]);
+await assert.rejects(main(invalidInput), /Invalid input data for coding contract/);
+assert.equal(invalidInput.output.attempts.length, 0, 'invalid contract data is never submitted');
+
 const actualAnswers = await solveAll(cases.map(([contract]) => contract));
 for (let index = 0; index < cases.length; index++) {
     const [contract, expected] = cases[index];
@@ -84,4 +88,4 @@ const lzPlaintext = 'abracadabra';
 const lzEncoded = (await solveAll([row('Compression III: LZ Compression', lzPlaintext)]))[0];
 assert.equal((await solveAll([row('Compression II: LZ Decompression', lzEncoded)]))[0], lzPlaintext);
 
-console.log(`${cases.length + 4} contract algorithms, BigInt transport, and compression round-trips passed`);
+console.log(`${cases.length + 4} contract algorithms, BigInt transport, and compression round-trips passed; invalid-input guard passed`);

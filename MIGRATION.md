@@ -130,7 +130,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `infiltration-sweep.ts` | Complete | Strict typecheck/build passed; progress status, mark validation, reset, dry-run sorting/difficulty filtering, malformed-save handling, and home-only guard pass against baseline and generated JavaScript; live DOM navigation and RAM impact remain unverified |
 | `bladeburner.ts` | Complete | Strict typecheck/build passed; startup gates, join eligibility, action priority, and adjusted-cost skill spending pass against both baseline and generated JavaScript; live API/UI behavior and RAM impact remain unverified |
 | `local-sync-server.ts` | Complete | Strict typecheck/build passed; CLI help and validation plus the non-WebSocket HTTP response pass against the generated server; Node declarations are development-only |
-| `Tasks/contractor.js.solver.ts` | Complete | Strict typecheck/build passed; all 27 fixed answers plus BigInt transport and Hamming/LZ round-trips pass against generated JavaScript; live game behavior and RAM impact remain unverified |
+| `Tasks/contractor.js.solver.ts` | Complete | Strict typecheck/build passed; all 27 fixed answers, malformed-input rejection, BigInt transport, and Hamming/LZ round-trips pass against generated JavaScript; dense input guards and checked indexed reads avoid unsafe assertions; live game behavior and RAM impact remain unverified |
 
 ## Remaining modules
 
