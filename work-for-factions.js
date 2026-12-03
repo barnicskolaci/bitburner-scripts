@@ -545,6 +545,12 @@ async function loadStartupData(ns) {
     // Find out if we're in a gang
     const gangInfo = await getGangInfo(ns);
     playerGang = gangInfo ? gangInfo.faction : null;
+    if(currentBitnode===3&&playerGang&&options['crime-focus']){
+        options['crime-focus']=false;
+        options['prioritize-invites']=false;
+        options['desired-stats']=['hacking','faction_rep'];
+        ns.print("BN3: gang established; leaving crime/invite rush for hacking augmentations.");
+    }
     if (playerGang && !options['disable-treating-gang-as-sole-provider-of-its-augs']) {
         // Whatever augmentations the gang provides are so easy to get from them, might as well ignore any other factions that have them.
         const gangRep=await getFactionReputation(ns,playerGang);
@@ -758,6 +764,12 @@ async function mainLoop(ns) {
         ["Sector-12"].concat(firstFactions.filter(f => f != "Sector-12")) : firstFactions;
     let factionWorkOrder = pinnedFirstFactions.concat(priorityFactions.filter(f => // Remove factions from our initial "work order" if we've bought all desired augmentations.
         !pinnedFirstFactions.includes(f) && !skipFactions.includes(f) && !softCompletedFactions.includes(f) && canPursueFaction(player, f)));
+    // BN3 after establishing a gang: work joined hacking factions before
+    // long company unlocks, rather than ordering by cheap combat augmentations.
+    if(currentBitnode===3&&playerGang&&!hasRedPillPurchased){
+        const fast=["Daedalus","BitRunners","The Black Hand","NiteSec"].filter(f=>player.factions.includes(f)&&!skipFactions.includes(f)&&!softCompletedFactions.includes(f));
+        factionWorkOrder=[...new Set([...fast,...factionWorkOrder])];
+    }
     // Work already accessible factions before expensive new employment unlocks.
     // Explicit user priorities and specialist node policies are unchanged.
     if (useCompanyUnlockRanking()) {
