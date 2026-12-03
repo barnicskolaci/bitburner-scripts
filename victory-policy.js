@@ -3,7 +3,6 @@
 export function usesDaedalusVictoryPriority(node) {
     return Number.isInteger(node) && node > 0 && ![3, 6, 7, 8, 10].includes(node);
 }
-
 export function shouldPrioritizeDaedalus(node, factions, redPillOwned) {
     return usesDaedalusVictoryPriority(node) && !redPillOwned && factions.includes("Daedalus");
 }
