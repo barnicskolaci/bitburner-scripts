@@ -1275,7 +1275,11 @@ export async function main(ns) {
      * @param {NS} ns
      * @param {Tool} tool */
     async function tryRunTool(ns, tool) {
-        if (isScriptDisabled(tool.name)) { // Ensure the script hasn't been disabled
+        // Daedalus cash hold disables ordinary trading, not the explicit one-shot
+        // liquidation that funds the invitation. No other disabled tool is exempt.
+        const forcedStockSale=scriptBaseName(tool.name)==="stockmaster.js" &&
+            options['autopilot-mode'] && options['force-stock-liquidate'];
+        if (isScriptDisabled(tool.name) && !forcedStockSale) {
             if (verbose) log(ns, `Tool ${tool.name} was not launched as it was specified with --disable-script`);
             return false;
         }
@@ -1308,7 +1312,9 @@ export async function main(ns) {
         // If all criteria pass, launch the script on home, or wherever we have space for it.
         tool.lastLaunchAttempt = Date.now();
         const lowHomeRam = homeServer.totalRam(true) < 32; // Special-case. In early BN1.1, when home RAM is <32 GB, allow certain scripts to be run on any host
-        if (!lowHomeRam && !hasHomeRamAfterLaunch(tool)) {
+        // The one-shot sale is a progression-critical burst, so it may use the
+        // reserved helper RAM. Normal stock trading still obeys the RAM floor.
+        if (!lowHomeRam && !forcedStockSale && !hasHomeRamAfterLaunch(tool)) {
             if (verbose)
                 log(ns, `INFO: Tool ${tool.name} was not launched because daemon is preserving ${formatRam(homeReservedRam)} home RAM.`);
             return false;
