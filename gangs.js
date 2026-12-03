@@ -25,8 +25,7 @@ function safeGangWarfare({node,worstChance,members,now,lastLoss,finished}){
 function safeWarfareAssignment(member,info,node){
     // At zero clash chance, safely accumulate power. If clashes are possible,
     // never expose BN3 members, or vulnerable members in other nodes.
-    return info.territoryClashChance===0&&!info.territoryWarfareEngaged||
-        node!==3&&member.def>=1000;
+    return node!==3&&(info.territoryClashChance===0&&!info.territoryWarfareEngaged||member.def>=1000);
 }
 let territoryTickDetected = false;
 let territoryTickTime = 20000; // Est. milliseconds until territory *ticks*. Can vary if processing offline time
@@ -208,6 +207,11 @@ async function mainLoop(ns) {
     // Update gang information (specifically monitoring gang power to see when territory ticks)
     const myGangInfo = await getNsDataThroughFile(ns, 'ns.gang.getGangInformation()');
     const thisLoopStart = Date.now();
+    if(resetInfo.currentNode===3){
+        if(myGangInfo.territoryWarfareEngaged)await runCommand(ns,'ns.gang.setTerritoryWarfare(false)');
+        if(thisLoopStart-lastLoopTime>=20000){lastLoopTime=thisLoopStart;await onTerritoryTick(ns,myGangInfo);}
+        return;
+    }
     if (!territoryTickDetected) { // Detect the first territory tick by watching for other gang's territory power to update.
         const otherGangInfo = await getOtherGangInformation(ns); // Returns dict of { [gangName]: { "power": Number, "territory": Number } }
         if (lastOtherGangInfo != null && JSON.stringify(otherGangInfo) != JSON.stringify(lastOtherGangInfo)) {
@@ -240,7 +244,8 @@ async function mainLoop(ns) {
  * Do some things only once per territory tick **/
 async function onTerritoryTick(ns, myGangInfo) {
     territoryNextTick = lastLoopTime + territoryTickTime / (ns.gang.getBonusTime() > 0 ? 5 : 1); // Reset the time the next tick will occur
-    if (lastTerritoryPower != myGangInfo.power || lastTerritoryPower == null) {
+    if(resetInfo.currentNode===3){/* no territory scheduling in BN3 */}
+    else if (lastTerritoryPower != myGangInfo.power || lastTerritoryPower == null) {
         const previousPower = lastTerritoryPower == null ? "unknown" : formatNumberShort(lastTerritoryPower);
         log(ns, `Territory power updated from ${previousPower} to ${formatNumberShort(myGangInfo.power)}.`)
         consecutiveTerritoryDetections++;
@@ -270,17 +275,19 @@ async function onTerritoryTick(ns, myGangInfo) {
     if (canRecruit)
         await doRecruitMember(ns) // Recruit new members if available
     const dictMembers = await getGangInfoDict(ns, myGangMembers, 'getMemberInformation');
-    if (!options['no-auto-ascending']) await tryAscendMembers(ns); // Ascend members if we deem it a good time
+    if (!options['no-auto-ascending']) await tryAscendMembers(ns,dictMembers,myGangInfo);
+    // Avoid using stale pre-ascension stats for task or purchase decisions.
+    if(resetInfo.currentNode===3)Object.assign(dictMembers,await getGangInfoDict(ns,myGangMembers,'getMemberInformation'));
     await tryUpgradeMembers(ns, dictMembers); // Upgrade members if possible
     await enableOrDisableWarfare(ns, myGangInfo,dictMembers); // Update whether we should be participating in gang warfare
     const optStat = await getCrimeFocus(ns, myGangInfo);
     // There's a chance we do training instead of work for this next tick. If training, we primarily train our main stat, with a small chance to train less-important stats
     // Money-focused gangs already gain task-relevant experience from crimes. Avoid idling the entire gang for random training;
     // newly recruited or ascended members still receive mandatory training in optimizeGangCrime.
-    const task = optStat == "money" || Math.random() >= pctTraining ? null :
+    const task = resetInfo.currentNode===3||optStat == "money" || Math.random() >= pctTraining ? null :
         "Train " + (Math.random() < 0.1 ? "Charisma" : Math.random() < (isHackGang ? 0.1 : 0.9) ? "Combat" : "Hacking")
     await updateMemberActivities(ns, dictMembers, task); // Set everyone working on the next activity
-    if (!task) await optimizeGangCrime(ns, await waitForGameUpdate(ns, myGangInfo), optStat);  // Finally, see if we can improve rep gain rates by micro-optimizing individual member crimes
+    if (!task) await optimizeGangCrime(ns, resetInfo.currentNode===3?await getNsDataThroughFile(ns,'ns.gang.getGangInformation()'):await waitForGameUpdate(ns, myGangInfo), optStat);  // Finally, see if we can improve rep gain rates by micro-optimizing individual member crimes
 }
 
 /** @param {NS} ns
@@ -328,6 +335,16 @@ async function optimizeGangCrime(ns, myGangInfo, optStat = null) {
         wanted: computeWantedGains(myGangInfo, taskName, m),
     })).filter(task => task.wanted <= 0 || task.money > 0 || task.respect > 0)])); // Completely remove tasks that offer no gains, but would generate wanted levels
     const getObjectiveGain = task => getGangObjectiveGain(task, optStat);
+    // Train the weakest half while preserving the strongest income/respect producers.
+    const development=new Set();
+    if(resetInfo.currentNode===3&&!options['no-training']){
+        const ranked=Object.values(dictMembers).sort((a,b)=>importantStats.reduce((n,k)=>n+a[k]-b[k],0));
+        const count=Math.max(1,Math.floor(ranked.length/2));
+        for(const m of ranked.slice(0,count))development.add(m.name);
+        for(const m of ranked)if(Date.now()-(lastMemberReset[m.name]||0)<options['min-training-ticks']*territoryTickTime)development.add(m.name);
+        // Restrict the optimizer's search itself, including its wanted-recovery pass.
+        for(const name of development)memberTaskRates[name]=memberTaskRates[name].filter(t=>t.name==="Train "+(isHackGang?"Hacking":"Combat"));
+    }
     // Sort every member's tasks by the same objective used to compare complete assignments.
     Object.values(memberTaskRates).forEach(tasks => tasks.sort((a, b) => getObjectiveGain(b) - getObjectiveGain(a)));
     //ns.print(memberTaskRates);
@@ -336,9 +353,9 @@ async function optimizeGangCrime(ns, myGangInfo, optStat = null) {
     const start = Date.now(); // Time the algorithms
     const currentWantedAcceptable = myGangInfo.wantedLevelGainRate <= wantedGainTolerance;
     let bestTaskAssignments = null, bestWanted = currentWantedAcceptable ? myGangInfo.wantedLevelGainRate : Number.POSITIVE_INFINITY;
-    let bestTotalGain = !currentWantedAcceptable ? 0 : // Forget our past achievements, we're gaining wanted levels too fast right now
+    let bestTotalGain = development.size||!currentWantedAcceptable ? -1 : // Forget our past achievements, we're gaining wanted levels too fast right now
         getObjectiveGain({ respect: myGangInfo.respectGainRate, money: myGangInfo.moneyGainRate }); // Must do better than the current gain rate if it's within our wanted threshold
-    for (let shuffle = 0; shuffle < 100; shuffle++) { // We can discover more optimal results by greedy-optimizing gang members in a different order. Try a few.
+    for (let shuffle = 0; shuffle < (resetInfo.currentNode===3?20:100); shuffle++) { // We can discover more optimal results by greedy-optimizing gang members in a different order. Try a few.
         let proposedTasks = {}, totalWanted = 0, totalGain = 0;
         shuffleArray(myGangMembers.slice()).forEach((member, index) => {
             const taskRates = memberTaskRates[member];
@@ -397,10 +414,10 @@ async function optimizeGangCrime(ns, myGangInfo, optStat = null) {
             `Rep: ${formatNumberShort(oldGangInfo.respectGainRate)} -> ${formatNumberShort(myGangInfo.respectGainRate)}, Money: ${formatMoney(oldGangInfo.moneyGainRate)} -> ${formatMoney(myGangInfo.moneyGainRate)}`);
         // Check that our calculations (which we stole from game source code) are about right
         const rateMismatch = (actual, predicted) => Math.abs(actual - predicted) / Math.max(1e-9, Math.abs(actual), Math.abs(predicted)) > 0.01;
-        if (rateMismatch(myGangInfo.wantedLevelGainRate, optWanted) || rateMismatch(myGangInfo.respectGainRate, optRespect) || rateMismatch(myGangInfo.moneyGainRate, optMoney))
+        if (resetInfo.currentNode!==3&&(rateMismatch(myGangInfo.wantedLevelGainRate, optWanted) || rateMismatch(myGangInfo.respectGainRate, optRespect) || rateMismatch(myGangInfo.moneyGainRate, optMoney)))
             log(ns, `WARNING: Calculated new rates would be Rep:${formatNumberShort(optRespect)} Wanted: ${optWanted.toPrecision(3)} Money: ${formatMoney(optMoney)}` +
                 `but they are Rep:${formatNumberShort(myGangInfo.respectGainRate)} Wanted: ${myGangInfo.wantedLevelGainRate.toPrecision(3)} Money: ${formatMoney(myGangInfo.moneyGainRate)}`, false, 'warning');
-    } else
+    } else if(resetInfo.currentNode!==3)
         log(ns, `INFO: Determined all ${myGangMembers.length} gang member assignments are already optimal for ${optStat} with wanted gain tolerance ${wantedGainTolerance.toPrecision(2)} (${elapsed} ms).`);
     // Fail-safe: If we somehow over-shot and are generating wanted levels, strategically assign members to vigilante to fix it
     if (myGangInfo.wantedLevelGainRate > wantedGainTolerance) await fixWantedGainRate(ns, myGangInfo, wantedGainTolerance, optStat);
@@ -410,6 +427,7 @@ async function optimizeGangCrime(ns, myGangInfo, optStat = null) {
 async function getCrimeFocus(ns, myGangInfo) {
     if (options['reputation-focus']) return "respect";
     if (options['money-focus']) return "money";
+    if(resetInfo.currentNode===3)return "respect";
     const playerData = await getNsDataThroughFile(ns, 'ns.getPlayer()');
     // Without SF4, estimate gang faction reputation from respect. The estimate is conservative because it ignores spent/lost respect.
     let factionRep = -1;
@@ -480,8 +498,22 @@ async function doRecruitMember(ns) {
 
 /** @param {NS} ns
  * Check if any members are deemed worth ascending to increase a stat multiplier **/
-async function tryAscendMembers(ns) {
+async function tryAscendMembers(ns,dictMembers={},info={}) {
     const dictAscensionResults = await getGangInfoDict(ns, myGangMembers, 'getAscensionResult');
+    if(resetInfo.currentNode===3){
+        const now=Date.now();
+        // Ascend at most one member per 3 minutes; avoid repeatedly sacrificing
+        // the gang's recruitment capital. Prefer strong gains at low respect loss.
+        if(Object.values(lastMemberReset).some(t=>now-t<180000))return;
+        const candidates=myGangMembers.map(name=>({name,result:dictAscensionResults[name],m:dictMembers[name]}))
+            .filter(x=>x.result&&x.m&&importantStats.some(k=>x.result[k]>=1.30)&&x.m.earnedRespect<=Math.max(100,info.respect*.15))
+            .sort((a,b)=>Math.max(...importantStats.map(k=>b.result[k]))-Math.max(...importantStats.map(k=>a.result[k])));
+        const best=candidates[0];if(!best)return;
+        const result=await getNsDataThroughFile(ns,'ns.gang.ascendMember(ns.args[0])',null,[best.name]);
+        if(result){lastMemberReset[best.name]=now;assignedTasks[best.name]="Train "+(isHackGang?"Hacking":"Combat");
+            writeBenchmark(ns,{event:"gang_ascension",member:best.name,result,earnedRespect:best.m.earnedRespect},"gangs",resetInfo);}
+        return;
+    }
     for (let i = 0; i < myGangMembers.length; i++) {
         const member = myGangMembers[i];
         // First members are given the largest threshold, so that early on when they are our only members, they are more stable
@@ -530,6 +562,8 @@ async function tryUpgradeMembers(ns, dictMembers) {
         }
     }
     if(resetInfo.currentNode===3){
+        // Do not continually replace equipment lost on ascension.
+        budget=0;
         // Both gang spending categories share a cumulative income-based ceiling.
         let sources=null;
         try{sources=await getNsDataThroughFile(ns,'ns.getMoneySources().sinceInstall','/Temp/gang-income-budget.txt',[],false,1,50,true);}catch{}
