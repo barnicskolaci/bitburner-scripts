@@ -4,6 +4,7 @@ import {
 } from './helpers.js'
 
 import type { NS } from '@ns';
+import type { CurrentWorkSnapshot, DarknetData, DarknetSample, FocusStopNote, ManagerProcessSnapshot, ProgressionSample, ProgressionTarget } from './types/Telemetry.js';
 
 type StatsOptions = {
     'show-peoplekilled': boolean;
@@ -15,13 +16,7 @@ type HudRowConfig = [header: string, show?: boolean, formattedValue?: string | n
 type HudNode = [text: HTMLSpanElement, tooltip: HTMLSpanElement, row: HTMLParagraphElement];
 type HudServerInfo = { hostname: string; hasAdminRights: boolean; purchasedByPlayer: boolean; maxRam: number; ramUsed: number; cpuCores: number };
 type GangHudInfo = { moneyGainRate: number; faction: string; respect: number; respectGainRate: number; territory: number; isHacking: boolean; power: number; territoryWarfareEngaged: boolean; territoryClashChance: number };
-type CurrentWorkSnapshot = { type?: string; classType?: string; crimeType?: string; companyName?: string; factionName?: string };
-type ProgressionSample = { work?: CurrentWorkSnapshot | null; rep?: number | null };
-type ProgressionTarget = { status: string; pid: number; factionName: string; currentRep: number; targetRep: number; updated: number; remainingRep: number; etaMs: number };
-type FocusStopNote = { type: string; key: string; pid: number; until: string };
-type DarknetSample = { time: number; money: number; xp: number };
-type DarknetData = { money: number; max: number; used: number; active: number; logs: [number, string[]][] };
-type HudProcessInfo = { filename: string; args: (string | number | boolean)[]; pid: number };
+type HudProcessInfo = ManagerProcessSnapshot;
 type HudWindowStyle = Pick<CSSStyleDeclaration, 'border' | 'backgroundColor'>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

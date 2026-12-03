@@ -46,6 +46,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `company-policy.ts` | Complete | Strict typecheck/build passed; 11 direct estimate, promotion, favor, and ranking checks plus all 8 existing company job-selection cases passed against baseline and generated JavaScript |
 | `company-reset-policy.ts` | Complete | Strict typecheck/build passed; 17 hold, deadline, eligibility, favor, and reset-reason checks passed against baseline and generated JavaScript |
 | `benchmark-policy.ts` | Complete | Strict typecheck/build passed; all 33 schema, gate, suppression, profiling, and write-failure checks passed against the existing behavior and generated JavaScript |
+| `types/Telemetry.d.ts` | Complete | Shared benchmark record, marker, profile and reset contracts plus faction task, focus-stop, Darknet and manager-process telemetry are consumed by the benchmark and HUD modules; declaration-only output adds no deployment file; full regression suite and build-foundation checks pass |
 | `infrastructure-policy.ts` | Complete | Strict typecheck/build passed; infrastructure ROI, cloud-spending ledger/budget, home RAM/core, Hacknet, purchase lease, and spending regressions passed |
 | `soa-surplus.ts` | Complete | Strict typecheck/build passed; all 11 worker scenarios passed for reserve limits, reset/eligibility guards, stock settlement, and purchase failures |
 | `hacknet-upgrade-manager.ts` | Complete | Strict typecheck/build passed; four calibrated purchase-path checks passed for payback limits, reserves, benchmarks, and purchase failure; existing Hacknet policy formula tests passed |
@@ -132,7 +133,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 
 | Phase | Modules |
 | --- | --- |
-| 1: shared policies and telemetry | Telemetry types |
+| 1: shared policies and telemetry | Remaining cross-module player/BitNode snapshots and script-argument aliases |
 | 2: economic and infrastructure managers | Bootstrap home RAM and CPU paths, and utilities |
 | 3: UI and supporting automation | Task popup, remaining HUD scripts, infiltration, Darknet helpers, and support scripts |
 | 4: progression managers | Factions/work, augmentation purchase/install, donations, companies, and resets |
