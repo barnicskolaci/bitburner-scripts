@@ -642,11 +642,12 @@ export async function main(ns) {
         const hacknetIncomeCap = () => remainingIncomeBudget(
             Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['hacknet-income-fraction']),getPlayerMoney(ns)*cashFraction()),
             Math.max(0,-(moneySources?.sinceInstall?.hacknet_expenses||0)));
-        // BN3 after the augmentation count gate: longer cycles make modest
-        // passive-income upgrades reasonable. Retain the cumulative income cap.
-        const hacknetHorizon = horizon => bitNodeN===3 && Date.now()-benchmarkResetInfo.lastAugReset>=1800000 ? "4h" : horizon;
-        const hacknetPurchaseArgs = (horizon,legacyFraction) => useIncomePurchasePolicy() ?
-            ["--max-payoff-time",hacknetHorizon(horizon),"--max-spend",hacknetIncomeCap(),"--income-cap",hacknetIncomeCap(),"--cash-fraction",0,
+        // BN3 uses a simple one-hour ROI rule, independent of gross income.
+        const hacknetPurchaseArgs = (horizon,legacyFraction) => bitNodeN===3 ?
+            ["--max-payoff-time","1h","--max-spend",Math.max(0,getPlayerMoney(ns)-hardCashReserve())*.005,
+                "--reserve",hardCashReserve(),"--hash-servers",9 in dictSourceFiles,
+                "--node-money-multiplier",bitNodeMults.HacknetNodeMoney] : useIncomePurchasePolicy() ?
+            ["--max-payoff-time",horizon,"--max-spend",hacknetIncomeCap(),"--income-cap",hacknetIncomeCap(),"--cash-fraction",0,
                 "--reserve",hardCashReserve(),...ordinaryHacknetRoiArgs()] :
             ["--max-payoff-time",horizon,"--max-spend",getPlayerMoney(ns)*legacyFraction,"--reserve",hacknetReserve(ns),
                 "--cash-fraction",cashFraction(),"--cash-only",true,"--calibrated-roi","--max-upgrades-per-run",32,
@@ -655,7 +656,7 @@ export async function main(ns) {
             options['enable-hacknet-upgrade-manager'] &&
             (bitNodeMults.HacknetNodeMoney > 0 || cashFraction()>0) && // Cheap infrastructure also supports non-cash hash uses.
             reqRam(Math.min(64, homeReservedRam + 6.1)) && // These scripts consume 6.1 GB and keep running a long time, so we want to ensure we have more than the home reservered RAM amount available if home reserved RAM is a small number
-            (useIncomePurchasePolicy()?hacknetIncomeCap()>0&&(!!readSleeveFunding(ns)||getPlayerMoney(ns)>hardCashReserve()):
+            (bitNodeN===3?getPlayerMoney(ns)>hardCashReserve():useIncomePurchasePolicy()?hacknetIncomeCap()>0&&(!!readSleeveFunding(ns)||getPlayerMoney(ns)>hardCashReserve()):
                 (cashFraction()>0?getPlayerMoney(ns)>hardCashReserve():getPlayerMoney(ns)>hacknetReserve(ns))); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
         if (options['enable-hacknet-upgrade-manager']) {
             const fullReserve = reservedMoney(ns);
@@ -1096,8 +1097,8 @@ export async function main(ns) {
             },
             { interval: 27000, name: "/Tasks/contractor.js", minRamReq: 14.2 }, // Periodically look for coding contracts that need solving
             // Ordinary routes use tighter finite Hacknet horizons. Specialist routes retain their existing policy.
-            { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => hacknetPurchaseArgs("30m",0.1) },
-            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: () => !useIncomePurchasePolicy() && cashFraction()===0 && shouldUpgradeHacknet(), args: () => hacknetPurchaseArgs("1h",0.01) },
+            { interval: bitNodeN===3?120000:28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => hacknetPurchaseArgs("30m",0.1) },
+            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: () => bitNodeN!==3 && !useIncomePurchasePolicy() && cashFraction()===0 && shouldUpgradeHacknet(), args: () => hacknetPurchaseArgs("1h",0.01) },
             // Automatic upgrades always have a finite calibrated payoff horizon.
             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
