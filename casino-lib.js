@@ -141,7 +141,7 @@ export function createCasinoGymRotation(ns, enabled = true) {
             workerReason = "";
             const pid = ns.run(file, {threads:1, temporary:true}, resultFile, stat, state.active || "");
             if (!pid) { workerReason = "worker launch failed (check free RAM)"; return false; }
-            for (let i = 0; i < 20; i++) {
+            for (let i = 0; i < 80; i++) {
                 if (!ns.ps().some(p => p.pid === pid)) {
                     try {
                         const result = JSON.parse(ns.read(resultFile));
@@ -161,9 +161,9 @@ export function createCasinoGymRotation(ns, enabled = true) {
                 const desired = player.city === "Aevum" && player.money >= casinoGymMinimumCash ?
                     casinoGymStatForWins(state.wins) : null;
                 if (!desired && !state.active) return;
-                if (desired && applied === desired) return;
                 const key = desired || "stop";
-                if (attempted === key && Date.now() - attemptedAt < 30000) return;
+                // Verify actual work periodically; a cached success is not proof training survived.
+                if (attempted === key && Date.now() - attemptedAt < (applied===desired?15000:5000)) return;
                 attempted = key; attemptedAt = Date.now();
                 if (!await runWorker(key)) { warn(); return; }
                 state.active = desired; applied = desired;
