@@ -130,6 +130,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `infiltration-sweep.ts` | Complete | Strict typecheck/build passed; progress status, mark validation, reset, dry-run sorting/difficulty filtering, malformed-save handling, and home-only guard pass against baseline and generated JavaScript; live DOM navigation and RAM impact remain unverified |
 | `bladeburner.ts` | Complete | Strict typecheck/build passed; startup gates, join eligibility, action priority, and adjusted-cost skill spending pass against both baseline and generated JavaScript; live API/UI behavior and RAM impact remain unverified |
 | `local-sync-server.ts` | Complete | Strict typecheck/build passed; CLI help and validation plus the non-WebSocket HTTP response pass against the generated server; Node declarations are development-only |
+| `Tasks/contractor.js.solver.ts` | Complete | Strict typecheck/build passed; all 27 fixed answers plus BigInt transport and Hamming/LZ round-trips pass against generated JavaScript; live game behavior and RAM impact remain unverified |
 
 ## Remaining modules
 
@@ -199,7 +200,6 @@ The migrated `local-sync-server.ts` preserves the existing CLI options, file sel
 - `money-infiltration.js` reads `.success` from the boolean returned by `runMoneyInfiltrationOnce()`. The migration preserves the existing `undefined` run-once return and retry-interval behavior; this should be corrected in a separate behavior change with dedicated tests.
 - `run-command.js` uses loose array/boolean coercion when selecting the first argument, so a single numeric `0` reaches `.trim()` as a number and throws. The migration preserves this legacy error; correcting argument handling belongs in a separate behavior change.
 
-- `Tasks/contractor.js.solver.js` remains JavaScript. Its 30 array-heavy algorithms expose many dynamic indexed reads under strict checking. The attempted sidecar would need unsafe indexed-access assertions or runtime guards throughout the solver; neither approach has been accepted because of the type-safety and performance requirements. `tests/contractor-solver.tests.js` characterizes 27 fixed answers plus Hamming and LZ round-trips against the original implementation. Keep the deployed JavaScript unchanged while a safe, low-overhead typing approach is evaluated.
 
 ## RAM implications
 
