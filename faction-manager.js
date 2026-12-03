@@ -13,7 +13,7 @@ import {
 } from './helpers.js'
 import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
-import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 
@@ -1572,7 +1572,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
 
     if (countRoute) {
         const xpHold = evaluateDaedalusXpHold({ now: Date.now(), priorDeadline: state.daedalusXpHoldDeadline,
-            action: eligibility.action, pendingUnique: progressionPending.size });
+            action: bitNode===3&&progressionPending.size>0?"skills":eligibility.action, pendingUnique: progressionPending.size });
         if (xpHold.deadline !== state.daedalusXpHoldDeadline) {
             state.daedalusXpHoldDeadline = xpHold.deadline;
             writeInstallState(ns, state);
@@ -1706,9 +1706,27 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if(lateBn3){
         const names=[...progressionPending];
         const gain=names.reduce((g,name)=>g*bn3ProgressionGain(augmentationData[name]?.stats),1);
-        const value=bn3ResetValue({gain,ageMs:Date.now()-resetInfo.lastAugReset,wealth:playerData.money+stockValue,cost:totalCost,hacking:playerData.skills.hacking,queued:status.awaiting_install_count_ex_nf});
-        benchmarkPurchase(ns,'bn3_reset_value',value);
-        if(!value.allow){state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);return {status:'[BN3 VICTORY] '+value.reason+'; weighted batch gain '+gain.toFixed(3)+'x.'};}
+        let snap=null;try{snap=JSON.parse(ns.read(infrastructureSnapshotFile)||"null");}catch{}
+        const now=Date.now(),age=now-resetInfo.lastAugReset;
+        const fresh=snap?.nodeStart===resetInfo.lastNodeReset&&snap?.augStart===resetInfo.lastAugReset&&now-snap.ts>=0&&now-snap.ts<180000;
+        const product=k=>names.reduce((n,name)=>n*(augmentationData[name]?.stats?.[k]||1),1);
+        // Derive effective multiplier from the live stat and XP as a cross-check:
+        // player.mults excludes the BitNode hacking penalty.
+        const effectiveMult=playerData.mults.hacking*bitNodeMults.HackingLevelMultiplier;
+        const averageXpRate=age>0?playerData.exp.hacking/(age/1000):0;
+        const xpRate=fresh&&snap.xpRate>0?snap.xpRate:averageXpRate;
+        // Use a conservative realized cycle-income rate excluding casino and
+        // stock cash-flow (liquidation is not profit). Do not count principal twice.
+        const sources=ns.getMoneySources().sinceInstall;
+        const passive=["darknet","hacking","hacknet","corporation","infiltration","gang","work","codingcontract","sleeves"]
+            .reduce((n,k)=>n+Math.max(0,Number(sources[k])||0),0);
+        const moneyRate=age>0?passive/(age/1000)*.7:0;
+        const value=bn3ResetValue({ageMs:age,wealth:playerData.money+stockValue,cost:totalCost,hacking:playerData.skills.hacking,
+            queued:status.awaiting_install_count_ex_nf,xp:playerData.exp.hacking,mult:effectiveMult,xpRate,
+            levelGain:product("hacking"),expGain:product("hacking_exp"),moneyRate,
+            skillReady:eligibility.skillReady,joined:playerData.factions.includes("Daedalus")});
+        benchmarkPurchase(ns,'bn3_reset_value',{...value,gain,effectiveMult,names});
+        if(!value.allow){state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);return {status:'[BN3 VICTORY] '+value.reason+'; hacking multiplier gain '+product("hacking").toFixed(3)+'x.'};}
         shouldReset=true;earlyInstallReason='[BN3 VICTORY] '+value.reason;installCountdown=0;
     }
     // Repeatable-only installs have their own break-even decision.
