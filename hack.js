@@ -2070,7 +2070,8 @@ export async function main(ns) {
         if(!hybridAllocation||now-hybridSampleAt>=30000){
             const goal=readFresh(hybridCashGoalFile), urgent=readFresh("/Temp/hybrid-xp-demand.txt");
             const victory=readFresh("/Temp/infrastructure-progression-goal.txt");
-            const stocks=Math.max(0,Number(goal?.stocks)||0);
+            const pillGoal=victory?.kind==="red-pill"&&reset?.currentNode===3?victory:null;
+            const stocks=Math.max(0,Number(pillGoal?.stocks??goal?.stocks)||0);
             const reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
             let passivePerSecond=0;
             try{
@@ -2084,9 +2085,16 @@ export async function main(ns) {
             const sleeveGoal=readSleeveFunding(ns);
             hybridAllocation=hybridMoneyFraction({cash:ns.getServerMoneyAvailable("home"),stocks:sleeveGoal?.stocks??stocks,
                 sleeveFunding:!!sleeveGoal,
-                cashRequired:Math.max(Number(goal?.cashRequired)||0,Number(victory?.cashRequired)||0,
+                cashRequired:Math.max(pillGoal?0:Number(goal?.cashRequired)||0,Number(victory?.cashRequired)||0,
                     Number(urgent?.cashRequired)||0,reserve>0?reserve+stocks:0),
                 passivePerSecond,urgentXp:urgent?.urgentXp===true,previous:hybridAllocation?.fraction??null});
+            // Once donations are unlocked, liquid wealth buys the remaining Red Pill rep.
+            // Keep XP running but do not taper the money lane before funding is complete.
+            if(pillGoal?.donationUnlocked&&pillGoal.remainingRep>0&&hybridAllocation.wealth<Number(pillGoal.cashRequired)&&!sleeveGoal){
+                hybridAllocation.desired=Math.max(.75,hybridAllocation.desired);
+                hybridAllocation.fraction=Math.max(.75,hybridAllocation.fraction);
+                hybridAllocation.reason="red-pill-donation-funding";
+            }
             // BN3 with its augmentation count gate satisfied: ordinary hacking cash
             // is heavily penalized, while XP is essential to the Daedalus/daemon route.
             // Preserve a small money lane, rather than starving XP on a cash-goal estimate.
