@@ -4,6 +4,8 @@ import {writeBenchmark} from './benchmark-policy.js';
 const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
 const KARMA_COLLECTOR = "/Temp/darknet-karma-collector.txt";
 const KARMA_INTERVAL = 120000;
+const REFRESH_GENERATION="--refresh-generation";
+const workerGeneration=p=>{const i=p?.args.indexOf(REFRESH_GENERATION)??-1;return i<0?0:Number(p.args[i+1])||0;};
 const KARMA_FIELDS = ["opened","natural","phishing","naturalKarma","phishingKarma","unreportedKarmaCaches"];
 
 // Cumulative worker snapshots may arrive late or be copied repeatedly. Count only
@@ -143,6 +145,8 @@ export async function main(ns) {
     const stasis = String(options.stasis);
     const interval = Math.max(1000, Number(options.interval) || 30000);
     const darkweb = "darkweb";
+    const generation=Math.max(1,Number(ns.read("refresh-generation.txt"))||0);
+    options.refreshGeneration=generation;
     let loggedWorkerAlreadyRunning = false;
     let loggedWorkerLaunchFailed = false;
     const loggedHelperStatus = {};
@@ -183,7 +187,7 @@ export async function main(ns) {
                 continue;
             }
 
-            await ns.scp(worker, darkweb, "home");
+            if(!await ns.scp(worker, darkweb, "home"))throw Error("Could not copy crawler to darkweb");
             if (phishingWorker && ns.fileExists(phishingWorker, "home")) await ns.scp(phishingWorker, darkweb, "home");
             if (!options["disable-migration"] && ns.fileExists(migrationWorker, "home")) await ns.scp(migrationWorker, darkweb, "home");
             let stockCopy=null;
@@ -197,17 +201,24 @@ export async function main(ns) {
                 "--origin", "home",
                 "--dedicated-phishing",
                 "--karma-v1",
-                "--promotion-relay-v1",
+                "--promotion-relay-v1", REFRESH_GENERATION,generation,
             ];
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
+            // Stop old-generation workers only after copying the updated root files.
+            const rootCrawler=findRunningProcess(ns,darkweb,worker);
+            if(rootCrawler&&workerGeneration(rootCrawler)>generation){await ns.sleep(interval);continue;}
+            if(!rootCrawler||workerGeneration(rootCrawler)<generation){
+                const names=new Set([worker,phishingWorker,migrationWorker,stockWorker,stormWorker,stasis,"share-home-worker.js"]);
+                for(const p of ns.ps(darkweb))if(names.has(p.filename.split("/").pop()))ns.kill(p.pid);
+            }
             // Launch stock helper before the crawler/phishing can occupy the available RAM.
             const crawlerReserve=findRunningProcess(ns,darkweb,worker)?0:ns.getScriptRam(worker,darkweb);
             const stockLaunch=await launchReachableStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
             const relayFile="/Temp/darknet-promotion-relay.txt";
             const reset=ns.getResetInfo();
             ns.write(relayFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,
-                enabled:stockLaunch.reason==="no-reachable-promotion-capacity",script:stockWorker,
+                enabled:stockLaunch.reason==="no-reachable-promotion-capacity",script:stockWorker,generation,
                 explicit:String(options["promote-stock"]||""),interval:Math.max(1000,Number(options["stock-promotion-interval"])||60000)}),"w");
             await ns.scp(relayFile,darkweb,"home");
             await reportPromotion(stockLaunch);
@@ -276,7 +287,7 @@ async function launchReachableStockHelper(ns,options,root,script,copied,loggedSt
     // heartbeat is the lease; never spawn a second worker while it is fresh.
     try{
         const prior=JSON.parse(ns.read(darknetStockStatusFile)||"null"),reset=ns.getResetInfo();
-        if(prior?.host&&prior.host!==root&&prior.ts>=reset.lastAugReset&&prior.pid>0&&
+        if(prior?.host&&prior.host!==root&&prior.ts>=reset.lastAugReset&&prior.pid>0&&Number(prior.generation||0)===(options.refreshGeneration||0)&&
             freshPromotionStatus(prior,prior.pid,Date.now(),Math.max(180000,3*Number(options["stock-promotion-interval"]||60000))))
             return {reason:"running-relayed",host:prior.host,pid:prior.pid,threads:prior.threads};
     }catch{}
@@ -291,12 +302,13 @@ async function launchReachableStockHelper(ns,options,root,script,copied,loggedSt
         try{
             if(typeof passwords[host]==="string"&&!ns.dnet.connectToSession(host,passwords[host]).success)continue;
             const existing=findRunningProcess(ns,host,script);
-            if(existing?.args.includes("--promotion-v2"))return {reason:"running",host,pid:existing.pid,threads:existing.threads};
+            if(existing?.args.includes("--promotion-v2")&&workerGeneration(existing)===(options.refreshGeneration||0))return {reason:"running",host,pid:existing.pid,threads:existing.threads};
+            if(existing&&workerGeneration(existing)<(options.refreshGeneration||0))ns.kill(existing.pid);
             accessible.push(host);
         }catch{}
     }
     const existing=findRunningProcess(ns,root,script);
-    if(existing?.args.includes("--promotion-v2"))return {reason:"running",host:root,pid:existing.pid,threads:existing.threads};
+    if(existing?.args.includes("--promotion-v2")&&workerGeneration(existing)===(options.refreshGeneration||0))return {reason:"running",host:root,pid:existing.pid,threads:existing.threads};
     if(!activeDemand)return {reason:inputs.positions.length?"no-aligned-holdings":inputs.reason,pid:0,host:root};
     const primary=await launchStockHelper(ns,options,root,script,copied,loggedStatus,reserve);
     if(primary.pid>0||primary.reason!=="insufficient-ram")return {...primary,host:root};
@@ -319,9 +331,10 @@ export async function launchStockHelper(ns,options,host,script,copied,loggedStat
     if(!copied||!ns.fileExists(script,host)||!ns.fileExists("stock-influence-policy.js",host))
         return {reason:"copy-failed",pid:0};
     const old=findRunningProcess(ns,host,script);
-    if(old?.args.includes("--promotion-v2"))return {reason:"running",pid:old.pid,threads:old.threads};
+    if(old?.args.includes("--promotion-v2")&&workerGeneration(old)===(options.refreshGeneration||0))return {reason:"running",pid:old.pid,threads:old.threads};
+    if(old&&workerGeneration(old)>(options.refreshGeneration||0))return {reason:"running-newer",pid:old.pid,threads:old.threads};
     if(old)ns.kill(old.pid); // Refresh old remote code after sync/restart.
-    const args=["--origin","home","--promotion-v2","--interval",options["stock-promotion-interval"],
+    const args=["--origin","home","--promotion-v2",REFRESH_GENERATION,options.refreshGeneration||0,"--interval",options["stock-promotion-interval"],
         ...(options["promote-stock"]?["--promote-stock",String(options["promote-stock"])]:[]),
         ...(options["verbose-terminal"]?["--verbose-terminal"]:[])];
     return await launchHelperIfPossible(ns,options,host,script,args,loggedStatus,true,reserve);
