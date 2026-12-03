@@ -1,29 +1,24 @@
-export function autocomplete(data, args) {
-    return [
-        "bladeburner", "codingcontract", "corporation", "enums", "formulas", "gang", "grafting", "hacknet",
-        "infiltration", "singularity", "sleeve", "stanek", "stock", "ui"
-    ];
-}
-
-/** Intended to help me explore the NS namespace by dumping properties and function results.
- * @param {NS} ns */
+/** Prints the keys and values of the Netscript namespace, without invoking functions. */
 export async function main(ns) {
-    const obj = ns.args.length > 0 ? ns[ns.args[0]] : ns;
-    const strObj = ns.args.length > 0 ? `ns.${ns.args[0]}` : 'ns';
-    // Print all keys
-    ns.tprint(Object.keys(obj));
-    // Attempt to print the contents of all keys that are either properties or parameterless function calls.
-    // TODO: Need a denylist of functions that should not be called because they will screw with the current game
-    //       (e.g. softReset, ui.resetTheme, stopAction, etc...)
-    for (const k of Object.keys(obj)) {
-        const strMember = `${strObj}.${k}`;
+    const requestedName = ns.args.length > 0 ? String(ns.args[0]) : null;
+    const target = requestedName === null ? ns : Reflect.get(ns, requestedName);
+    const targetName = requestedName === null ? 'ns' : `ns.${requestedName}`;
+    if ((typeof target !== 'object' || target === null) && typeof target !== 'function') {
+        throw new TypeError(`Cannot inspect ${targetName} because it is not an object`);
+    }
+    // Print all keys.
+    ns.tprint(Object.keys(target));
+    // Print properties and identify functions, but never invoke them.
+    for (const key of Object.keys(target)) {
+        const memberName = `${targetName}.${key}`;
         try {
-            const member = obj[k];
+            const member = Reflect.get(target, key);
             if (typeof member === 'function')
-                ns.tprint(`${strMember}(): (function)`);
+                ns.tprint(`${memberName}(): (function)`);
             else
-                ns.tprint(`${strMember}: ${JSON.stringify(member)}`);
-        } catch {
+                ns.tprint(`${memberName}: ${JSON.stringify(member)}`);
+        }
+        catch {
             // Ignore members that throw on access.
         }
     }

@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 73 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 74 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -103,6 +103,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `dev-console.ts` | Complete | Strict typecheck/build passed; status output, threshold tuning, test logging, and no-open checks pass against baseline and generated JavaScript; Dev page loading remains runtime-unverified |
 | `stats.ts` | Complete | Strict typecheck/build passed; four focused checks preserve the Overview autocomplete schema; full regression suite and generated-output checks pass; HUD rendering, telemetry paths, and live RAM remain unverified |
 | `hud.ts` | Complete | Strict typecheck/build passed; eight layout, tail placement, and rendered-value checks pass against the original and generated JavaScript; live game rendering and RAM impact remain unverified |
+| `dump-ns-namespace.ts` | Complete | Strict typecheck/build passed; six namespace listing, selected-object, getter-failure, and no-call checks pass against original and generated JavaScript |
 
 ## Remaining modules
 
