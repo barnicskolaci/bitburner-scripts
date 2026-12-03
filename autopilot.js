@@ -938,8 +938,12 @@ export async function main(ns) {
 
         // HEURISTIC: If we naturally get within 75% of the if w0r1d_d43m0n hack stat requirement,
         //    switch daemon.js to prioritize earning hack exp for the remainder of the BN
-        if (player.skills.hacking >= (wdHack * 0.75))
-            prioritizeHackForWd = !bnComplete;
+        if(usesDaedalusVictoryPriority(resetInfo.currentNode)&&Number.isFinite(wdHack)&&wdHack>0){
+            let plan=null;try{plan=JSON.parse(ns.read("/Temp/world-daemon-plan.txt")||"null");}catch{}
+            const fresh=plan?.nodeStart===resetInfo.lastNodeReset&&plan?.augStart===resetInfo.lastAugReset&&
+                Date.now()>=plan.ts&&Date.now()-plan.ts<=180000;
+            prioritizeHackForWd=!bnComplete&&(fresh?plan.mode==="finish-xp":player.skills.hacking>=wdHack*.75);
+        }else if(player.skills.hacking>=wdHack*.75)prioritizeHackForWd=!bnComplete;
 
         if (!bnComplete) return false; // No win conditions met
 
