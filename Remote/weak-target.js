@@ -1,21 +1,17 @@
 /** @param {NS} ns
  * Wait until an appointed time and then execute a weaken. */
 export async function main(ns) {
-    // Destructure the arguments (default values should never be used and should just provide type hints)
-    const [
-        /*args[0]*/ target = "",
-        /*args[1]*/ start_time = 0,
-        /*args[2]*/ duration = 0,
-        /*args[3]*/ description = "",
-        // Note, unlike Grow / Hack, no stock manipulation arg here.
-        /*args[4]*/ silentMisfires = false,
-        /*args[5]*/ loopingMode = false
-    ] = ns.args;
+    const target = String(ns.args[0] ?? "");
+    const start_time = Number(ns.args[1] ?? 0);
+    const duration = Number(ns.args[2] ?? 0);
+    const description = String(ns.args[3] ?? "");
+    // Note, unlike Grow / Hack, no stock manipulation arg here.
+    const silentMisfires = Boolean(ns.args[4] ?? false);
+    const loopingMode = Boolean(ns.args[5] ?? false);
     const suppressMisfireToasts = silentMisfires || description == "weakenForXp";
     // A scheduled weaken can legitimately do nothing when the preceding hack/grow misses.
     // Keep late-start warnings, but do not call a harmless batch no-op a timing misfire.
     const suppressNoReductionToast = suppressMisfireToasts || description.startsWith("Batch ");
-
     // We may need to sleep before we start the operation to align ourselves properly with other batch cycle (HGW) operations
     let sleepDuration = start_time - Date.now();
     if (sleepDuration < 0) {
@@ -26,8 +22,7 @@ export async function main(ns) {
     // We use the "additionalMsec" option to bundle the initial sleep time we require with the built-in operation timer
     const hgwOptions = {
         additionalMsec: sleepDuration
-    }
-
+    };
     let firstLoop = true;
     do {
         const weakAmt = await ns.weaken(target, hgwOptions);
