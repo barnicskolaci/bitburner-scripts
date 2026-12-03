@@ -17,7 +17,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 ## Foundation decisions
 
 - TypeScript source lives in `.ts` sidecars next to the `.js` files it generates. This lets TypeScript resolve neighboring legacy JavaScript through the same relative import used by the game.
-- TypeScript compiles as ESM into ignored `.tmp/tsc`; the build copies only outputs with a matching `.ts` sidecar to an existing regular JavaScript file, and refuses to create new deployment paths.
+- TypeScript compiles as ESM into ignored `.tmp/tsc`; the build validates every output first, then copies only outputs with a matching `.ts` sidecar to an existing regular JavaScript file. It refuses new deployment paths without partially updating valid outputs.
 - Type-only Netscript API imports are erased. Runtime imports keep their `.js` specifiers; no bundling or runtime package is introduced.
 - Strict compiler settings are enabled for TypeScript, including `strict`, `noUncheckedIndexedAccess`, and `exactOptionalPropertyTypes`. `allowJs` lets TypeScript resolve unmigrated JavaScript imports; `checkJs` stays off until each module is migrated.
 - `types/NetscriptDefinitions.d.ts` is pinned to official game source commit `3162fd2590e221eadd0c0fbd46151913f7c4c41c`, SHA-256 `BFABB0F495CC89133BA042420F5D6D514C7F068502565E3BC5F90DA5E60242ED`.
@@ -28,7 +28,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | Module | Status | Evidence |
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
-| Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target |
+| Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
 | JavaScript regression baseline | Complete | Final `npm test` passed all 16 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 

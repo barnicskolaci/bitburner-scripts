@@ -1,4 +1,4 @@
-import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
+import { cp, readdir, rm, stat } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,7 +30,12 @@ async function collectJavaScript(directory) {
   return files;
 }
 
-const emittedFiles = await collectJavaScript(stagingRoot);
+const emittedFiles = (await collectJavaScript(stagingRoot)).sort((left, right) => {
+  const leftPath = relative(stagingRoot, left);
+  const rightPath = relative(stagingRoot, right);
+  return leftPath < rightPath ? -1 : leftPath > rightPath ? 1 : 0;
+});
+const deploymentPlan = [];
 for (const emittedFile of emittedFiles) {
   const deployedRelativePath = relative(stagingRoot, emittedFile);
   if (deployedRelativePath === ".." || deployedRelativePath.startsWith(`..${sep}`)) {
@@ -56,7 +61,10 @@ for (const emittedFile of emittedFiles) {
   if (!deployedMetadata.isFile()) {
     throw new Error(`Refusing to replace non-file deployment target ${deployedRelativePath}.`);
   }
-  await mkdir(dirname(deployedPath), { recursive: true });
+  deploymentPlan.push({ emittedFile, deployedPath, deployedRelativePath });
+}
+
+for (const { emittedFile, deployedPath, deployedRelativePath } of deploymentPlan) {
   await cp(emittedFile, deployedPath);
   process.stdout.write(`compiled ${deployedRelativePath}\n`);
 }

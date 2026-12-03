@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
@@ -8,8 +8,11 @@ const buildScript = resolve(root, "build/compile.mjs");
 const mainOutput = resolve(root, "tests/fixtures/compile-smoke.js");
 const helperOutput = resolve(root, "tests/fixtures/compile-smoke-helper.js");
 const legacyJavaScript = resolve(root, "tests/fixtures/legacy-javascript.js");
-const untrackedTypeScript = resolve(root, "Remote/__typescript_migration_path_guard__.ts");
-const untrackedJavaScript = resolve(root, "Remote/__typescript_migration_path_guard__.js");
+const pathGuardDirectory = mkdtempSync(resolve(root, "tests/fixtures/zz-typescript-path-guard-"));
+const validSidecar = resolve(pathGuardDirectory, "aaa-valid-sidecar.ts");
+const validDeployment = resolve(pathGuardDirectory, "aaa-valid-sidecar.js");
+const untrackedTypeScript = resolve(pathGuardDirectory, "zzz-orphan.ts");
+const untrackedJavaScript = resolve(pathGuardDirectory, "zzz-orphan.js");
 
 function runCompiler() {
   return spawnSync(process.execPath, [buildScript], {
@@ -42,14 +45,18 @@ try {
 
   assert.equal(existsSync(untrackedTypeScript), false);
   assert.equal(existsSync(untrackedJavaScript), false);
+  const deploymentSentinel = "keep this valid deployment untouched after a rejected build\n";
+  writeFileSync(validSidecar, "export const validSidecar = true;\n");
+  writeFileSync(validDeployment, deploymentSentinel);
   writeFileSync(untrackedTypeScript, "export const pathGuardProbe = true;\n");
   const rejectedCompilation = runCompiler();
   assert.notEqual(rejectedCompilation.status, 0, "the build must reject a TypeScript source without a deployed JavaScript target");
   assert.match(`${rejectedCompilation.stdout}\n${rejectedCompilation.stderr}`, /refus|deployment target/i);
   assert.equal(existsSync(untrackedJavaScript), false, "the rejected build must not create a new deployment path");
+  assert.equal(readFileSync(validDeployment, "utf8"), deploymentSentinel, "a rejected build must not partially overwrite an earlier valid deployment target");
 } finally {
   writeFileSync(legacyJavaScript, originalLegacySource);
-  rmSync(untrackedTypeScript, { force: true });
-  rmSync(untrackedJavaScript, { force: true });
+  rmSync(pathGuardDirectory, { recursive: true, force: true });
+  compile();
 }
 console.log("2 deterministic TypeScript deployment checks passed");
