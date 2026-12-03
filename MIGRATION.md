@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 63 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 64 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -93,6 +93,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `home-share.ts` | Complete | Strict typecheck/build passed; three checks cover home-only admission, duplicate prevention, generated worker content, and RAM-sized launch against baseline and generated JavaScript; all 62 regression suites and build/runner checks passed |
 | `corporation-options.ts` | Complete | Strict typecheck/build passed; preserved the shared corporation flag defaults as a typed tuple schema used by both the launcher and manager |
 | `run-corporation.ts` | Complete | Strict typecheck/build passed; three checks cover capacity filtering, unaffordable first-corporation guard, remote launch, argument forwarding, and tail suppression against baseline and generated JavaScript; all 63 regression suites and build/runner checks passed |
+| `money-infiltration.ts` | Complete | Strict typecheck/build passed; three checks cover active-runner admission, stop-money handling, and retry cadence against baseline and generated JavaScript; all 64 regression suites and build/runner checks passed |
 
 ## Remaining modules
 
@@ -115,6 +116,8 @@ The migrated `home-share.ts` preserves the home-only and duplicate-instance guar
 
 The migrated `run-corporation.ts` preserves server capacity ranking, preflight status checks, the $150b self-funding guard, dependency copies, arguments, launch behavior, and tail-window option. The shared `corporation-options.ts` schema preserves the existing defaults. Three focused checks passed against baseline and generated JavaScript; no live RAM comparison has been made.
 
+The migrated `money-infiltration.ts` preserves active-runner admission, target ranking inputs, city-travel checks, stop-money handling, and retry timing. A pre-existing return-value mismatch remains: `runMoneyInfiltrationOnce()` returns a boolean, but the dispatcher reads `result.success`, so run-once returns `undefined` and continuous mode always uses the retry interval. This behavior is characterized and preserved; correcting it is separate from the migration. No live game or RAM validation has been made.
+
 ## How to continue
 
 1. Run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test` from the repository root.
@@ -128,6 +131,7 @@ The migrated `run-corporation.ts` preserves server capacity ranking, preflight s
 ## Known blockers and behavioral differences
 
 - An existing failure-log call in `ascend.js` passes the string `'true'` as a toast style when `stockmaster.js --liquidate` cannot start. The migration preserves that call; changing the invalid style is a separate behavior fix. Live in-game behavior remains unverified for this migration branch.
+- `money-infiltration.js` reads `.success` from the boolean returned by `runMoneyInfiltrationOnce()`. The migration preserves the existing `undefined` run-once return and retry-interval behavior; this should be corrected in a separate behavior change with dedicated tests.
 
 ## RAM implications
 
