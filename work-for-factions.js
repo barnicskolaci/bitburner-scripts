@@ -2558,7 +2558,8 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                         status: remaining > 0 ? "active" : "complete",
                         factionName, currentRep: currentReputation, targetRep: factionRepRequired,
                         remainingRep: remaining, highestRepAug, forceBestAug, forceRep,
-                        method: "direct-work", etaMs: rate>0?1000 * remaining / rate:null
+                        method: "direct-work", etaMs: rate>0?1000 * remaining / rate:null,
+                        alternativeInfiltrationRate:infilRate>0?infilRate:null
                     });
                     if (remaining === 0) {
                         await stop(ns);
