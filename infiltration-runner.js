@@ -1,6 +1,5 @@
 import { returnToTerminal, dismissSafeNotification } from './ui-idle.js';
 import { parseRewardQuote } from './infiltration-reward-policy.js';
-
 const argsSchema = [
     ['company', ''],
     ['city', ''],
@@ -14,45 +13,50 @@ const argsSchema = [
     ['debug', false],
     ['single-key', false],
 ];
-
 const infiltrationStartLockFile = "/Temp/work-for-factions-infiltration-lock.txt";
 const infiltrationActiveLockFile = "/Temp/work-for-factions-infiltration-active.txt";
 // Watchdog v1: progress is clearance advancement, not a running process or changing timer.
 const infiltrationWatchdogLimits = { start: 20000, running: 45000, other: 15000, hard: 900000 };
 const maxHospitalizationRetries = 3;
-
+function isRecord(value) {
+    return typeof value === 'object' && value !== null;
+}
 function newInfiltrationWatchdog(now) {
     return { startedAt: now, progressAt: now, state: null, stateAt: now, highestLevel: 0, maxLevel: null };
 }
-
 function observeInfiltrationProgress(w, now, state, level, maxLevel) {
     if (state !== w.state) {
         w.state = state;
         w.stateAt = now;
     }
-    if (Number.isInteger(maxLevel) && maxLevel > 0) w.maxLevel = maxLevel;
+    if (typeof maxLevel === 'number' && Number.isInteger(maxLevel) && maxLevel > 0)
+        w.maxLevel = maxLevel;
     // Only increasing clearance is progress. Countdown, game title and solver ticks do not count.
-    if (Number.isInteger(level) && level > w.highestLevel) {
+    if (typeof level === 'number' && Number.isInteger(level) && level > w.highestLevel) {
         w.highestLevel = level;
         w.progressAt = now;
     }
-    if (state === "success" || state === "hospitalized") return null;
-    if (now - w.startedAt >= infiltrationWatchdogLimits.hard) return "hard-deadline";
-    if (state === "start" && now - w.startedAt >= infiltrationWatchdogLimits.start) return "start-stalled";
-    if (state === "other" && now - w.stateAt >= infiltrationWatchdogLimits.other) return "ui-missing";
-    if (now - w.progressAt >= infiltrationWatchdogLimits.running) return "clearance-stalled";
+    if (state === "success" || state === "hospitalized")
+        return null;
+    if (now - w.startedAt >= infiltrationWatchdogLimits.hard)
+        return "hard-deadline";
+    if (state === "start" && now - w.startedAt >= infiltrationWatchdogLimits.start)
+        return "start-stalled";
+    if (state === "other" && now - w.stateAt >= infiltrationWatchdogLimits.other)
+        return "ui-missing";
+    if (now - w.progressAt >= infiltrationWatchdogLimits.running)
+        return "clearance-stalled";
     return null;
 }
-
 function getClearanceProgress() {
     // Source-verified for v3.0.1: InfiltrationRoot renders "Level X / Y" in an h5.
-    for (const el of getDocument().querySelectorAll("h5")) {
+    for (const el of Array.from(getDocument().querySelectorAll("h5"))) {
         const m = /^Level\s+(\d+)\s*\/\s*(\d+)$/.exec(el.textContent?.trim() || "");
-        if (m) return { level: Number(m[1]), maxLevel: Number(m[2]) };
+        if (m)
+            return { level: Number(m[1]), maxLevel: Number(m[2]) };
     }
     return { level: null, maxLevel: null };
 }
-
 async function cancelStalledInfiltration(ns, state) {
     const doc = getDocument();
     const buttons = Array.from(doc.querySelectorAll("button"));
@@ -61,24 +65,35 @@ async function cancelStalledInfiltration(ns, state) {
         (getText(b) === "Cancel Infiltration" ||
             (state === "start" && getText(b) === "Cancel" &&
                 b.closest(".MuiContainer-root")?.querySelector("h4")?.textContent?.startsWith("Infiltrating "))));
-    if (cancel) cancel.click();
+    if (cancel)
+        cancel.click();
     return await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout);
 }
-
 const infiltrationTeardownTimeout = 5000;
 const hospitalizationRetryDelay = 500;
-
 /** @param {NS} ns **/
 export async function main(ns) {
     ns.ramOverride(4.6);
-    const options = ns.flags(argsSchema);
+    const rawOptions = ns.flags(argsSchema);
+    const options = {
+        company: String(rawOptions['company'] ?? ''),
+        city: String(rawOptions['city'] ?? ''),
+        faction: String(rawOptions['faction'] ?? ''),
+        cash: Boolean(rawOptions['cash']),
+        'allow-travel': Boolean(rawOptions['allow-travel']),
+        'result-file': String(rawOptions['result-file'] ?? '/Temp/infiltration-runner-result.txt'),
+        'on-completion-script': String(rawOptions['on-completion-script'] ?? ''),
+        'on-completion-script-args': rawOptions['on-completion-script-args'] ?? '',
+        'location-ready': Boolean(rawOptions['location-ready']),
+        debug: Boolean(rawOptions['debug']),
+        'single-key': Boolean(rawOptions['single-key']),
+    };
     ns.disableLog('sleep');
     ns.write(options['result-file'], JSON.stringify({ success: false, reason: 'started' }), 'w');
     let finalResult;
     try {
         if (!options.city || !options.company || (!options.cash && !options.faction))
             finalResult = { success: false, reason: 'missing-args' };
-
         let hospitalizationRetries = 0;
         while (!finalResult) {
             const result = await runInfiltrationAttempt(ns, options);
@@ -95,26 +110,30 @@ export async function main(ns) {
             }
             finalResult = result;
         }
-    } catch (error) {
+    }
+    catch (error) {
         finalResult = { success: false, reason: `exception: ${String(error)}` };
-    } finally {
-        try { await ensureInfiltrationAutomationStopped(ns); }
-        finally { clearInfiltrationActiveLock(ns); }
+    }
+    finally {
+        try {
+            await ensureInfiltrationAutomationStopped(ns);
+        }
+        finally {
+            clearInfiltrationActiveLock(ns);
+        }
     }
     if (finalResult?.success) {
         await dismissQueuedSafeNotifications(ns);
         // The reward is already claimed and the solver stopped. Leave the UI on Terminal
         // unless a completion handoff needs to own navigation (e.g. the casino bootstrap).
-        if (!options['on-completion-script']) returnToTerminal();
+        if (!options['on-completion-script'])
+            returnToTerminal();
     }
-    return finish(ns, options['result-file'], finalResult || { success: false, reason: 'unknown' },
-        options['on-completion-script'], parseCompletionArgs(options['on-completion-script-args']));
+    return finish(ns, options['result-file'], finalResult || { success: false, reason: 'unknown' }, options['on-completion-script'], parseCompletionArgs(options['on-completion-script-args']));
 }
-
 function log(ns, message) {
     ns.print(message);
 }
-
 async function runInfiltrationAttempt(ns, options) {
     await dismissQueuedSafeNotifications(ns);
     if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout)) {
@@ -127,7 +146,6 @@ async function runInfiltrationAttempt(ns, options) {
     if (!options['location-ready'] && !await goToLocation(ns, options.company)) {
         return { success: false, reason: 'go-to-location-failed' };
     }
-
     const startTs = Date.now();
     ns.write(infiltrationStartLockFile, `${startTs}`, 'w');
     ns.write(infiltrationActiveLockFile, `${startTs}`, 'w');
@@ -137,21 +155,24 @@ async function runInfiltrationAttempt(ns, options) {
         clearInfiltrationActiveLock(ns);
         return { success: false, reason: 'infiltrate.js-start-failed' };
     }
-
     if (!await startInfiltrationFromCompanyPage(ns, options)) {
         clearInfiltrationActiveLock(ns);
         return { success: false, reason: 'start-failed' };
     }
     const watchdog = newInfiltrationWatchdog(Date.now());
-    let marketStart=null;
+    let marketStart = null;
     while (true) {
         const state = await getInfiltrationUiState(ns);
-        if(state==="running"&&marketStart===null)marketStart=Date.now();
+        if (state === "running" && marketStart === null)
+            marketStart = Date.now();
         if (state == "success") {
             const solverPerformance = readSolverPerformance();
             // Quote capture is optional; a DOM/parser error must never prevent reward collection.
-            let quoted={quotedRep:null,quotedCash:null};
-            try{quoted=readVictoryQuotes();}catch{}
+            let quoted = { quotedRep: null, quotedCash: null };
+            try {
+                quoted = readVictoryQuotes();
+            }
+            catch { }
             const clicked = await clickInfiltrationRewardButton(ns, options.faction, options.cash, 5000, options.debug);
             clearInfiltrationActiveLock(ns);
             if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
@@ -179,7 +200,8 @@ async function runInfiltrationAttempt(ns, options) {
             const solverStopped = await ensureInfiltrationAutomationStopped(ns);
             const currentState = await getInfiltrationUiState(ns);
             // If a final stage completed during teardown, claim its reward normally.
-            if (currentState === "success" || currentState === "hospitalized") continue;
+            if (currentState === "success" || currentState === "hospitalized")
+                continue;
             const recovered = await cancelStalledInfiltration(ns, currentState);
             clearInfiltrationActiveLock(ns);
             return { success: false, reason: "timeout", watchdog: { ...detail, solverStopped, recovered }, solverPerformance: readSolverPerformance() };
@@ -187,29 +209,36 @@ async function runInfiltrationAttempt(ns, options) {
         await ns.sleep(100);
     }
 }
-
 function readSolverPerformance() {
     try {
-        const p=getWindow().bbInfPerformance;
-        if(p?.version!=="v3"||p.startedAt==null)return null;
-        return JSON.parse(JSON.stringify({...p,elapsedMs:p.elapsedMs??Date.now()-p.startedAt}));
-    }catch{return null;}
+        const p = getWindow().bbInfPerformance;
+        if (p?.version !== "v3" || p.startedAt == null)
+            return null;
+        return JSON.parse(JSON.stringify({ ...p, elapsedMs: p.elapsedMs ?? Date.now() - p.startedAt }));
+    }
+    catch {
+        return null;
+    }
 }
 function shouldRetryHospitalized(options) {
     return options.cash && options.city == 'Sector-12' && options.company == "Joe's Guns";
 }
-
 function parseCompletionArgs(rawArgs) {
-    if (!rawArgs) return [];
-    if (Array.isArray(rawArgs)) return rawArgs;
-    try {
-        const parsed = JSON.parse(rawArgs);
-        return Array.isArray(parsed) ? parsed : [rawArgs];
-    } catch {
-        return [rawArgs];
+    if (!rawArgs)
+        return [];
+    if (Array.isArray(rawArgs))
+        return rawArgs;
+    if (typeof rawArgs === 'string') {
+        try {
+            const parsed = JSON.parse(rawArgs);
+            return Array.isArray(parsed) ? parsed : [rawArgs];
+        }
+        catch {
+            return [rawArgs];
+        }
     }
+    return [rawArgs];
 }
-
 function finish(ns, resultFile, result, onCompletionScript = '', onCompletionScriptArgs = []) {
     ns.write(resultFile, JSON.stringify(result), 'w');
     if (result.success && onCompletionScript) {
@@ -221,69 +250,80 @@ function finish(ns, resultFile, result, onCompletionScript = '', onCompletionScr
     }
     return result.success;
 }
-
 function getDocument() {
     return eval("document");
 }
-
 function getWindow() {
     return eval("window");
 }
-
 function getText(element) {
     return element?.textContent?.trim()?.replace(/\s+/g, " ") || "";
 }
-
 function clickElement(element) {
-    if (!element) return false;
+    if (!element)
+        return false;
     const wnd = getWindow();
-    if (typeof element.click === "function") element.click();
+    const click = Reflect.get(element, 'click');
+    if (typeof click === "function")
+        Reflect.apply(click, element, []);
     element.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: wnd }));
     element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: wnd }));
     element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: wnd }));
     return true;
 }
-
 function findElementByXPath(xpath) {
     const doc = getDocument();
-    return doc.evaluate(xpath, doc, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+    const node = doc.evaluate(xpath, doc, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+    return node instanceof Element ? node : null;
 }
-
 async function waitForElementByXPath(ns, xpath, timeout = 3000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         const element = findElementByXPath(xpath);
-        if (element) return element;
+        if (element)
+            return element;
         await ns.sleep(50);
     }
     return null;
 }
-
 function getInfiltrationUiStateDirect() {
     const doc = getDocument();
     const bodyText = doc.body?.innerText || "";
     const h4Text = Array.from(doc.querySelectorAll("h4")).map(el => el.textContent?.trim() || "");
-    if (bodyText.includes("Infiltration was cancelled because you were hospitalized")) return "hospitalized";
-    if (h4Text.some(text => text.toLowerCase() === "infiltration successful!")) return "success";
+    if (bodyText.includes("Infiltration was cancelled because you were hospitalized"))
+        return "hospitalized";
+    if (h4Text.some(text => text.toLowerCase() === "infiltration successful!"))
+        return "success";
     if (h4Text.some(text => text.startsWith("Infiltrating ")) &&
-        Array.from(doc.querySelectorAll("button")).some(btn => btn.textContent?.trim() === "Start")) return "start";
+        Array.from(doc.querySelectorAll("button")).some(btn => btn.textContent?.trim() === "Start"))
+        return "start";
     // Includes countdown stages, which have no minigame title.
     if (Array.from(doc.querySelectorAll("button")).some(btn => getText(btn) === "Cancel Infiltration"))
         return "running";
-    if (h4Text.some(text => /^Type it(?: backward)?[!.]?$/i.test(text))) return "running";
-    if (bodyText.includes("Enter the Code!")) return "running";
-    if (bodyText.includes("Close the brackets.")) return "running";
-    if (bodyText.includes("Slash when his guard is down!")) return "running";
-    if (bodyText.includes("Remember all the mines!")) return "running";
-    if (bodyText.includes("Mark all the mines!")) return "running";
-    if (bodyText.includes("Say something nice about the guard.")) return "running";
-    if (bodyText.includes("Match the symbols!")) return "running";
-    if (bodyText.includes("Cut the wires with the following properties!")) return "running";
-    if (bodyText.includes("Enter the Code")) return "running";
-    if (bodyText.includes("Maximum clearance level:")) return "running";
+    if (h4Text.some(text => /^Type it(?: backward)?[!.]?$/i.test(text)))
+        return "running";
+    if (bodyText.includes("Enter the Code!"))
+        return "running";
+    if (bodyText.includes("Close the brackets."))
+        return "running";
+    if (bodyText.includes("Slash when his guard is down!"))
+        return "running";
+    if (bodyText.includes("Remember all the mines!"))
+        return "running";
+    if (bodyText.includes("Mark all the mines!"))
+        return "running";
+    if (bodyText.includes("Say something nice about the guard."))
+        return "running";
+    if (bodyText.includes("Match the symbols!"))
+        return "running";
+    if (bodyText.includes("Cut the wires with the following properties!"))
+        return "running";
+    if (bodyText.includes("Enter the Code"))
+        return "running";
+    if (bodyText.includes("Maximum clearance level:"))
+        return "running";
     return "other";
 }
-
 function clickCashRewardButton() {
     const doc = getDocument();
     const wnd = getWindow();
@@ -298,16 +338,19 @@ function clickCashRewardButton() {
         };
     }
     const reactHandlerKey = Object.keys(button).find(key => key.startsWith("__reactProps"));
-    if (reactHandlerKey && typeof button[reactHandlerKey]?.onClick === "function") {
-        button[reactHandlerKey].onClick({
-            isTrusted: true,
-            currentTarget: button,
-            target: button,
-            preventDefault: () => { },
-            stopPropagation: () => { },
-        });
+    const reactProps = reactHandlerKey ? Reflect.get(button, reactHandlerKey) : null;
+    const onClick = isRecord(reactProps) ? reactProps['onClick'] : null;
+    if (typeof onClick === "function") {
+        Reflect.apply(onClick, reactProps, [{
+                isTrusted: true,
+                currentTarget: button,
+                target: button,
+                preventDefault: () => { },
+                stopPropagation: () => { },
+            }]);
     }
-    if (typeof button.click === "function") button.click();
+    if (typeof button.click === "function")
+        button.click();
     button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: wnd }));
     button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: wnd }));
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: wnd }));
@@ -318,14 +361,14 @@ function clickCashRewardButton() {
         text: button.textContent?.trim() || null,
     };
 }
-
 async function goToCity(ns, cityName, allowTravel = false) {
-    if (!allowTravel) return true;
-    if (await travelToCityByUi(ns, cityName)) return true;
+    if (!allowTravel)
+        return true;
+    if (await travelToCityByUi(ns, cityName))
+        return true;
     log(ns, `WARN: Failed to travel to ${cityName} for infiltration-runner using UI navigation.`);
     return false;
 }
-
 async function travelToCityByUi(ns, cityName) {
     const cityLetterByName = {
         "Aevum": "A",
@@ -336,34 +379,37 @@ async function travelToCityByUi(ns, cityName) {
         "Volhaven": "V",
     };
     const travelLetter = cityLetterByName[cityName];
-    if (!travelLetter) return false;
-
+    if (!travelLetter)
+        return false;
     const travelMenu = await waitForElementByXPath(ns, "//div[@role='button' and ./div/p/text()='Travel']", 1500);
-    if (!clickElement(travelMenu)) return false;
+    if (!clickElement(travelMenu))
+        return false;
     await ns.sleep(50);
     const cityButton = await waitForElementByXPath(ns, `//span[contains(@class,'travel') and ./text()='${travelLetter}']`, 1500);
-    if (!clickElement(cityButton)) return false;
+    if (!clickElement(cityButton))
+        return false;
     await ns.sleep(50);
     const confirm = await waitForElementByXPath(ns, "//button[p/text()='Travel']", 500);
-    if (confirm) clickElement(confirm);
-
+    if (confirm)
+        clickElement(confirm);
     await ns.sleep(250);
     return true;
 }
-
 async function goToLocation(ns, locationName) {
-    if (isOnLocationPage(locationName)) return true;
+    if (isOnLocationPage(locationName))
+        return true;
     const cityMenu = await waitForElementByXPath(ns, "//div[(@role = 'button') and (contains(., 'City'))]", 3000);
-    if (!clickElement(cityMenu)) return false;
+    if (!clickElement(cityMenu))
+        return false;
     await ns.sleep(50);
-
     const locationButton = await waitForLocationElement(ns, locationName, 3000);
-    if (!locationButton) return false;
+    if (!locationButton)
+        return false;
     const clickable = locationButton.closest?.("button,[role='button']") || locationButton;
-    if (!clickElement(clickable)) return false;
+    if (!clickElement(clickable))
+        return false;
     return true;
 }
-
 function isOnLocationPage(locationName) {
     const doc = getDocument();
     const titleMatches = Array.from(doc.querySelectorAll("h4"))
@@ -372,40 +418,40 @@ function isOnLocationPage(locationName) {
         .some(button => getText(button).includes("Infiltrate Company"));
     return titleMatches && canInfiltrate;
 }
-
 async function waitForLocationElement(ns, locationName, timeout = 3000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         const element = findLocationElement(locationName);
-        if (element) return element;
+        if (element)
+            return element;
         await ns.sleep(50);
     }
     return null;
 }
-
 function findLocationElement(locationName) {
     const doc = getDocument();
     const exactAria = findElementByXPath(`//span[@aria-label = ${xpathString(locationName)}]`);
-    if (exactAria) return exactAria;
+    if (exactAria)
+        return exactAria;
     return Array.from(doc.querySelectorAll("button,[role='button'],span,p"))
-        .find(element => getText(element) == locationName || element.getAttribute?.("aria-label") == locationName);
+        .find(element => getText(element) == locationName || element.getAttribute?.("aria-label") == locationName) ?? null;
 }
-
 function xpathString(value) {
-    if (!value.includes("'")) return `'${value}'`;
-    if (!value.includes('"')) return `"${value}"`;
+    if (!value.includes("'"))
+        return `'${value}'`;
+    if (!value.includes('"'))
+        return `"${value}"`;
     return `concat('${value.replace(/'/g, `', "'", '`)}')`;
 }
-
-async function isInfiltrationAutomationActive(ns) {
+async function isInfiltrationAutomationActive(_ns) {
     return !!getWindow().tmrAutoInf;
 }
-
 async function ensureInfiltrationAutomationStarted(ns, singleKey = false) {
     await ensureInfiltrationAutomationStopped(ns);
     await ns.sleep(50);
-    const pid = ns.run('infiltrate.js', 1, "--quiet", ...(singleKey?["--single-key"]:[]));
-    if (!pid) return false;
+    const pid = ns.run('infiltrate.js', 1, "--quiet", ...(singleKey ? ["--single-key"] : []));
+    if (!pid)
+        return false;
     const start = Date.now();
     while (Date.now() - start < 5000) {
         if (await isInfiltrationAutomationActive(ns))
@@ -414,7 +460,6 @@ async function ensureInfiltrationAutomationStarted(ns, singleKey = false) {
     }
     return false;
 }
-
 async function ensureInfiltrationAutomationStopped(ns) {
     ns.run('infiltrate.js', 1, "--stop", "--quiet");
     const start = Date.now();
@@ -425,33 +470,29 @@ async function ensureInfiltrationAutomationStopped(ns) {
     }
     return !await isInfiltrationAutomationActive(ns);
 }
-
 function debugConsole(options, message) {
     if (options.debug && isDevConsoleLoggingEnabled())
         devConsole("log", `[infiltration-runner] ${message}`);
 }
-
 function isDevConsoleLoggingEnabled() {
     try {
         const wnd = eval("window");
         return isBrowserDevToolsLikelyOpen(wnd);
-    } catch {
+    }
+    catch {
         return false;
     }
 }
-
 function isBrowserDevToolsLikelyOpen(wnd) {
     const threshold = getDevToolsGapThreshold(wnd);
     const widthGap = Math.abs((wnd.outerWidth || 0) - (wnd.innerWidth || 0));
     const heightGap = Math.abs((wnd.outerHeight || 0) - (wnd.innerHeight || 0));
     return widthGap > threshold || heightGap > threshold;
 }
-
 function getDevToolsGapThreshold(wnd) {
     const threshold = Number(wnd?.bbDevConsoleGapThreshold);
     return Number.isFinite(threshold) && threshold >= 0 ? threshold : 800;
 }
-
 function devConsole(method, ...args) {
     try {
         const wnd = eval("window");
@@ -459,43 +500,47 @@ function devConsole(method, ...args) {
         const serializedArgs = JSON.stringify(args.map(arg => typeof arg == "string" ? arg : safeDevConsoleString(arg)));
         wnd?.eval?.(`console.${consoleMethod}(...${serializedArgs})`);
         return;
-    } catch { }
+    }
+    catch { }
     try {
         const wnd = eval("window");
         const consoleRef = wnd?.console || globalThis.console;
         const fn = consoleRef?.[method];
-        if (typeof fn === "function") fn.apply(consoleRef, args);
-    } catch { }
+        if (typeof fn === "function")
+            fn.apply(consoleRef, args);
+    }
+    catch { }
 }
-
 function safeDevConsoleString(value) {
     try {
         return JSON.stringify(value);
-    } catch {
+    }
+    catch {
         return String(value);
     }
 }
-
 async function clickInfiltrateCompanyButton(ns, options) {
     const doc = getDocument();
     const buttons = Array.from(doc.querySelectorAll("button"));
     const button = buttons.find(btn => btn.textContent?.trim()?.includes("Infiltrate Company"));
     debugConsole(options, `Infiltrate button scan: found=${!!button}, buttons=${JSON.stringify(buttons.map(btn => btn.textContent?.trim()).filter(Boolean))}`);
-    if (!button) return false;
-
+    if (!button)
+        return false;
     button.scrollIntoView?.({ block: "center", inline: "center" });
     button.focus?.();
     const reactElement = findElementWithReactHandler(button);
     const reactHandlerKey = reactElement ? Object.keys(reactElement).find(key => key.startsWith("__reactProps")) : null;
-    debugConsole(options, `Infiltrate button React handler: element=${reactElement?.tagName ?? null}, key=${reactHandlerKey ?? null}, hasOnClick=${!!reactElement?.[reactHandlerKey]?.onClick}`);
-    if (reactHandlerKey && typeof reactElement[reactHandlerKey]?.onClick === "function") {
-        reactElement[reactHandlerKey].onClick({
-            isTrusted: true,
-            currentTarget: reactElement,
-            target: reactElement,
-            preventDefault: () => { },
-            stopPropagation: () => { },
-        });
+    const reactProps = reactElement && reactHandlerKey ? Reflect.get(reactElement, reactHandlerKey) : null;
+    const onClick = isRecord(reactProps) ? reactProps['onClick'] : null;
+    debugConsole(options, `Infiltrate button React handler: element=${reactElement?.tagName ?? null}, key=${reactHandlerKey ?? null}, hasOnClick=${typeof onClick === 'function'}`);
+    if (reactElement && typeof onClick === "function") {
+        Reflect.apply(onClick, reactProps, [{
+                isTrusted: true,
+                currentTarget: reactElement,
+                target: reactElement,
+                preventDefault: () => { },
+                stopPropagation: () => { },
+            }]);
         debugConsole(options, `Infiltrate button React onClick invoked with trusted event shim.`);
         return true;
     }
@@ -503,35 +548,33 @@ async function clickInfiltrateCompanyButton(ns, options) {
     debugConsole(options, `Infiltrate button DOM click fallback result=${clicked}.`);
     return clicked;
 }
-
 async function startInfiltrationFromCompanyPage(ns, options) {
     if (!await waitForInfiltrateCompanyButton(ns))
         return false;
     const attemptedStart = await clickInfiltrateCompanyButton(ns, options);
     return attemptedStart && await waitForInfiltrationToStart(ns, 3000);
 }
-
 function findElementWithReactHandler(element) {
     const queue = [element, ...Array.from(element.querySelectorAll?.("*") || [])];
     for (const candidate of queue) {
         const propsKey = Object.keys(candidate).find(key => key.startsWith("__reactProps"));
-        if (propsKey && typeof candidate[propsKey]?.onClick === "function")
+        const props = propsKey ? Reflect.get(candidate, propsKey) : null;
+        if (isRecord(props) && typeof props['onClick'] === "function")
             return candidate;
     }
     return null;
 }
-
 async function waitForInfiltrateCompanyButton(ns, timeout = 5000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         const buttonExists = Array.from(getDocument().querySelectorAll("button"))
             .some(btn => btn.textContent?.trim()?.includes("Infiltrate Company"));
-        if (buttonExists) return true;
+        if (buttonExists)
+            return true;
         await ns.sleep(50);
     }
     return false;
 }
-
 async function waitForInfiltrationToStart(ns, timeout = 1000) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
@@ -542,37 +585,36 @@ async function waitForInfiltrationToStart(ns, timeout = 1000) {
     }
     return false;
 }
-
-async function clickInfiltrationStartButton(ns) {
+async function clickInfiltrationStartButton(_ns) {
     const wnd = getWindow();
     const button = Array.from(getDocument().querySelectorAll("button"))
         .find(btn => btn.textContent?.trim() === "Start");
-    if (!button || button.disabled) return false;
-    if (typeof button.click === "function") button.click();
+    if (!button || button.disabled)
+        return false;
+    button.click();
     button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: wnd }));
     button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: wnd }));
     button.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: wnd }));
     return true;
 }
-
-function readVictoryQuotes(){
-    const texts=Array.from(getDocument().querySelectorAll("button")).map(getText);
-    const rep=texts.find(t=>t.startsWith("Trade for "))?.match(/^Trade for\s+(.+?)\s+reputation$/i);
-    const cash=texts.find(t=>t.startsWith("Sell for "))?.match(/^Sell for\s+(.+)$/i);
-    return {quotedRep:parseRewardQuote(rep?.[1]),quotedCash:parseRewardQuote(cash?.[1])};
+function readVictoryQuotes() {
+    const texts = Array.from(getDocument().querySelectorAll("button")).map(getText);
+    const rep = texts.find(t => t.startsWith("Trade for "))?.match(/^Trade for\s+(.+?)\s+reputation$/i);
+    const cash = texts.find(t => t.startsWith("Sell for "))?.match(/^Sell for\s+(.+)$/i);
+    return { quotedRep: parseRewardQuote(rep?.[1]), quotedCash: parseRewardQuote(cash?.[1]) };
 }
 async function clickInfiltrationRewardButton(ns, factionName, takeCash = false, timeout = 5000, debug = false) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         if (takeCash) {
             const result = clickCashRewardButton();
-            if (result?.clicked) return true;
+            if (result?.clicked)
+                return true;
             if (debug)
                 ns.write('/Temp/infiltration-cash-reward-debug.txt', JSON.stringify(result), 'w');
             await ns.sleep(50);
             continue;
         }
-
         const doc = getDocument();
         const rewardButton = () => Array.from(doc.querySelectorAll("button")).find(btn => {
             const text = getText(btn);
@@ -584,7 +626,6 @@ async function clickInfiltrationRewardButton(ns, factionName, takeCash = false, 
             const selected = selectedFaction();
             return !!selected && (selected === factionName || selected.includes(factionName) || factionName.includes(selected));
         };
-
         if (!takeCash && !isTargetFactionSelected()) {
             const comboElement = combo();
             if (comboElement) {
@@ -597,7 +638,6 @@ async function clickInfiltrationRewardButton(ns, factionName, takeCash = false, 
                 }
             }
         }
-
         const button = rewardButton();
         if (button && !button.disabled && isTargetFactionSelected())
             return clickElement(button);
@@ -605,55 +645,67 @@ async function clickInfiltrationRewardButton(ns, factionName, takeCash = false, 
     }
     return false;
 }
-
-async function dismissHospitalizedDialog(ns) {
+async function dismissHospitalizedDialog(_ns) {
     const doc = getDocument();
     const bodyText = doc.body?.innerText || "";
-    if (!bodyText.includes("Infiltration was cancelled because you were hospitalized")) return false;
+    if (!bodyText.includes("Infiltration was cancelled because you were hospitalized"))
+        return false;
     doc.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
     return true;
 }
-
 async function dismissQueuedSafeNotifications(ns, timeout = 1500) {
     const end = Date.now() + timeout;
     // No unconditional eight-second sleep and no global Escape.
     while (Date.now() < end && dismissSafeNotification(getDocument()))
         await ns.sleep(100);
 }
-
-async function getInfiltrationUiState(ns) {
+async function getInfiltrationUiState(_ns) {
     return getInfiltrationUiStateDirect();
 }
-
-async function getInfiltrationRuntimeState(ns) {
+async function getInfiltrationRuntimeState(_ns) {
     const wnd = getWindow();
     let playerHasInfiltration = null;
     try {
-        let req = wnd.__bbWebpackRequire;
-        if (!req && wnd.webpackChunkbitburner) {
-            wnd.webpackChunkbitburner.push([[Symbol("infiltration-runner-runtime-state")], {}, (r) => { req = r; }]);
+        let req = isWebpackRequire(wnd.__bbWebpackRequire) ? wnd.__bbWebpackRequire : null;
+        const chunks = isWebpackChunk(wnd.webpackChunkbitburner) ? wnd.webpackChunkbitburner : null;
+        if (!req && chunks) {
+            let captured = null;
+            chunks.push([[Symbol("infiltration-runner-runtime-state")], {}, (candidate) => {
+                    if (isWebpackRequire(candidate))
+                        captured = candidate;
+                }]);
+            req = captured;
             wnd.__bbWebpackRequire = req;
         }
-        const { Player } = req("./src/Player.ts");
-        playerHasInfiltration = !!Player?.infiltration;
-    } catch {
+        if (req) {
+            const playerModule = req("./src/Player.ts");
+            const player = isRecord(playerModule) ? playerModule['Player'] : null;
+            playerHasInfiltration = isRecord(player) ? Boolean(player['infiltration']) : false;
+        }
+    }
+    catch {
         playerHasInfiltration = null;
     }
     return { uiState: getInfiltrationUiStateDirect(), playerHasInfiltration };
 }
-
 async function waitForInfiltrationIdle(ns, timeout = infiltrationTeardownTimeout) {
     const start = Date.now();
     while (Date.now() - start < timeout) {
         const state = await getInfiltrationRuntimeState(ns);
         const infiltrationActive = state?.playerHasInfiltration === true;
         const uiBusy = ["running", "start", "success", "hospitalized"].includes(state?.uiState);
-        if (!infiltrationActive && !uiBusy) return true;
+        if (!infiltrationActive && !uiBusy)
+            return true;
         await ns.sleep(50);
     }
     return false;
 }
-
 function clearInfiltrationActiveLock(ns) {
     ns.write(infiltrationActiveLockFile, "", "w");
+}
+function isWebpackRequire(value) {
+    return typeof value === 'function';
+}
+function isWebpackChunk(value) {
+    return isRecord(value) && typeof value['push'] === 'function';
 }
