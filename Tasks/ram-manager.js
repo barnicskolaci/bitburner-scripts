@@ -68,15 +68,15 @@ export async function main(ns) {
             }
         }
     }
-    // Cheap cores are allowed at any RAM tier. Keep the 8 TB preference only
-    // for speculative, larger ROI purchases. Requote each core and yield.
+    // Evaluate core ROI at any RAM tier once the orchestration floor is met.
+    // Explicit cheap-purchase settings retain their own budget.
     if(cashFraction>0){
         for(let i=0;i<7;i++){
             if(!await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction,cashOnly:true}))break;
             await ns.sleep(100);
         }
     }
-    if(options['roi-gate']&&(ns.getResetInfo().currentNode===3||ns.getServerMaxRam("home")>=8192)&&
+    if(options['roi-gate']&&ns.getServerMaxRam("home")>=options['priority-target']&&
         await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction:0}))return;
     // Quickly buy as many upgrades as we can within the budget
     do {
@@ -159,7 +159,7 @@ export async function main(ns) {
             log(ns, `WARNING: Expected to upgrade ${upgradeDesc}, but new home ram is ${newMaxRam}`, true, 'warning');
         // Only loop again if we successfully upgraded home ram, to see if we can upgrade further
         spendable -= cost;
-        if (options['roi-gate'] && (currentRam >= 8192||roi?.reason==="red-pill-home-eta-improved") && roi?.reason!=="cash-fraction-purchase") return; // Observe one expansion at a time.
+        if (options['roi-gate'] && !["cash-fraction-purchase","home-bootstrap"].includes(roi?.reason)) return; // Observe one expansion at a time at every RAM tier.
         await ns.sleep(100); // On the off-chance we have an infinite loop bug, this makes us killable.
     } while (spendable > 0 || cashFraction>0)
 }
