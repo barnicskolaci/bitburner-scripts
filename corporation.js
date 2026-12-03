@@ -17,7 +17,7 @@ const _ = globalThis._; // lodash
 /** @typedef {import('./index.js').CorporationInfo} CorporationInfo */
 
 // Global constants
-const version = '2026-12-03-bn3-focused-growth.1';
+const version = '2026-12-03-bn3-focused-growth.2';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -376,7 +376,7 @@ function focusedJobs(count,industry,round,rp,headquarters,profit){
         a.Operations=1;a.Engineer=1;a.Business=1;a.Management=1;
         a["Research & Development"]=count-4;return a;
     }
-    const order=industry==="Tobacco"?["Engineer","Management","Operations","Business","Research & Development"]:
+    const order=industry==="Tobacco"?["Engineer","Management","Operations","Engineer","Business","Engineer","Management","Operations","Engineer","Research & Development"]:
         ["Engineer","Operations","Business","Management","Research & Development"];
     for(let i=0;i<count;i++)a[order[i%order.length]]++;
     return a;
@@ -494,7 +494,7 @@ async function manageFocusedBn3(ns){
         catch(error){logOnce(ns,"BN3 purchase deferred: "+String(error));return false;}
     };
     // Keep morale/energy healthy, including assets retained from the old manager.
-    const wellness=maintainEmployeeWellness(ns,Math.min(remaining,Math.max(1e9,remaining*.05)));
+    const wellness=maintainEmployeeWellness(ns,Math.min(remaining,Math.max(1e9,remaining*.05)),d=>required.includes(getDivisionIndustryName(d))||d.lastCycleRevenue>d.lastCycleExpenses);
     remaining=Math.max(0,remaining-wellness);
     myCorporation=corp.getCorporation();
     const blockers=focusedFoundation(ns,core,round);
@@ -547,6 +547,7 @@ async function manageFocusedBn3(ns){
             }
         }
         myCorporation=corp.getCorporation();core=focusedCore(ns);
+        remaining=Math.min(remaining,Math.max(0,corp.getCorporation().funds-reserve));
         const growthBudget=Math.max(0,remaining*.25);
         let growthSpent=0;
         const grow=(cost,action)=>cost<=growthBudget-growthSpent&&spend(cost,action)?(growthSpent+=cost,true):false;
@@ -556,14 +557,21 @@ async function manageFocusedBn3(ns){
             if(round===1&&level>=5||round===2&&level>=15)continue;
             grow(corp.getUpgradeLevelCost(upgrade),()=>corp.levelUpgrade(upgrade));
         }
+        if(myCorporation.public)for(const name of ["Shady Accounting","Government Partnership"]){
+            if(!hasUnlock(ns,name)){
+                const cost=getUnlockCost(ns,name);
+                if(cost<=remaining*.25)spend(cost,()=>purchaseUnlock(ns,name));
+            }
+        }
         for(const name of required){
             const d=core[name];if(!d)continue;
             const ads=corp.getHireAdVertCount(d.name);
             if(name==="Agriculture"&&ads<(round===1?2:8)||name==="Tobacco"&&d.awareness<1e300&&d.popularity<1e300)
                 grow(corp.getHireAdVertCost(d.name),()=>corp.hireAdVert(d.name));
-            if(round>=3&&name==="Tobacco"){
+            if(round>=3&&name==="Tobacco"&&myCorporation.revenue<revenueGrowthSoftcap){
                 const city=getDivisionProductCity(d),hq=corp.getOffice(d.name,city);
-                grow(corp.getOfficeSizeUpgradeCost(d.name,city,Math.min(15,Math.max(3,Math.floor(hq.size/3)))),()=>corp.upgradeOfficeSize(d.name,city,Math.min(15,Math.max(3,Math.floor(hq.size/3)))));
+                const seats=Math.min(15,Math.max(3,Math.floor(hq.size/3)),1000-hq.size);
+                if(seats>0)grow(corp.getOfficeSizeUpgradeCost(d.name,city,seats),()=>corp.upgradeOfficeSize(d.name,city,seats));
                 for(const other of d.cities.filter(c=>c!==city)){
                     const o=corp.getOffice(d.name,other);
                     if(o.size<Math.max(6,hq.size/4))grow(corp.getOfficeSizeUpgradeCost(d.name,other,3),()=>corp.upgradeOfficeSize(d.name,other,3));
@@ -621,6 +629,7 @@ async function manageFocusedBn3(ns){
     }
     // One bounded boost-material plan shared across all cities; buying per second
     // is scheduled against remaining funds for the next market cycle, not free debt.
+    remaining=Math.min(remaining,Math.max(0,corp.getCorporation().funds-reserve));
     let boostBudget=settling?0:Math.max(0,Math.min(remaining*.25,corp.getCorporation().funds*.08));
     const cycleSeconds=constants.secondsPerMarketCycle||10;
     for(const d of getCorpDivisions(ns)){
@@ -629,7 +638,12 @@ async function manageFocusedBn3(ns){
         for(const city of d.cities){
             if(!corp.hasWarehouse(d.name,city))continue;
             const w=corp.getWarehouse(d.name,city);
-            if(hasUnlock(ns,"Smart Supply")){
+            const operate=managed||d.lastCycleRevenue>d.lastCycleExpenses;
+            if(!operate){
+                // Retain unrelated divisions, but stop funding loss-making production.
+                if(w.smartSupplyEnabled)corp.setSmartSupply(d.name,city,false);
+                for(const m of Object.keys(industry.reqMats))corp.buyMaterial(d.name,city,m,0);
+            }else if(hasUnlock(ns,"Smart Supply")){
                 if(!w.smartSupplyEnabled)corp.setSmartSupply(d.name,city,true);
                 if(managed)for(const m of Object.keys(industry.reqMats))corp.setSmartSupplyOption(d.name,city,m,"leftovers");
             }else if(managed){
@@ -638,7 +652,7 @@ async function manageFocusedBn3(ns){
                 for(const [m,ratio] of Object.entries(industry.reqMats)){
                     const mat=corp.getMaterial(d.name,city,m);
                     const want=Math.max(0,Math.max(-mat.productionAmount*cycleSeconds,ratio*10)-mat.stored);
-                    const units=Math.min(want,Math.max(0,w.size-w.sizeUsed)*.15/materialSizes[m],boostBudget/Math.max(1,mat.marketPrice));
+                    const units=Math.max(0,Math.min(want,Math.max(0,w.size-w.sizeUsed)*.15/materialSizes[m],boostBudget/Math.max(1,mat.marketPrice)));
                     corp.buyMaterial(d.name,city,m,units/cycleSeconds);boostBudget-=units*Math.max(1,mat.marketPrice);
                 }
             }
@@ -2299,7 +2313,7 @@ async function doPriceDiscovery(ns) {
 
 function parseProductPriceMultiplier(price, fallback = 1.0) {
     if (typeof price != 'string') return fallback;
-    const match = price.match(/MP\s*\*\s*([0-9]*\.?[0-9]+)/i);
+    const match = price.match(/MP\s*\*\s*([0-9]*\.?[0-9]+(?:e[+-]?\d+)?)/i);
     if (!match) return fallback;
     const multiplier = Number.parseFloat(match[1]);
     return Number.isFinite(multiplier) && multiplier > 0 ? multiplier : fallback;
@@ -2335,12 +2349,12 @@ function logProductRevenueStatus(ns, division, warehouseCities) {
     }
 }
 
-function maintainEmployeeWellness(ns, budget) {
+function maintainEmployeeWellness(ns, budget, includeDivision=()=>true) {
     if (options.mock || budget <= 0) return 0;
     let spent = 0;
     const teaCostPerEmployee = getCorpConstants(ns).teaCostPerEmployee;
     const offices = [];
-    const divisions = getCorpDivisions(ns).sort((a, b) => Number(getIndustry(b).makesProducts) - Number(getIndustry(a).makesProducts));
+    const divisions = getCorpDivisions(ns).filter(includeDivision).sort((a, b) => Number(getIndustry(b).makesProducts) - Number(getIndustry(a).makesProducts));
     for (const division of divisions) {
         const hasAutoBrew = ns.corporation.hasResearched(division.name, 'AutoBrew');
         const hasAutoParty = ns.corporation.hasResearched(division.name, 'AutoPartyManager');
