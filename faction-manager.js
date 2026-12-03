@@ -1340,10 +1340,31 @@ function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
     return observation;
 }
 
+// Keep the funding target current even while a manual UI inspection pauses resets.
+function publishRedPillFundingGoal(ns,resetInfo,daedalus,trp,observation){
+    if(!usesRedPillPriority(bitNode)||!trp||installedAugmentations.includes(augTRP)||
+        !(daedalus?.joined||ownedAugmentations.includes(augTRP))||
+        options["money-focus-active"]||options["bn10-sleeves-incomplete"])return;
+    const unlocked=canDonateToFaction(daedalus);
+    const donation=getReqDonationForAug(trp,daedalus);
+    try{
+        ns.write(infrastructureGoalFile,JSON.stringify({
+            ts:Date.now(),nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,
+            cashRequired:ownedAugmentations.includes(augTRP)?0:Math.max(0,trp.price+(unlocked?donation:0)),
+            kind:"red-pill",donationUnlocked:unlocked,stocks:Math.max(0,stockValue),
+            remainingRep:Math.max(0,trp.reputation-daedalus.reputation),
+            netMoneyRate:observation?.netMoneyRate??null
+        }),"w");
+    }catch{}
+}
+
 async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf11Level) {
     const state = readInstallState(ns, resetInfo);
     const inspection=inspectionPauseRemaining();
     if(inspection>0){
+        const daedalus=factionData["Daedalus"],trp=augmentationData[augTRP];
+        if(usesRedPillPriority(bitNode)&&daedalus?.joined&&trp&&!installedAugmentations.includes(augTRP))
+            publishRedPillFundingGoal(ns,resetInfo,daedalus,trp,getDaedalusFavorObservation(ns,resetInfo,daedalus));
         state.installCountdown=0;
         writeInstallState(ns,state);
         return {status:'[MANUAL INSPECTION] Automatic reset paused for '+formatDuration(inspection)+'.'};
@@ -1387,18 +1408,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     if (usesRedPillPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
         (daedalus?.joined || ownedAugmentations.includes(augTRP))) {
         const trpDonation = getReqDonationForAug(trp, daedalus);
-        // Infrastructure-only reserve: cash needed for the imminent victory purchase.
-        // If donations are still locked, do not hoard hypothetical donation money.
-        try {
-            ns.write(infrastructureGoalFile, JSON.stringify({
-                ts: Date.now(), nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
-                cashRequired: ownedAugmentations.includes(augTRP) ? 0 :
-                    Math.max(0, trp.price + (canDonateToFaction(daedalus) ? trpDonation : 0)),
-                kind:"red-pill", donationUnlocked:canDonateToFaction(daedalus),
-                stocks:Math.max(0,stockValue), remainingRep:Math.max(0,trp.reputation-daedalus.reputation),
-                netMoneyRate:favorObservation?.netMoneyRate??null
-            }), "w");
-        } catch {}
+        publishRedPillFundingGoal(ns,resetInfo,daedalus,trp,favorObservation);
         const trpReady = (trp.canAfford() || trp.canAffordWithDonation()) &&
             trp.prereqs.every(a => ownedAugmentations.includes(a)) &&
             trp.price + trpDonation <= playerData.money + stockValue;
