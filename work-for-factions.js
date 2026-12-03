@@ -2069,7 +2069,7 @@ async function stopMatchingBackgroundGym(ns,stat,gym){
         return w?.type==="CLASS"&&w.classType===ns.args[0]&&w.location===ns.args[1]&&ns.singularity.stopAction();
     })()`,"/Temp/background-combat-stop-v1.txt",[stat,gym]);
 }
-async function enforceBackgroundCombatPlan(ns,player=null,force=false){
+async function enforceBackgroundCombatPlan(ns,player=null,force=false,duringInfiltration=false){
     const plan=readBackgroundCombatPlan(ns);
     if(!plan)return false;
     if(plan.augStart!==currentLastAugReset){ns.rm(backgroundCombatPlanFile);return false;}
@@ -2078,6 +2078,12 @@ async function enforceBackgroundCombatPlan(ns,player=null,force=false){
     const reason=backgroundCombatStopReason(plan,{skills:player.skills,work,now:Date.now(),augStart:currentLastAugReset});
     if(reason==="work-changed"){ns.rm(backgroundCombatPlanFile);return false;}
     if(!reason&&!force)return false;
+    // BN3: optional gym work overlaps infiltration at no extra focus cost.
+    // Finish the current run before rotating an achieved/expired block, provided
+    // cash is safe. The runner's watchdog bounds the extension.
+    if(!force&&duringInfiltration&&currentBitnode===3&&
+        (reason==="target-reached"||reason==="block-expired")&&
+        player.money>Math.max(10e6,Number(ns.read("reserve.txt"))||0)+1e6)return false;
     // Recheck the exact gym job inside the stop command. Never stop company, grafting or other work.
     const stopped=await stopMatchingBackgroundGym(ns,plan.gymStat,plan.gym);
     ns.rm(backgroundCombatPlanFile);
@@ -3361,6 +3367,13 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     if (takeCash) args.push('--cash');
     else args.push('--faction', factionName);
     if (options['infiltration-debug']) args.push('--debug');
+    // Market recovery can expire a gym block before the actual solver starts.
+    // Restore training only while idle, never replace an existing company/graft.
+    if(currentBitnode===3&&adaptiveBackgroundCombatEnabled()&&!companyWork&&!graftAugmentation&&
+        isCrossCityBackgroundTrainingEnabled()){
+        const work=await getCurrentWorkInfo(ns);
+        if(!work.type)await ensureBackgroundWeakestCombatTraining(ns,factionName??"money infiltration",city);
+    }
     const locationPrep = await prepareInfiltrationLocation(ns, city, company, shouldTreatGraftingAsBackground(factionName), companyWork, graftAugmentation);
     if (!locationPrep.opened) {
         if (["background-company-changed","background-graft-changed"].includes(locationPrep.blocked))
@@ -3415,8 +3428,8 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
     while (await getNsDataThroughFile(ns, 'ns.isRunning(ns.args[0])', null, [pid])) {
         if(Date.now()>=nextCombatCheck){
             nextCombatCheck=Date.now()+5000;
-            // Stop only the planned gym class. Never navigate or start a different job inside a solver run.
-            if(!graftAugmentation)try{await enforceBackgroundCombatPlan(ns);}catch{}
+            // Do not navigate or start a different job inside a solver run.
+            if(!graftAugmentation)try{await enforceBackgroundCombatPlan(ns,null,false,true);}catch{}
         }
         await ns.sleep(100);
     }
