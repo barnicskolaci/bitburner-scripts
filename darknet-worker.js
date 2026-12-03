@@ -96,11 +96,55 @@ export async function main(ns) {
             const dedicatedPhishing = !options["disable-phishing"] && await launchLocalPhishingWorker(ns, options["resource-v1"]);
             if (!options["disable-phishing"] && !dedicatedPhishing) await tryPhishing(ns);
             await crawlNeighbors(ns, script, String(options.origin), interval, maxAttempts, options["verbose-terminal"], options["resource-v1"]);
+            if(options["promotion-relay-v1"]&&ns.getHostname()==="darkweb")await relayStockPromotion(ns);
         } catch (error) {
             ns.print(`WARN: Darknet worker cycle failed on ${ns.getHostname()}: ${formatError(error)}`);
         }
         await ns.sleep(interval);
     }
+}
+
+
+// Only the root crawler handles this request; other crawlers keep their RAM
+// and do not compete for the single position-driven promotion worker.
+let lastPromotionRelay=0;
+async function relayStockPromotion(ns){
+    const now=Date.now();
+    if(now-lastPromotionRelay<30000)return;
+    lastPromotionRelay=now;
+    try{
+        const requestFile="/Temp/darknet-promotion-relay.txt";
+        const statusFile="/Temp/darknet-stock-status.txt";
+        const request=JSON.parse(ns.read(requestFile)||"null");
+        const reset=ns.getResetInfo();
+        if(!request||request.augStart!==reset.lastAugReset||request.nodeStart!==reset.lastNodeReset||
+            now<request.ts||now-request.ts>90000||!request.enabled)return;
+        let current=null;
+        try{
+            if(await ns.scp(statusFile,ns.getHostname(),"home"))
+                current=JSON.parse(ns.read(statusFile)||"null");
+        }catch{}
+        if(current?.pid>0&&current.ts>=reset.lastAugReset&&now>=current.ts&&
+            now-current.ts<=Math.max(180000,3*request.interval))return;
+        const script=request.script,policy="stock-influence-policy.js";
+        if(!ns.fileExists(script,ns.getHostname())||!ns.fileExists(policy,ns.getHostname()))return;
+        const ram=ns.getScriptRam(script,ns.getHostname()),passwords=readKnownPasswords(ns);
+        if(!(ram>0))return;
+        for(const host of ns.dnet.probe(false)){
+            if(typeof passwords[host]!=="string")continue;
+            try{
+                if(!ns.dnet.connectToSession(host,passwords[host]).success)continue;
+                if(ns.ps(host).some(p=>p.filename===script&&p.args.includes("--promotion-v2")))return;
+                const free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host);
+                if(free<ram+16)continue;
+                if(!await ns.scp([script,policy],host,ns.getHostname()))continue;
+                const args=["--origin","home","--promotion-v2","--interval",request.interval];
+                if(request.explicit)args.push("--promote-stock",request.explicit);
+                const pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
+                if(pid>0){ns.print("INFO: Relayed stock promotion to "+host+" (pid "+pid+").");return;}
+            }catch{}
+        }
+    }catch{}
 }
 
 function parseOptions(args) {
@@ -111,6 +155,7 @@ function parseOptions(args) {
         "disable-phishing": false,
         "dedicated-phishing": false,
         "resource-v1": false,
+        "promotion-relay-v1": false,
         "karma-v1": false,
         "verbose-terminal": false,
         "self-test": false,
