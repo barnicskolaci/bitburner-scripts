@@ -7,11 +7,13 @@ export async function main(ns) {
     }
     await ns.dnet.setStasisLink(enabled);
 }
-
 function parseBooleanArg(value) {
-    if (typeof value === "boolean") return value;
+    if (typeof value === "boolean")
+        return value;
     const text = String(value).trim().toLowerCase();
-    if (["true", "1", "yes", "on"].includes(text)) return true;
-    if (["false", "0", "no", "off"].includes(text)) return false;
+    if (["true", "1", "yes", "on"].includes(text))
+        return true;
+    if (["false", "0", "no", "off"].includes(text))
+        return false;
     return null;
 }
