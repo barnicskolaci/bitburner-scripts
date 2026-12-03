@@ -1113,12 +1113,13 @@ export async function main(ns) {
                         '--priority-target',
                             priority ? priorityHomeRam : 0,
                         '--cash-fraction', cashFraction(),
-                        '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi,
-                        '--roi-gate', ![6, 7, 8].includes(bitNodeN) && !options['money-focus']
+                        '--adaptive-upgrades', false,
+                        // BN8 uses RAM to influence stock prices, not to earn direct hack income.
+                        '--roi-gate', bitNodeN!==8
                     ];
                 },
                 ignoreReservedRam: true,
-                shouldRun: () => hasSingularityAccess() && (shouldImproveHacking()||cashFraction()>0)
+                shouldRun: () => hasSingularityAccess() && (shouldImproveHacking()||cashFraction()>0||xpOnly||ns.getServerMaxRam("home")<getPriorityHomeRam())
             },
             {   // Periodically check for new faction invites and join if deemed useful to be in that faction. Also determines how many augs we could afford if we installed right now
                 interval: 31000, name: "faction-manager.js", args: ['--verbose', 'false'],
