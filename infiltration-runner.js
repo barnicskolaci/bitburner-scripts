@@ -1,5 +1,5 @@
 import { returnToTerminal, dismissSafeNotification } from './ui-idle.js';
-import { parseRewardQuote } from './infiltration-reward-policy.js';
+import { parseRewardQuote, inspectionPauseRemaining, pauseForInspection, isManualInfiltrationCancel } from './infiltration-reward-policy.js';
 
 const argsSchema = [
     ['company', ''],
@@ -75,7 +75,12 @@ export async function main(ns) {
     ns.disableLog('sleep');
     ns.write(options['result-file'], JSON.stringify({ success: false, reason: 'started' }), 'w');
     let finalResult;
+    const doc=getDocument();
+    const manualCancel=event=>{if(isManualInfiltrationCancel(event))pauseForInspection();};
+    doc.addEventListener('click',manualCancel,true);
+    ns.atExit(()=>doc.removeEventListener('click',manualCancel,true));
     try {
+        if(inspectionPauseRemaining()>0)finalResult={success:false,reason:'manual-inspection-pause'};
         if (!options.city || !options.company || (!options.cash && !options.faction))
             finalResult = { success: false, reason: 'missing-args' };
 
@@ -98,6 +103,7 @@ export async function main(ns) {
     } catch (error) {
         finalResult = { success: false, reason: `exception: ${String(error)}` };
     } finally {
+        doc.removeEventListener('click',manualCancel,true);
         try { await ensureInfiltrationAutomationStopped(ns); }
         finally { clearInfiltrationActiveLock(ns); }
     }
@@ -167,6 +173,12 @@ async function runInfiltrationAttempt(ns, options) {
             if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
                 log(ns, `WARNING: Infiltration UI did not fully clear after hospitalization at ${options.company}.`);
             return { success: false, reason: 'hospitalized', solverPerformance: readSolverPerformance() };
+        }
+        if(inspectionPauseRemaining()>0){
+            await ensureInfiltrationAutomationStopped(ns);
+            await cancelStalledInfiltration(ns,state);
+            clearInfiltrationActiveLock(ns);
+            return {success:false,reason:'manual-inspection-pause'};
         }
         const now = Date.now();
         const { level, maxLevel } = getClearanceProgress();
@@ -416,7 +428,7 @@ async function ensureInfiltrationAutomationStarted(ns, singleKey = false) {
 }
 
 async function ensureInfiltrationAutomationStopped(ns) {
-    ns.run('infiltrate.js', 1, "--stop", "--quiet");
+    ns.run('infiltrate.js', 1, "--stop", "--quiet", "--internal-stop");
     const start = Date.now();
     while (Date.now() - start < 5000) {
         if (!await isInfiltrationAutomationActive(ns))
