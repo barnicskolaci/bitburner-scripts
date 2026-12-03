@@ -29,23 +29,24 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Final `npm test` passed all 17 self-running suites (16 existing plus the victory policy characterization), build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Final `npm test` passed all 18 self-running suites (16 existing plus two policy characterizations), build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
+| `parallel-policy.ts` | Complete | Strict typecheck/build passed; 19 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
 
 ## Remaining modules
 
 | Phase | Modules |
 | --- | --- |
-| 1: shared policies and telemetry | `benchmark-policy.js`, `company-policy.js`, `company-reset-policy.js`, `daedalus-eligibility-policy.js`, `early-cycle-policy.js`, `favor-policy.js`, `infiltration-reward-policy.js`, `infrastructure-policy.js`, `neuroflux-policy.js`, `parallel-policy.js`, `progression-investment-policy.js`, `soa-policy.js`, `soa-surplus.js`, `stock-influence-policy.js`, `ui-idle.js`, and telemetry types |
+| 1: shared policies and telemetry | `benchmark-policy.js`, `company-policy.js`, `company-reset-policy.js`, `daedalus-eligibility-policy.js`, `early-cycle-policy.js`, `favor-policy.js`, `infiltration-reward-policy.js`, `infrastructure-policy.js`, `neuroflux-policy.js`, `progression-investment-policy.js`, `soa-policy.js`, `soa-surplus.js`, `stock-influence-policy.js`, `ui-idle.js`, and telemetry types |
 | 2: economic and infrastructure managers | Cloud servers, Hacknet, home RAM/CPU, stocks, and their utilities |
 | 3: UI and supporting automation | Overview/HUD, task popup, infiltration, Darknet helpers, and support scripts |
 | 4: progression managers | Factions/work, augmentation purchase/install, donations, companies, and resets |
 | 5: central orchestration | `autopilot.js`, `daemon.js`, launchers, and helpers |
 | 6: scheduler and remaining scripts | `hack.js`, remote workers, timing-sensitive and remaining active scripts |
 
-`victory-policy.ts` is the first gameplay policy migrated. Its node eligibility exclusions, joined-faction requirement, and Red Pill gate are unchanged. The generated JavaScript retains the same conditions and APIs; no live RAM comparison has been made. Each additional migrated module still needs output comparisons, its regression coverage, compilation, and review of generated paths and RAM implications.
+`victory-policy.ts` and `parallel-policy.ts` are the first gameplay policies migrated. The victory policy keeps the same node exclusions, joined-faction requirement, and Red Pill gate. Parallel progression keeps the same victory-first, shortest-reputation-gap, and input-order priority; company continuation and safe interruption rules are unchanged. Generated JavaScript retains the same runtime conditions and APIs; no live RAM comparison has been made. Each additional migrated module still needs output comparisons, its regression coverage, compilation, and review of generated paths and RAM implications.
 
 ## How to continue
 
