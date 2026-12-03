@@ -2093,8 +2093,22 @@ export async function main(ns) {
             if(reset?.currentNode===3&&!sleeveGoal){
                 const p=ns.getPlayer();
                 if(bn3InstalledCount>=(bitNodeMults?.DaedalusAugsRequirement??30)&&!p.factions.includes("Daedalus")&&p.skills.hacking<2500){
-                    hybridAllocation.desired=Math.min(hybridAllocation.desired,.25);
-                    hybridAllocation.fraction=Math.min(hybridAllocation.fraction,.25);
+                    const measured=readFresh(infrastructureSnapshotFile);
+                    const xpRate=Number(measured?.xpRate)||0;
+                    const moneyRate=Math.max(0,Number(measured?.conservativeIncomeRate)||0);
+                    const effectiveMult=p.mults.hacking*bitNodeMults.HackingLevelMultiplier;
+                    const targetXp=effectiveMult>0?Math.exp((2500/effectiveMult+200)/32)-534.6:Infinity;
+                    const skillSeconds=xpRate>0?Math.max(0,targetXp-p.exp.hacking)/xpRate:Infinity;
+                    const cashRemaining=Math.max(0,100e9-hybridAllocation.wealth);
+                    const cashSeconds=moneyRate>0?cashRemaining/moneyRate:Infinity;
+                    // A demonstrated productive money lane can regain capacity if cash
+                    // would otherwise arrive after the skill gate. Never base this on
+                    // gross stock liquidation receipts or a single large batch.
+                    const cap=moneyRate>=1e6&&cashRemaining>0&&cashSeconds>skillSeconds?.5:.25;
+                    hybridAllocation.desired=Math.min(hybridAllocation.desired,cap);
+                    hybridAllocation.fraction=Math.min(hybridAllocation.fraction,cap);
+                    hybridAllocation.bn3={cap,moneyRate,xpRate,skillSeconds:Number.isFinite(skillSeconds)?skillSeconds:null,
+                        cashSeconds:Number.isFinite(cashSeconds)?cashSeconds:null};
                 }
             }
             hybridSampleAt=now;
