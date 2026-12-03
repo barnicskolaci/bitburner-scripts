@@ -76,7 +76,7 @@ export async function main(ns) {
             await ns.sleep(100);
         }
     }
-    if(options['roi-gate']&&ns.getServerMaxRam("home")>=8192&&
+    if(options['roi-gate']&&(ns.getResetInfo().currentNode===3||ns.getServerMaxRam("home")>=8192)&&
         await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction:0}))return;
     // Quickly buy as many upgrades as we can within the budget
     do {
@@ -138,8 +138,11 @@ export async function main(ns) {
                     const cost=ns.singularity.getUpgradeHomeRamCost(),cash=ns.getServerMoneyAvailable("home");
                     return cost>0&&cost<=ns.args[0]&&cost<cash*ns.args[1]&&cash-cost>=ns.args[2]&&ns.singularity.upgradeHomeRam();
                 })()`,"/Temp/home-ram-cash-purchase.txt",[cost,cashFraction,Math.max(0,roi.progressionReserve||0)]):
-                await getNsDataThroughFile(ns,`ns.singularity.upgradeHomeRam()`);
-            if(success&&locked&&currentRam>=8192)await markInfrastructurePurchase(ns,"home",cost,roi);
+                await getNsDataThroughFile(ns,`(() => {
+                    const cost=ns.singularity.getUpgradeHomeRamCost(),cash=ns.getServerMoneyAvailable("home");
+                    return ns.getServerMaxRam("home")===ns.args[0]&&cost>0&&cost<=ns.args[1]&&cash-cost>=ns.args[2]&&ns.singularity.upgradeHomeRam();
+                })()`,"/Temp/home-ram-roi-purchase.txt",[currentRam,cost,Math.max(0,roi?.progressionReserve??reserve)]);
+            if(success&&locked)await markInfrastructurePurchase(ns,"home",cost,roi);
         }finally{if(locked)releaseInfrastructurePurchase(ns);}
         if(!success)return log(ns,`ERROR: Failed to upgrade ${upgradeDesc} thinking we could afford it `+
             `(cash: ${formatMoney(money)} budget: ${formatMoney(spendable)})`,true,'error');
@@ -156,7 +159,7 @@ export async function main(ns) {
             log(ns, `WARNING: Expected to upgrade ${upgradeDesc}, but new home ram is ${newMaxRam}`, true, 'warning');
         // Only loop again if we successfully upgraded home ram, to see if we can upgrade further
         spendable -= cost;
-        if (options['roi-gate'] && currentRam >= 8192 && roi?.reason!=="cash-fraction-purchase") return; // Observe one expansion at a time.
+        if (options['roi-gate'] && (currentRam >= 8192||roi?.reason==="red-pill-home-eta-improved") && roi?.reason!=="cash-fraction-purchase") return; // Observe one expansion at a time.
         await ns.sleep(100); // On the off-chance we have an infinite loop bug, this makes us killable.
     } while (spendable > 0 || cashFraction>0)
 }
