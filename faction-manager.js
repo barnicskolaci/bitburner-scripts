@@ -1435,7 +1435,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         const targetRate = target ? 1000 * Number(target.remainingRep) / Number(target.etaMs) : 0;
         const observedRate = favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000
             ? favorObservation.repRate : 0;
-        const repRate = Math.max(0, targetRate || 0, observedRate || 0);
+        // A short probe can capture multiple simulation ticks after a stall.
+        // Prefer sustained wall-clock throughput, not the optimistic probe maximum.
+        const observedFresh = Number.isFinite(favorObservation?.repRate) &&
+            favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000;
+        const repRate = Math.max(0, observedFresh ? observedRate : targetRate || 0);
         const rejoinMs = favorObservation?.joinedAt == null ? null :
             Math.max(60000, favorObservation.joinedAt - resetInfo.lastAugReset);
         const netMoneyRate = favorObservation?.netMoneyRate ?? null;
@@ -1447,7 +1451,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         });
         benchmarkPurchase(ns, "favor_reset_evaluation", {
             faction: "Daedalus", rep: daedalus.reputation, favor: daedalus.favor,
-            threshold, targetRep: trp.reputation, repRate, observedRate, targetRate,
+            threshold, targetRep: trp.reputation, repRate, observedRate, targetRate, rateSource:observedFresh?"observed":"target",
             rejoinMs, netMoneyRate, donationMultiplier, ...plan
         });
         if (plan.decision === "reset") {
