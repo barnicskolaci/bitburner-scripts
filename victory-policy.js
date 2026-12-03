@@ -40,14 +40,37 @@ export function bn3ProgressionGain(stats){
     }
     return Math.exp(log);
 }
-export function bn3ResetValue({gain,ageMs,wealth,cost,hacking,queued}){
-    if(hacking>=2500||wealth>=85e9&&hacking>=2000)return {allow:false,reason:"protect Daedalus cash and hacking gate"};
-    if(queued>0&&ageMs>=3600000&&cost===0)return {allow:true,reason:"already purchased batch; avoid stranding queued augs"};
-    if(ageMs<1800000||gain<1.04)return {allow:false,reason:"insufficient progression gain or cycle age"};
-    const recoveryMs=Math.min(1200000,Math.max(300000,ageMs/8));
-    const breakEvenMs=recoveryMs/(gain-1);
-    const cashLimit=Math.min(wealth*.25,Math.max(0,wealth-5e9));
-    return {allow:cost<=cashLimit&&breakEvenMs<=5400000,reason:cost>cashLimit?"protect cash accumulation":"weighted gain / recovery break-even",gain,breakEvenMs,cashLimit};
+export function bn3RequiredXp(level,mult){
+    return Number.isFinite(mult)&&mult>0?Math.max(0,Math.exp((level/mult+200)/32)-534.6):Infinity;
+}
+// Compare both routes from the actual XP curve, not a generic weighted ROI.
+// Cash does not survive installation; casino bootstrap and subsequent income
+// are separate from current liquid wealth. Rates are projections, not guarantees.
+export function bn3ResetValue({ageMs,wealth,cost,hacking,queued,xp,mult,xpRate,levelGain=1,expGain=1,
+    moneyRate,skillReady=false,joined=false,target=2500}){
+    const cashLimit=bn3AugmentationBudget(wealth);
+    const result={allow:false,cashLimit,levelGain,expGain,xpRate,moneyRate};
+    if(joined||skillReady||hacking>=target)return {...result,reason:"protect Daedalus invitation / Red Pill"};
+    if(!(levelGain>1||expGain>1))return {...result,reason:"no hacking level or XP gain"};
+    if(ageMs<900000)return {...result,reason:"allow measured post-reset recovery"};
+    if(cost>cashLimit)return {...result,reason:"batch exceeds spending ceiling"};
+    if(![xp,mult,xpRate].every(Number.isFinite)||mult<=0||xpRate<=0)return {...result,reason:"waiting for fresh measured hacking XP"};
+    const currentXp=bn3RequiredXp(target,mult),nextXp=bn3RequiredXp(target,mult*levelGain);
+    // Assume only half the measured late-cycle rate is recoverable on average,
+    // until we obtain real post-install recovery measurements.
+    const afterRate=xpRate*.5*expGain;
+    const currentSkillMs=1000*Math.max(0,currentXp-xp)/xpRate;
+    const nextSkillMs=1200000+1000*nextXp/afterRate;
+    const rate=Number.isFinite(moneyRate)&&moneyRate>0?moneyRate:0;
+    const nowCashMs=wealth>=100e9?0:rate?1000*(100e9-wealth)/rate:Infinity;
+    const afterCashMs=rate?1200000+1000*90e9/rate:Infinity;
+    const currentMs=Math.max(currentSkillMs,nowCashMs),afterMs=Math.max(nextSkillMs,afterCashMs);
+    // Even when the full gate is very distant, install meaningful multipliers
+    // if they also recover current progress reasonably soon.
+    const recoveryMs=1200000+1000*bn3RequiredXp(hacking,mult*levelGain)/afterRate;
+    const allow=Number.isFinite(afterMs)&&afterMs<currentMs*.8&&recoveryMs<6*3600000;
+    return {...result,allow,currentSkillMs,nextSkillMs,currentMs,afterMs,recoveryMs,
+        reason:allow?"hacking ETA improves after reset":"reset does not yet improve measured victory ETA"};
 }
 export function bn3EarlyIpo({round,profit,funds,reserve,offerFunds,ownership,stableMs,backlog}){
     const dividendPerSec=profit*.1*ownership; // pre-tax estimate; actual payout is lower with tribute.
@@ -61,7 +84,7 @@ export function bn3AugmentationBudget(wealth){
 }
 export function bn3GangBudget(sources,cash){
     if(!sources||typeof sources!=="object"||!Number.isFinite(cash))return 0;
-    const income=Object.values(sources).reduce((sum,n)=>sum+(Number.isFinite(n)&&n>0?n:0),0);
+    const income=Object.entries(sources).reduce((sum,[k,n])=>sum+(k!=="total"&&Number.isFinite(n)&&n>0?n:0),0);
     const spent=Math.max(0,-(Number(sources.gang_expenses)||0));
-    return Math.max(0,Math.min(cash*.05,Math.max(income*.02,cash*.01)-spent));
+    return Math.max(0,Math.min(cash*.01,income*.005-spent));
 }
