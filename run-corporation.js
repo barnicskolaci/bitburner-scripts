@@ -13,7 +13,7 @@ export async function main(ns) {
     const options = ns.flags(argsSchema);
     disableLogs(ns, ['getServerMaxRam', 'getServerUsedRam', 'scp', 'write', 'read', 'sleep', 'ps']);
 	const scriptName = 'corporation.js';
-	const scriptDependencies = ['helpers.js', 'corporation-options.js'];
+	const scriptDependencies = ['helpers.js', 'corporation-options.js', 'victory-policy.js'];
     const scriptSize = ns.getScriptRam(scriptName, 'home');
     const missing = [scriptName, ...scriptDependencies].filter(file => !ns.fileExists(file, "home"));
     if (missing.length || !Number.isFinite(scriptSize) || scriptSize <= 0) {
