@@ -5,6 +5,7 @@
  */
 
 import { argsSchema } from './corporation-options.js';
+import { bn3EarlyIpo } from './victory-policy.js';
 import { formatMoney, formatNumberShort, getActiveSourceFiles, getStocksValue, getFilePath, getNsDataThroughFile } from './helpers.js';
 
 // Formatting for money and big numbers.
@@ -712,11 +713,16 @@ async function tryRaiseCapital(ns) {
         offer = ns.corporation.getInvestmentOffer();
         const profit=myCorporation.revenue-myCorporation.expenses;
         profitableSince=profit>0?(profitableSince||Date.now()):0;
-        const reserve=options['reserve-amount']+extraReserve+estimateDevelopmentFundingNeed(ns);
-        const ownership=myCorporation.numShares/myCorporation.totalShares;
-        const earlyIpo=currentNode===3&&offer.round>=3&&offer.round<=4&&profitableSince>0&&Date.now()-profitableSince>=300000&&
-            !corporationHasDevelopmentBacklog(ns)&&myCorporation.funds>=reserve+10e9&&myCorporation.funds>=reserve+offer.funds&&
-            profit*.1*ownership>=25e6&&offer.funds<=profit*1800;
+        let earlyIpo=false;
+        if(currentNode===3&&offer.round>=3&&offer.round<=4&&profit>0&&Date.now()-profitableSince>=300000){
+            try{
+                const reserve=options['reserve-amount']+extraReserve+estimateDevelopmentFundingNeed(ns);
+                const ownership=Math.max(0,myCorporation.numShares-options['issue-shares'])/myCorporation.totalShares;
+                const decision=bn3EarlyIpo({round:offer.round,profit,funds:myCorporation.funds,reserve,offerFunds:offer.funds,
+                    ownership,stableMs:Date.now()-profitableSince,backlog:corporationHasDevelopmentBacklog(ns)});
+                earlyIpo=decision.ready;
+            }catch{} // Missing development data must not interrupt the existing funding route.
+        }
         if (options['can-go-public'] && !options.mock && (offer.round > 4||earlyIpo)) {
             // Looks like we're out of private funding. Time to go public.
             log(ns, `SUCCESS: ${earlyIpo?'Profitable and funded BN3 corporation; remaining private offer is small relative to earnings.':'Private funding complete.'} Time to IPO. Issuing ${options['issue-shares']} shares.`);
