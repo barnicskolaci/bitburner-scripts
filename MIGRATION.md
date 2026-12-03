@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 59 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 60 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -88,6 +88,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `darknet-migration.ts` | Complete | Strict typecheck/build passed; six checks cover origin/current-host filtering, online/stationary admission, API compatibility fallback, logging, and retry interval against original and generated JavaScript |
 | `darknet-stock.ts` | Complete | Strict typecheck/build passed; five checks cover explicit symbol rotation, ranked holding selection, remote status publication, and promotion/write errors against original and generated JavaScript |
 | `darknet-worker.ts` | Complete | Strict typecheck/build passed; existing 26-case solver self-test passed on baseline and generated JavaScript; all 59 regression suites and build/runner checks passed |
+| `worker.ts` | Complete | Strict typecheck/build passed; two checks cover blocked-RAM recovery, cache opening order, and phishing loop entry against baseline and generated JavaScript; all 60 regression suites and build/runner checks passed |
 
 ## Remaining modules
 
