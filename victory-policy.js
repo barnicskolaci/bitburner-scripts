@@ -88,3 +88,22 @@ export function bn3GangBudget(sources,cash){
     const spent=Math.max(0,-(Number(sources.gang_expenses)||0));
     return Math.max(0,Math.min(cash*.01,income*.005-spent));
 }
+
+
+/** After the Pill, compare hacking XP to the actual World Daemon requirement.
+ * The Pill survives a reset; no new Daedalus cash/invitation gate is required.
+ * Recovery discount is a conservative projection until live post-install rates are known. */
+export function worldDaemonResetValue({target,hacking,xp,mult,xpRate,ageMs,levelGain=1,expGain=1}){
+    const out={allow:false,target,hacking,xp,mult,xpRate,levelGain,expGain};
+    if(![target,hacking,xp,mult,xpRate,ageMs,levelGain,expGain].every(Number.isFinite)||
+        !(target>hacking&&mult>0&&xpRate>0&&xp>=0&&levelGain>=1&&expGain>=1))
+        return {...out,reason:"no-live-world-daemon-estimate"};
+    const currentSeconds=Math.max(0,bn3RequiredXp(target,mult)-xp)/xpRate;
+    if(ageMs<900000)return {...out,currentSeconds,reason:"observe-post-install-recovery"};
+    if(!(levelGain>1||expGain>1))return {...out,currentSeconds,reason:"no-hacking-multiplier-gain"};
+    const resetSeconds=1200+bn3RequiredXp(target,mult*levelGain)/(xpRate*.5*expGain);
+    // Do not restart a cycle that's already nearly finished. A useful multiplier
+    // must beat the current route even with a substantial recovery discount.
+    const allow=Number.isFinite(resetSeconds)&&resetSeconds<currentSeconds*.8;
+    return {...out,allow,currentSeconds,resetSeconds,reason:allow?"world-daemon-eta-improved":"keep-current-world-daemon-cycle"};
+}
