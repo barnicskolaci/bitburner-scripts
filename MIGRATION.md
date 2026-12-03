@@ -35,19 +35,20 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
 | `parallel-policy.ts` | Complete | Strict typecheck/build passed; 19 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
 | `early-cycle-policy.ts` | Complete | Strict typecheck/build passed; all 18 existing tier and grace-window tests passed; full regression suite passed |
+| `daedalus-eligibility-policy.ts` | Complete | Strict typecheck/build passed; all 27 eligibility, count-crossing, and XP-hold cases passed; full regression suite passed |
 
 ## Remaining modules
 
 | Phase | Modules |
 | --- | --- |
-| 1: shared policies and telemetry | `benchmark-policy.js`, `company-policy.js`, `company-reset-policy.js`, `daedalus-eligibility-policy.js`, `favor-policy.js`, `infiltration-reward-policy.js`, `infrastructure-policy.js`, `neuroflux-policy.js`, `progression-investment-policy.js`, `soa-policy.js`, `soa-surplus.js`, `stock-influence-policy.js`, `ui-idle.js`, and telemetry types |
+| 1: shared policies and telemetry | `benchmark-policy.js`, `company-policy.js`, `company-reset-policy.js`, `favor-policy.js`, `infiltration-reward-policy.js`, `infrastructure-policy.js`, `neuroflux-policy.js`, `progression-investment-policy.js`, `soa-policy.js`, `soa-surplus.js`, `stock-influence-policy.js`, `ui-idle.js`, and telemetry types |
 | 2: economic and infrastructure managers | Cloud servers, Hacknet, home RAM/CPU, stocks, and their utilities |
 | 3: UI and supporting automation | Overview/HUD, task popup, infiltration, Darknet helpers, and support scripts |
 | 4: progression managers | Factions/work, augmentation purchase/install, donations, companies, and resets |
 | 5: central orchestration | `autopilot.js`, `daemon.js`, launchers, and helpers |
 | 6: scheduler and remaining scripts | `hack.js`, remote workers, timing-sensitive and remaining active scripts |
 
-`victory-policy.ts`, `parallel-policy.ts`, and `early-cycle-policy.ts` are the first gameplay policies migrated. The victory policy keeps the same node exclusions, joined-faction requirement, and Red Pill gate. Parallel progression keeps the same victory-first, shortest-reputation-gap, and input-order priority; company continuation and safe interruption rules are unchanged. Early-cycle installation keeps the same 10/20/35 minute tiers, pending augmentation floors, and near-target grace behavior. Generated JavaScript retains the same runtime conditions and APIs; no live RAM comparison has been made. Each additional migrated module still needs output comparisons, its regression coverage, compilation, and review of generated paths and RAM implications.
+`victory-policy.ts`, `parallel-policy.ts`, `early-cycle-policy.ts`, and `daedalus-eligibility-policy.ts` are the first gameplay policies migrated. The victory policy keeps the same node exclusions, joined-faction requirement, and Red Pill gate. Parallel progression keeps the same victory-first, shortest-reputation-gap, and input-order priority; company continuation and safe interruption rules are unchanged. Early-cycle installation keeps the same 10/20/35 minute tiers, pending augmentation floors, and near-target grace behavior. Daedalus eligibility keeps its augmentation count, skill, cash, stock-worth, and one-time XP-hold decisions. Generated JavaScript retains the same runtime conditions and APIs; no live RAM comparison has been made. Each additional migrated module still needs output comparisons, its regression coverage, compilation, and review of generated paths and RAM implications.
 
 ## How to continue
 
