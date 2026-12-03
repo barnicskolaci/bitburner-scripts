@@ -355,6 +355,14 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
             '/Temp/home-core-upgrade-quote-v1.txt');
         const [cores,cost]=current;
         const evaluate=()=>{
+            if(!resetMode&&!cashOnly){
+                const last=readJson(ns,infrastructurePurchaseFile),t=Date.now();
+                if(last?.nodeStart===reset.lastNodeReset&&last?.augStart===reset.lastAugReset&&
+                    (last.ts>=(s?.ts??0)||t-last.ts<120000))
+                    return {allow:false,reason:"observing-previous-upgrade",cores,cost};
+                if(s&&s.homeRam!==ns.getServerMaxRam("home"))
+                    return {allow:false,reason:"capacity-changed",cores,cost};
+            }
             if(!resetMode&&cores<8){
                 const t=Date.now(),install=readJson(ns,"/Temp/faction-manager-install-state.txt"),intent=readJson(ns,"reset-intent.txt");
                 if(!(install?.lastAugReset===reset.lastAugReset&&install.installCountdown>t)&&
