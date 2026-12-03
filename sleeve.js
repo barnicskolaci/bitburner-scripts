@@ -1,3 +1,4 @@
+import { writeBenchmark } from './benchmark-policy.js';
 import { log, getConfiguration, instanceCount, disableLogs, getActiveSourceFiles, getNsDataThroughFile, runCommand, formatMoney, formatDuration, tryGetBitNodeMultipliers } from './helpers.js'
 
 const argsSchema = [
@@ -28,6 +29,7 @@ const argsSchema = [
 ];
 
 const interval = 1000; // Update (tick) this often to check on sleeves and recompute their ideal task
+let lastSleeveBenchmark=0;
 const rerollTime = 61000; // How often we re-roll for each sleeve's chance to be randomly placed on shock recovery
 const statusUpdateInterval = 10 * 60 * 1000; // Log sleeve status this often, even if their task hasn't changed
 const trainingReserveFile = '/Temp/sleeves-training-reserve.txt';
@@ -285,6 +287,10 @@ async function mainLoop(ns) {
             followPlayerSleeve ??= i; // Skips assignment if previously assigned
     followPlayerSleeve ??= 0; // If all have shock, use the first sleeve
 
+    if(resetInfo.currentNode===3&&Date.now()-(lastSleeveBenchmark||0)>=60000){
+        lastSleeveBenchmark=Date.now();
+        writeBenchmark(ns,{event:"sleeve_progress",sleeves:sleeveInfo.map((s,i)=>({i,shock:s.shock,sync:s.sync,skills:s.skills,task:task[i]}))},"sleeve",resetInfo);
+    }
     for (let i = 0; i < numSleeves; i++) {
         let sleeve = sleeveInfo[i]; // For convenience, merge all sleeve stats/info into one object
         // Manage sleeve augmentations (if available)
@@ -327,6 +333,9 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
     if (sleeve.sync < 100)
         return ["synchronize", `ns.sleeve.setToSynchronize(ns.args[0])`, [i], `syncing... ${sleeve.sync.toFixed(2)}%`];
     // Opt to do shock recovery if above the --min-shock-recovery threshold
+    if(resetInfo.currentNode===3&&playerInGang&&sleeve.shock>0&&
+        !(playerInfo.factions.includes("Daedalus")&&i===followPlayerSleeve&&sleeve.shock<20))
+        return shockRecoveryTask(sleeve,i,"BN3: permanent shock recovery before optional company work");
     if (sleeve.shock > options['min-shock-recovery'])
         return shockRecoveryTask(sleeve, i, `shock is above ${options['min-shock-recovery'].toFixed(0)}% (--min-shock-recovery)`);
     // To time-balance between being useful and recovering from shock more quickly - sleeves have a random chance to be put
@@ -419,7 +428,7 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
             `helping earn rep with faction ${faction} by doing ${work} work.`
         ];
     } // Same as above if player is currently working for a megacorp
-    if (i == followPlayerSleeve && playerWorkInfo.type == "COMPANY") {
+    if (i == followPlayerSleeve && playerWorkInfo.type == "COMPANY" && !(resetInfo.currentNode===3&&playerInGang)) {
         const companyName = playerWorkInfo.companyName;
         return [
             `work for company '${companyName}'`,
