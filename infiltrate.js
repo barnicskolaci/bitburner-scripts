@@ -1,4 +1,5 @@
 import { wireCutsFromLabels } from './soa-policy.js';
+import { pauseForInspection, resumeAfterInspection } from './infiltration-reward-policy.js';
 // INFILTRATION-PERFORMANCE-V3
 // This script is awesome and will autocomplete the infiltrate tasks in BitBurner.
 // This was copied from https://github.com/5p0ng3b0b/bitburner-scripts/blob/main/autoinfiltrate.js and modified.
@@ -473,6 +474,8 @@ export async function main(ns) {
 	const args = ns.flags([
 		["start", false],
 		["stop", false],
+		["internal-stop", false],
+		["resume", false],
 		["status", false],
 		["quiet", false],
 		["debug", false],
@@ -501,8 +504,10 @@ export async function main(ns) {
 	stopAutomation(print);
 
 	if (args.stop) {
+        if (!args['internal-stop']) pauseForInspection();
 		return;
 	}
+    if(args.resume || args.start) resumeAfterInspection();
 
 	print(
 		"Automated infiltration is enabled...\nWhen you visit the infiltration screen of any company, all tasks are completed automatically."
