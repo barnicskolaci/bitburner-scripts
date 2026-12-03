@@ -1,68 +1,64 @@
-import { log, getConfiguration, getNsDataThroughFile } from './helpers.js'
-
+import { log, getConfiguration, getNsDataThroughFile } from './helpers.js';
 const argsSchema = [
     ['clear', false], // If set to true, will clear whatever layout is already there and create a new one
     ['force-width', null], // Force the layout less than or equal to the specified width
     ['force-height', null], // Force the layout less than or equal to the specified height
 ];
-export function autocomplete(data, args) {
+export function autocomplete(data, _args) {
     data.flags(argsSchema);
     return [];
 }
-
 /** @param {NS} ns */
 export async function main(ns) {
     const options = getConfiguration(ns, argsSchema);
-    if (!options) return;
-
+    if (!options)
+        return;
     // Check if stanek was previously placed
     if (!options['clear']) {
         const fragments = await getNsDataThroughFile(ns, 'ns.stanek.activeFragments()');
         if (fragments.length > 0)
             return log(ns, `WARNING: Nothing to do, you've already populated Stanek's Gift. Exiting...`, true);
     }
-
     // Find the saved layout that best matches
     const height = options['force-height'] || await getNsDataThroughFile(ns, 'ns.stanek.giftHeight()');
     const width = options['force-width'] || await getNsDataThroughFile(ns, 'ns.stanek.giftWidth()');
     const usableLayouts = layouts.filter(l => l.height <= height && l.width <= width);
     const bestLayout = usableLayouts.sort((l1, l2) => // Use the layout with the least amount of unused rows/columns
-        (height - l1.height + width - l1.width) - (height - l2.height + width - l2.width))[0];
+     (height - l1.height + width - l1.width) - (height - l2.height + width - l2.width))[0];
+    if (!bestLayout)
+        throw new Error(`No Stanek layout fits the selected grid dimensions (${height}x${width}).`);
     log(ns, `Best layout found for current Stanek grid dimentions (height: ${height} width: ${width}) ` +
         `has height: ${bestLayout.height} width: ${bestLayout.width} fragments: ${bestLayout.fragments.length}`);
-
     // Clear any prior layout if enabled
     if (options['clear']) {
         await getNsDataThroughFile(ns, 'ns.stanek.clearGift() || true', '/Temp/stanek-clearGift.txt');
         log(ns, 'Cleared any existing stanek layout.');
     }
-
     // If we're in a bladeburner BN, and there's no bladeburner piece in our selected layout (id=30),
     // replace the identically shaped hacking multi piece  with this one.
     const has0butNot30 = bestLayout.fragments.some(p => p.id == 0) && !bestLayout.fragments.some(p => p.id == 30);
     if (has0butNot30) {
-        const bitnodeN = (await getNsDataThroughFile(ns, 'ns.getResetInfo()')).currentNode;;
+        const bitnodeN = (await getNsDataThroughFile(ns, 'ns.getResetInfo()')).currentNode;
+        ;
         if (bitnodeN == 6 || bitnodeN == 7) {
             log(ns, `We're in a bladeburner node, replacing a hack piece with the bladeburner piece.`);
-            bestLayout.fragments.find(p => p.id == 0).id = 30;
+            const hackingFragment = bestLayout.fragments.find(p => p.id == 0);
+            if (hackingFragment)
+                hackingFragment.id = 30;
         }
     }
-
     // Place the layout
     log(ns, `Placing ${bestLayout.fragments.length} fragments:\n` + JSON.stringify(bestLayout.fragments));
-    const result = await getNsDataThroughFile(ns,
-        'JSON.parse(ns.args[0]).reduce((t, f) => ns.stanek.placeFragment(f.x, f.y, f.rotation, f.id) && t, true)',
-        '/Temp/stanek-placeFragments.txt', [JSON.stringify(bestLayout.fragments)]);
+    const result = await getNsDataThroughFile(ns, 'JSON.parse(ns.args[0]).reduce((t, f) => ns.stanek.placeFragment(f.x, f.y, f.rotation, f.id) && t, true)', '/Temp/stanek-placeFragments.txt', [JSON.stringify(bestLayout.fragments)]);
     if (result)
         log(ns, `SUCCESS: Placed ${bestLayout.fragments.length} Stanek fragments.`, true, 'success');
     else
         log(ns, `ERROR: Failed to place one or more fragments. The layout may be invalid.`, true, 'error');
 }
-
 // DISCLAIMER: These layouts are mostly hack focused, but bring in additional important stats as there is room
-const layouts = [ // NOTE: Width appears to be always the same as, or one more than height.
+const layouts = [
     {
-        "height": 2, "width": 3, "fragments": [ // BN 13.1 is this small
+        "height": 2, "width": 3, "fragments": [
             { "id": 0, "x": 0, "y": 0, "rotation": 0 } // Hacking Mult
         ]
     }, {
@@ -71,12 +67,12 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 25, "x": 1, "y": 0, "rotation": 3 }, // Reputation
         ]
     }, {
-        "height": 3, "width": 4, "fragments": [ // Note: Possible to fit 3 fragments, see "alternative layouts" below
+        "height": 3, "width": 4, "fragments": [
             { "id": 0, "x": 0, "y": 0, "rotation": 1 }, // Hacking Mult
             { "id": 1, "x": 2, "y": 0, "rotation": 1 } // Hacking Mult
         ]
     }, {
-        "height": 4, "width": 4, "fragments": [ // Note: Possible to fit 4 fragments, but have to sacrifice a hacking mult piece
+        "height": 4, "width": 4, "fragments": [
             { "id": 0, "x": 0, "y": 0, "rotation": 0 }, // Hacking Mult
             { "id": 1, "x": 0, "y": 2, "rotation": 0 }, // Hacking Mult
             { "id": 25, "x": 2, "y": 0, "rotation": 3 } // Reputation
@@ -119,7 +115,7 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 103, "x": 0, "y": 4, "rotation": 2 }, // Booster
             { "id": 104, "x": 2, "y": 0, "rotation": 1 } // Booster *new*
         ]
-    }, { // Special thanks to @Ansopedi (a.k.a. Zoëkeeper) for solving for this layout
+    }, {
         "height": 6, "width": 7, "fragments": [
             { "id": 0, "x": 3, "y": 2, "rotation": 1 }, // Hacking Mult
             { "id": 1, "x": 1, "y": 3, "rotation": 0 }, // Hacking Mult
@@ -132,7 +128,7 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 101, "x": 2, "y": 4, "rotation": 2 }, // Booster
             { "id": 102, "x": 1, "y": 1, "rotation": 0 }, // Booster
         ]
-    }, { // Note: Late BN12, as Stanek gets bigger, Bladeburner also becomes a faster win condition, so we start adding those stats
+    }, {
         "height": 7, "width": 7, "fragments": [
             { "id": 0, "x": 1, "y": 5, "rotation": 2 }, // Hacking Mult
             { "id": 1, "x": 3, "y": 3, "rotation": 0 }, // Hacking Mult
@@ -162,9 +158,9 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 103, "x": 4, "y": 3, "rotation": 0 }, // Booster
             { "id": 105, "x": 1, "y": 2, "rotation": 0 }, // Booster
         ]
-    }, { // Adds Charisma, which even a small boost makes a huge difference (hours) in grinding company rep
+    }, {
         // TODO: Consider adding charisma boosts a little earlier on in the prior 2 layouts.
-        "height": 8, "width": 8, "fragments": [ // ~BN 12.50
+        "height": 8, "width": 8, "fragments": [
             { "id": 0, "x": 3, "y": 0, "rotation": 0 }, // Hacking Mult
             { "id": 1, "x": 2, "y": 2, "rotation": 1 }, // Hacking Mult
             { "id": 5, "x": 0, "y": 0, "rotation": 3 }, // Hacking Speed
@@ -181,7 +177,7 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 105, "x": 4, "y": 2, "rotation": 1 }, // Booster
             { "id": 106, "x": 1, "y": 0, "rotation": 1 }, // Booster *new* (Thanks @aeroleo)
         ]
-    }, { // Took a minute and found a way to cram Defense and Strength in
+    }, {
         "height": 8, "width": 9, "fragments": [
             { "id": 0, "x": 4, "y": 1, "rotation": 0 }, // Hacking Mult
             { "id": 1, "x": 4, "y": 4, "rotation": 0 }, // Hacking Mult
@@ -200,7 +196,7 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 101, "x": 6, "y": 2, "rotation": 1 }, // Booster
             { "id": 105, "x": 1, "y": 2, "rotation": 0 } // Booster
         ]
-    }, { // Ample Space ~ BN 12.85 to get more boosts on all stats
+    }, {
         "height": 9, "width": 9, "fragments": [
             { "id": 0, "x": 4, "y": 1, "rotation": 0 }, // Hacking Mult
             { "id": 1, "x": 4, "y": 4, "rotation": 0 }, // Hacking Mult
@@ -222,9 +218,7 @@ const layouts = [ // NOTE: Width appears to be always the same as, or one more t
             { "id": 105, "x": 6, "y": 0, "rotation": 0 } // Booster *new*
         ]
     }
-
 ];
-
 // Not used for anything, but captures our rough priorities when designing the above layouts
 const priorities = [
     { id: 25, weight: 13.0 }, /* Faction Rep */
@@ -245,8 +239,7 @@ const priorities = [
     { id: 10, weight: 0.97 }, /* Str */
     { id: 12, weight: 0.96 }, /* Def */
     { id: 28, weight: 0.95 }, /* Work Money */
-]
-
+];
 // Not used, but these alternative layouts favour fitting more stat pieces vs. boosting most important stats, use if you please
 const alternativeLayouts = [
     {
@@ -274,4 +267,4 @@ const alternativeLayouts = [
             { "id": 25, "x": 3, "y": 4, "rotation": 0 }, // Reputation
         ]
     }
-]
+];
