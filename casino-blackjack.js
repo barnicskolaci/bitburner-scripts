@@ -2,7 +2,7 @@ import {
     log, getConfiguration, getFilePath, waitForProcessToComplete,
     runCommand, getNsDataThroughFile, formatMoney, getErrorInfo, tail
 } from './helpers.js'
-import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation } from './casino-lib.js'
+import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap } from './casino-lib.js'
 
 const CASINO_EARNINGS_LIMIT = 10e9;
 const BLACKJACK_MAX_PROFIT_PAYOUT = 2;
@@ -16,6 +16,7 @@ const argsSchema = [
     ['use-basic-strategy', false], // Set to true to use the basic strategy (Stay on 17+)
     ['enable-logging', false], // Set to true to pop up a tail window and generate logs.
     ['disable-gym-training', false],
+    ['disable-darknet', false],
     ['kill-all-scripts', false], // Set to true to kill all running scripts before running.
     ['no-deleting-remote-files', false], // By default, if --kill-all-scripts, we will also remove remote files to speed up save/reload
     ['on-completion-script', null], // Spawn this script when max-charges is reached
@@ -194,6 +195,8 @@ export async function main(ns) {
 
         gym = createCasinoGymRotation(ns, !options['disable-gym-training']);
         await gym.sync();
+        const darknet=createCasinoDarknetBootstrap(ns,!options['disable-darknet']);
+        await darknet();
         // Step 3: Save the game state now that this script is running, so that future reloads start this script back up immediately.
         await saveGame();
 
@@ -209,6 +212,7 @@ export async function main(ns) {
                 if (maxSafeBet <= 0)
                     return await onCompletion(true);
                 await gym.sync();
+                await darknet();
                 const bet = Math.min(1E8, maxSafeBet, ns.getPlayer().money * 0.9 /* Avoid timing issues with other scripts spending money */);
                 if (bet < 0) return await reload(); // If somehow we have no money, we can't continue
                 await setText(inputWager, `${bet}`); // Set our bet amount
