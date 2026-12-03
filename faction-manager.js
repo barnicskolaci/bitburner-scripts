@@ -11,11 +11,11 @@ import {
     getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
     formatDuration, getErrorInfo, devConsole
 } from './helpers.js'
-import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget, worldDaemonResetValue } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureSnapshotFile, infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
-import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
+import { evaluateNeuroFluxReset, quoteNeuroFluxLevels, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 
 const factionManagerVersion = "2026-12-02-graft-victory.1";
 
@@ -170,6 +170,9 @@ function isBn3DaedalusBatchTarget(aug) {
 }
 
 function isPurchaseTargetAug(aug) {
+    if(options?.['manage-installs']&&usesDaedalusVictoryPriority(bitNode)&&installedAugmentations.includes(augTRP)&&
+        !['cashroot-only','soa-only','any'].includes(options['purchase-mode']))
+        return !!aug&&(aug.name===strNF||Number(aug.stats?.hacking??1)>1||Number(aug.stats?.hacking_exp??1)>1);
     return aug?.desired || isBn3DaedalusBatchTarget(aug);
 }
 
@@ -1500,6 +1503,52 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         return { status: `Daedalus priority: continuing current reset (${plan.reason}).`+
             (soaBought? ` Purchased ${soaBought} surplus SoA augmentation(s); no extra reset.`:"") };
     }
+    // The Red Pill is not the finish line in nodes with a large daemon skill penalty.
+    // Replace generic augmentation-count resets with an actual hacking completion estimate.
+    if(usesDaedalusVictoryPriority(bitNode)&&installedAugmentations.includes(augTRP)&&
+        !['cashroot-only','soa-only','any'].includes(options['purchase-mode'])){
+        let target=0;
+        try{target=ns.getServerRequiredHackingLevel("w0r1d_d43m0n");}catch{}
+        let snap=null;try{snap=JSON.parse(ns.read(infrastructureSnapshotFile)||"null");}catch{}
+        const now=Date.now(),ageMs=now-resetInfo.lastAugReset;
+        const fresh=snap?.nodeStart===resetInfo.lastNodeReset&&snap?.augStart===resetInfo.lastAugReset&&
+            now>=snap.ts&&now-snap.ts<=180000;
+        const xpRate=fresh&&snap.xpRate>0?snap.xpRate:0;
+        const input={target,hacking:playerData.skills.hacking,xp:playerData.exp.hacking,
+            mult:playerData.mults.hacking*bitNodeMults.HackingLevelMultiplier,xpRate,ageMs};
+        const names=[...status.awaiting_install_augs,...status.affordable_augs];
+        const gain=(list,k)=>list.reduce((n,name)=>n*Number(augmentationData[name]?.stats?.[k]||1),1);
+        const uniquePlan=worldDaemonResetValue({...input,levelGain:gain(names,"hacking"),expGain:gain(names,"hacking_exp")});
+        const nf=augmentationData[strNF];
+        const quote=options['neuroflux-disabled']||explicitNoNeuroFlux||
+            options['omit-aug'].some(a=>a.replaceAll("_"," ")===strNF)?{levels:0,cost:0}:
+            quoteNeuroFluxLevels({budget:Math.max(0,playerData.money+stockValue-getReservedCash()),
+                price:nf?.price,repRequired:nf?.reputation,supplierRep:factionData[nf?.getFromJoined()]?.reputation,
+                queuePriceMultiplier:augCountMult});
+        const nfLevelGain=Number(nf?.stats?.hacking??1),nfExpGain=Number(nf?.stats?.hacking_exp??1);
+        const nfQueued=status.awaiting_install_count_nf||0;
+        const nfPlan=worldDaemonResetValue({...input,
+            levelGain:gain(status.awaiting_install_augs.filter(n=>n!==strNF),"hacking")*nfLevelGain**(quote.levels+nfQueued),
+            expGain:gain(status.awaiting_install_augs.filter(n=>n!==strNF),"hacking_exp")*nfExpGain**(quote.levels+nfQueued)});
+        const useNf=nfPlan.allow&&quote.levels>0&&(!uniquePlan.allow||nfPlan.resetSeconds<uniquePlan.resetSeconds);
+        const plan=useNf?nfPlan:uniquePlan;
+        benchmarkPurchase(ns,"world_daemon_reset_evaluation",{...plan,uniquePlan,nfPlan,nfQuote:quote,useNf,names});
+        state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);
+        if(!plan.allow)return {status:"[WORLD DAEMON] "+playerData.skills.hacking+"/"+target+
+            " hacking; "+plan.reason+(Number.isFinite(plan.currentSeconds)?"; direct XP ETA "+formatDuration(plan.currentSeconds*1000):"")};
+        const intent=readResetIntent(ns,resetInfo);
+        if(intent&&now-intent.requestedAt<Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1))))
+            return {status:"[WORLD DAEMON] Waiting for reset retry cooldown."};
+        const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
+        if(delay)return {status:delay};
+        if(!useNf&&status.affordable_augs.length>0&&!(await purchaseManagedAugs(ns,state,null,true)))
+            return {status:"[WORLD DAEMON] Approved hacking batch purchase failed; retrying."};
+        if(!useNf&&!numAugsAwaitingInstall)return {status:"[WORLD DAEMON] No purchased hacking batch to install."};
+        return {status:await launchAscendForManagedInstall(ns,status,{...summary,augSummary:
+            "[WORLD DAEMON] "+plan.reason+"; "+formatDuration(plan.currentSeconds*1000)+" -> "+formatDuration(plan.resetSeconds*1000)},
+            resetInfo,useNf?quote.levels+nfQueued:0),installing:true};
+    }
+
     const factionWorkIdleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     const inFirstBn9Aug = bitNode == 9 && Math.abs(resetInfo.lastNodeReset - resetInfo.lastAugReset) < 1000;
     let reducedAugReq = Math.floor(options['reduced-aug-requirement-per-hour'] * (Date.now() - resetInfo.lastAugReset) / 3.6E6);
