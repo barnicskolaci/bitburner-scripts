@@ -1,49 +1,93 @@
 // Position-driven, not prediction-only, influence. No additional stock API calls in the scheduler.
-export const stockPositionFile="/Temp/stock-positions.txt";
-export const darknetStockStatusFile="/Temp/darknet-stock-status.txt";
-export function parseStockPositions(raw,now=Date.now(),maxAge=30000){
-    try{
-        const s=typeof raw==="string"?JSON.parse(raw):raw;
-        if(!s||!Number.isFinite(s.lastUpdate)||s.lastUpdate>now||now-s.lastUpdate>maxAge||s.paused)return [];
-        return Object.entries(s.positions??{}).flatMap(([symbol,p])=>
-            p&&["long","short"].includes(p.position)&&Number.isFinite(p.shares)&&p.shares>0&&
-            Number.isFinite(p.value)&&p.value>0?[{...p,symbol}]:[]);
-    }catch{return [];}
+export const stockPositionFile = "/Temp/stock-positions.txt";
+export const darknetStockStatusFile = "/Temp/darknet-stock-status.txt";
+export const darknetStockLauncherFile = "/Temp/darknet-stock-launcher.txt";
+function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-export function stockDirection(positions,target,tool){
-    const matches=positions.filter(p=>p.server===target);
-    if(matches.length!==1)return false;
-    const p=matches[0];
-    if(Number.isFinite(p.forecast)&&((p.position==="long"&&p.forecast<.5)||(p.position==="short"&&p.forecast>.5)))return false;
-    return (tool==="grow"&&p.position==="long")||(tool==="hack"&&p.position==="short");
+function isFiniteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
 }
-export function stockTargetBoost(positions,target){
-    const total=positions.reduce((s,p)=>s+p.value,0);
-    if(!(total>0))return 1;
-    const value=positions.filter(p=>p.server===target&&(stockDirection(positions,target,"grow")||stockDirection(positions,target,"hack"))).reduce((s,p)=>s+p.value,0);
-    return 1+.25*Math.min(1,value/total);
+function isStockPosition(value) {
+    return isRecord(value) && (value["position"] === "long" || value["position"] === "short") &&
+        isFiniteNumber(value["shares"]) && value["shares"] > 0 && isFiniteNumber(value["value"]) && value["value"] > 0;
 }
-export function choosePromotion(positions){
-    return positions.filter(p=>Number.isFinite(p.forecast)&&
-        (p.position==="long"?p.forecast>=.65:p.forecast<=.35))
-        .map(p=>({...p,score:p.value*Math.abs(p.forecast-.5)}))
-        .sort((a,b)=>b.score-a.score||a.symbol.localeCompare(b.symbol))[0]??null;
+export function parseStockPositions(raw, now = Date.now(), maxAge = 30000) {
+    try {
+        const snapshot = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (!isRecord(snapshot) || !isFiniteNumber(snapshot["lastUpdate"]) || snapshot["lastUpdate"] > now ||
+            now - snapshot["lastUpdate"] > maxAge || snapshot["paused"])
+            return [];
+        const rawPositions = snapshot["positions"] ?? {};
+        const entries = Array.isArray(rawPositions)
+            ? rawPositions.map((position, index) => [String(index), position])
+            : isRecord(rawPositions) ? Object.entries(rawPositions) : [];
+        return entries.flatMap(([symbol, position]) => isStockPosition(position) ? [{ ...position, symbol }] : []);
+    }
+    catch {
+        return [];
+    }
 }
-
-export const darknetStockLauncherFile="/Temp/darknet-stock-launcher.txt";
-export function inspectPromotionInputs(raw,now=Date.now()){
-    if(!raw)return {reason:"positions-missing",positions:[]};
+export function stockDirection(positions, target, tool) {
+    const matches = positions.filter((position) => position.server === target);
+    if (matches.length !== 1)
+        return false;
+    const position = matches[0];
+    if (!position)
+        return false;
+    if (isFiniteNumber(position.forecast) &&
+        ((position.position === "long" && position.forecast < 0.5) || (position.position === "short" && position.forecast > 0.5))) {
+        return false;
+    }
+    return (tool === "grow" && position.position === "long") || (tool === "hack" && position.position === "short");
+}
+export function stockTargetBoost(positions, target) {
+    const total = positions.reduce((sum, position) => sum + position.value, 0);
+    if (!(total > 0))
+        return 1;
+    const value = positions
+        .filter((position) => position.server === target &&
+        (stockDirection(positions, target, "grow") || stockDirection(positions, target, "hack")))
+        .reduce((sum, position) => sum + position.value, 0);
+    return 1 + 0.25 * Math.min(1, value / total);
+}
+export function choosePromotion(positions) {
+    return positions
+        .filter((position) => isFiniteNumber(position.forecast) &&
+        (position.position === "long" ? position.forecast >= 0.65 : position.forecast <= 0.35))
+        .map((position) => ({ ...position, score: position.value * Math.abs(position.forecast - 0.5) }))
+        .sort((a, b) => b.score - a.score || a.symbol.localeCompare(b.symbol))[0] ?? null;
+}
+export function inspectPromotionInputs(raw, now = Date.now()) {
+    if (!raw)
+        return { reason: "positions-missing", positions: [] };
     let data;
-    try{data=typeof raw==="string"?JSON.parse(raw):raw;}catch{return {reason:"positions-invalid",positions:[]};}
-    if(!data||!Number.isFinite(data.lastUpdate))return {reason:"positions-invalid",positions:[]};
-    if(data.lastUpdate>now||now-data.lastUpdate>30000)return {reason:"positions-stale",positions:[]};
-    if(data.paused)return {reason:"positions-paused",positions:[]};
-    const positions=parseStockPositions(data,now);
-    return {reason:positions.length?"no-aligned-holdings":"no-held-positions",positions};
+    try {
+        data = typeof raw === "string" ? JSON.parse(raw) : raw;
+    }
+    catch {
+        return { reason: "positions-invalid", positions: [] };
+    }
+    if (!isRecord(data) || !isFiniteNumber(data["lastUpdate"]))
+        return { reason: "positions-invalid", positions: [] };
+    if (data["lastUpdate"] > now || now - data["lastUpdate"] > 30000)
+        return { reason: "positions-stale", positions: [] };
+    if (data["paused"])
+        return { reason: "positions-paused", positions: [] };
+    const positions = parseStockPositions(data, now);
+    return { reason: positions.length > 0 ? "no-aligned-holdings" : "no-held-positions", positions };
 }
-export function freshPromotionStatus(raw,pid,now=Date.now(),maxAge=180000){
-    try{
-        const v=typeof raw==="string"?JSON.parse(raw):raw;
-        return v&&v.pid===pid&&Number.isFinite(v.ts)&&v.ts<=now&&now-v.ts<=maxAge?v:null;
-    }catch{return null;}
+function isPromotionStatus(value) {
+    return isRecord(value) && typeof value["pid"] === "number" && isFiniteNumber(value["ts"]);
+}
+export function freshPromotionStatus(raw, pid, now = Date.now(), maxAge = 180000) {
+    try {
+        const status = typeof raw === "string" ? JSON.parse(raw) : raw;
+        return isPromotionStatus(status) && status.pid === pid && status.ts <= now && now - status.ts <= maxAge
+            ? status
+            : null;
+    }
+    catch {
+        return null;
+    }
 }
