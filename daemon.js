@@ -810,7 +810,7 @@ export async function main(ns) {
         function getAutopilotWorkForFactionsArgs() {
             const args = ["--fast-crimes-only"];
             if (hasSingularityAccess()) args.push("--singularity-confirmed");
-            if (!options['late-company-work']) args.push("--no-company-work");
+            if (!options['late-company-work'] || bitNodeN===3&&_cachedPlayerInfo?.factions?.includes("Daedalus")) args.push("--no-company-work");
             if (![6,7,8].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
             // BN10 retains its sleeve/Covenant strategy; pursue Syndicate before new company grinds.
             if (bitNodeN === 10 && !options["money-focus"]) args.push("--first", "The_Syndicate");
@@ -822,7 +822,7 @@ export async function main(ns) {
             else
                 args.push("--disable-cross-city-background-training");
             if (options['no-tail-windows']) args.push("--no-tail-windows");
-            if (shouldUseRushGangFactionMode()) {
+            if (shouldUseRushGangFactionMode() && !(bitNodeN===3&&_cachedPlayerInfo?.factions?.some(f=>["Slum Snakes","Tetrads","The Syndicate","The Dark Army","Speakers for the Dead","The Black Hand","NiteSec"].includes(f))&&playerInGang)) {
                 args.push("--crime-focus", "--training-stat-per-multi-threshold", 200, "--prioritize-invites");
             }
             return appendWorkTailArgs(args);
