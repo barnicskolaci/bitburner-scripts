@@ -1533,6 +1533,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         const useNf=nfPlan.allow&&quote.levels>0&&(!uniquePlan.allow||nfPlan.resetSeconds<uniquePlan.resetSeconds);
         const plan=useNf?nfPlan:uniquePlan;
         benchmarkPurchase(ns,"world_daemon_reset_evaluation",{...plan,uniquePlan,nfPlan,nfQuote:quote,useNf,names});
+        // Let the other managers distinguish a near-term XP finish from a
+        // multiplier-limited run. No generic cash goal should override a final XP rush.
+        try{ns.write("/Temp/world-daemon-plan.txt",JSON.stringify({ts:now,nodeStart:resetInfo.lastNodeReset,
+            augStart:resetInfo.lastAugReset,target,hacking:input.hacking,
+            currentSeconds:Number.isFinite(plan.currentSeconds)?plan.currentSeconds:null,
+            resetApproved:plan.allow,mode:Number.isFinite(plan.currentSeconds)&&plan.currentSeconds<=3600?
+                "finish-xp":"multipliers",nfLevels:quote.levels}),"w");}catch{}
+
         state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);
         if(!plan.allow)return {status:"[WORLD DAEMON] "+playerData.skills.hacking+"/"+target+
             " hacking; "+plan.reason+(Number.isFinite(plan.currentSeconds)?"; direct XP ETA "+formatDuration(plan.currentSeconds*1000):"")};
