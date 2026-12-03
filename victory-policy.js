@@ -26,3 +26,32 @@ export function progressionHomeRamFloor(scriptRam, reserve=0){
         (Number.isFinite(reserve)&&reserve>0?reserve:0);
     return Math.max(32,2**Math.ceil(Math.log2(Math.max(1,required))));
 }
+
+// Once BN3's count gate is met, ordinary resets must accelerate hacking victory.
+export function bn3VictoryPreparation(node, installed, required=30){
+    return node===3&&Number.isFinite(required)&&required>0&&installed>=required;
+}
+export function bn3ProgressionGain(stats){
+    const weights={hacking:.30,hacking_exp:.35,hacking_speed:.15,hacking_money:.06,hacking_grow:.04,hacking_chance:.02,faction_rep:.18};
+    let log=0;
+    for(const [key,weight] of Object.entries(weights)){
+        const value=Number(stats?.[key]??1);
+        if(Number.isFinite(value)&&value>0)log+=weight*Math.log(value);
+    }
+    return Math.exp(log);
+}
+export function bn3ResetValue({gain,ageMs,wealth,cost,hacking,queued}){
+    if(queued>0&&ageMs>=3600000)return {allow:true,reason:"already purchased batch; avoid stranding queued augs"};
+    if(hacking>=2500||wealth>=85e9&&hacking>=2000)return {allow:false,reason:"protect Daedalus cash and hacking gate"};
+    if(ageMs<1800000||gain<1.04)return {allow:false,reason:"insufficient progression gain or cycle age"};
+    const recoveryMs=Math.min(1200000,Math.max(300000,ageMs/8));
+    const breakEvenMs=recoveryMs/(gain-1);
+    const cashLimit=Math.min(wealth*.25,Math.max(0,wealth-5e9));
+    return {allow:cost<=cashLimit&&breakEvenMs<=5400000,reason:cost>cashLimit?"protect cash accumulation":"weighted gain / recovery break-even",gain,breakEvenMs,cashLimit};
+}
+export function bn3EarlyIpo({round,profit,funds,reserve,offerFunds,ownership,stableMs,backlog}){
+    const dividendPerSec=profit*.1*ownership;
+    const ready=round>=3&&round<=4&&stableMs>=300000&&!backlog&&profit>0&&funds>=reserve+10e9&&
+        funds>=reserve+Math.max(0,offerFunds)&&dividendPerSec>=25e6&&offerFunds<=profit*1800;
+    return {ready,dividendPerSec,reason:ready?"profitable, funded, remaining offer small relative to earnings":"retain private growth capital"};
+}
