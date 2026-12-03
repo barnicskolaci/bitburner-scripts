@@ -2074,6 +2074,7 @@ export async function main(ns) {
         if(!hybridAllocation||now-hybridSampleAt>=30000){
             const goal=readFresh(hybridCashGoalFile), urgent=readFresh("/Temp/hybrid-xp-demand.txt");
             const victory=readFresh("/Temp/infrastructure-progression-goal.txt");
+            const world=readFresh("/Temp/world-daemon-plan.txt");
             const pillGoal=victory?.kind==="red-pill"&&reset?.currentNode===3?victory:null;
             const stocks=Math.max(0,Number(pillGoal?.stocks??goal?.stocks)||0);
             const reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
@@ -2121,6 +2122,17 @@ export async function main(ns) {
                     hybridAllocation.fraction=Math.min(hybridAllocation.fraction,cap);
                     hybridAllocation.bn3={cap,moneyRate,xpRate,skillSeconds:Number.isFinite(skillSeconds)?skillSeconds:null,
                         cashSeconds:Number.isFinite(cashSeconds)?cashSeconds:null};
+                }
+            }
+            if(world?.target>world.hacking&&!sleeveGoal){
+                if(world.mode==="finish-xp"){
+                    hybridAllocation.desired=.1;
+                    hybridAllocation.fraction=.1;
+                    hybridAllocation.reason="world-daemon-final-xp";
+                }else if(world.mode==="multipliers"&&!world.resetApproved&&Number.isFinite(world.currentSeconds)&&world.currentSeconds>3600){
+                    hybridAllocation.desired=Math.max(.75,hybridAllocation.desired);
+                    hybridAllocation.fraction=Math.max(.75,hybridAllocation.fraction);
+                    hybridAllocation.reason="world-daemon-multiplier-funding";
                 }
             }
             hybridSampleAt=now;
