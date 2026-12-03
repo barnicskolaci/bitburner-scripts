@@ -1,4 +1,4 @@
-// Infrastructure ROI v2. Money-batch pressure, not total RAM occupancy, is the investment signal.
+// Infrastructure ROI v3. Use measured money-lane pressure and explicit progression goals.
 export const infrastructureSnapshotFile = "/Temp/infrastructure-roi.txt";
 export const infrastructurePurchaseFile = "/Temp/infrastructure-last-purchase.txt";
 export const infrastructureGoalFile = "/Temp/infrastructure-progression-goal.txt";
@@ -111,6 +111,20 @@ export function measureInfrastructureUsage(hosts,costs) {
         homeWeakenRam:Math.min(homeWeakenRam,homeProductiveRam),homeGrowRam:Math.min(homeGrowRam,homeProductiveRam),
         productiveUtilization:networkRam>0?productiveRam/networkRam:0};
 }
+// Legacy samples can still be evaluated, but an explicitly idle hybrid lane
+// must not be mistaken for unmet demand merely because XP fills the machine.
+export function moneyLaneSaturated(s){
+    if(!s||!(s.networkRam>0))return false;
+    if(typeof s.moneyLanePressure==="boolean"){
+        return s.moneyLanePressure&&s.priorMoneyLanePressure&&
+            s.moneyTarget>0&&s.productiveRam>=.8*s.moneyTarget&&s.actualUsedRam>=.8*s.networkRam;
+    }
+    return s.productiveUtilization>=.85&&s.pressure&&s.priorPressure;
+}
+function marginalMoneyCapacity(s,addedRam){
+    const lane=Number(s.moneyTarget)||s.networkRam;
+    return addedRam*Math.min(1,lane/s.networkRam)/Math.max(1,Number(s.productiveRam)||s.networkRam);
+}
 export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurchase, cost, addedRam, cash, reserve, homeRam, networkRam, homeRamTarget=0}) {
     const result={allow:false,reason:null,estimatedExtraIncome:null,paybackMs:null,
         horizonMs:kind==="home"?3600000:1200000,productiveUtilization:s?.productiveUtilization??null,
@@ -123,10 +137,12 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
     if(kind==="home"&&homeRam<homeRamTarget)return {...result,allow:true,reason:"home-bootstrap"};
     if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
         !Number.isFinite(s.ts)||now-s.ts>150000||now<s.ts)return deny("missing-or-stale-scheduler");
-    if(lastPurchase?.augStart===reset.lastAugReset&&now>=lastPurchase.ts&&now-lastPurchase.ts<120000)
+    if(lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase?.augStart===reset.lastAugReset&&now>=lastPurchase.ts&&
+        (now-lastPurchase.ts<120000||lastPurchase.ts>=s.ts))
         return deny("observing-previous-upgrade");
     const xpOnly=s.mode==="xp";
-    if(xpOnly&&reset.currentNode!==10)return deny("xp-only-no-money-roi");
+    // XP-only capacity is useful in any node when the measured lane is saturated.
+    // It is a bounded progression investment, not a claim of cash payback.
     if(s.homeRam!==homeRam||(Number.isFinite(networkRam)&&Number.isFinite(s.physicalRam)&&Math.abs(networkRam-s.physicalRam)>0.01*s.physicalRam))
         return deny("capacity-changed");
     if(!(s.networkRam>0&&Number.isFinite(s.productiveUtilization)))return deny("missing-productive-usage");
@@ -136,7 +152,7 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
         if(addedRam/s.networkRam<0.05)return deny("xp-capacity-gain-too-small");
         return {...result,allow:true,reason:"bounded-xp-capacity-investment",estimatedExtraXpPerSecond:0.5*s.xpRate*Math.min(0.25,addedRam/s.networkRam)};
     }
-    if(s.productiveUtilization<0.85||!s.pressure||!s.priorPressure)return deny("no-sustained-productive-pressure");
+    if(!moneyLaneSaturated(s))return deny("no-sustained-productive-pressure");
     if(!(Number.isFinite(s.conservativeIncomeRate)&&s.conservativeIncomeRate>0))return deny("no-stable-hacking-income");
     // Discount further if the previous expansion has shown weak observed uplift. Never treat uplift as causal proof.
     if(lastPurchase?.augStart===reset.lastAugReset&&lastPurchase.nodeStart===reset.lastNodeReset&&
@@ -147,9 +163,9 @@ export function evaluateInfrastructure({kind, snapshot:s, reset, now, lastPurcha
         result.observedUplift=s.conservativeIncomeRate-lastPurchase.baselineIncome;
         result.returnDiscount=0.5*Math.max(0.25,Math.min(1,result.observedUplift/lastPurchase.estimatedExtraIncome));
     }
-    result.estimatedExtraIncome=result.returnDiscount*s.conservativeIncomeRate*Math.min(addedRam/s.networkRam,0.25);
+    result.estimatedExtraIncome=result.returnDiscount*s.conservativeIncomeRate*Math.min(marginalMoneyCapacity(s,addedRam),0.25);
     result.paybackMs=1000*cost/result.estimatedExtraIncome;
-    if(cost>(kind==="home"?0.15:0.10)*surplus)return deny("cash-fraction-limit");
+    if(cost>(kind==="home"?0.50:0.10)*surplus)return deny("cash-fraction-limit");
     if(result.paybackMs>result.horizonMs)return deny("payback-too-long");
     return {...result,allow:true,reason:"estimated-payback-acceptable"};
 }
@@ -173,10 +189,10 @@ export function progressionReserve({existing, install, goal, reset, now}) {
     // A cash-only conservative reserve; do not write global reserve.txt (the purchaser must be able to use it).
     return Math.max(0, Number(existing) || 0, batch, victory);
 }
-// BN3: permanent investments may compete with a not-yet-fundable Red Pill,
+// In any node with a valid Red Pill funding goal, permanent investments may compete,
 // but never spend an already fundable victory or an external protected batch.
 export function redPillHomeInvestment({goal,snapshot:s,reset,now,lastPurchase,cash,reserve=0,cost,addedRam=0,homeRam,cores=null}){
-    if(reset.currentNode!==3||goal?.kind!=="red-pill"||!goal.donationUnlocked||
+    if(goal?.kind!=="red-pill"||!goal.donationUnlocked||
         goal.nodeStart!==reset.lastNodeReset||goal.augStart!==reset.lastAugReset||
         !Number.isFinite(goal.ts)||now<goal.ts||now-goal.ts>180000||!(goal.remainingRep>0))return null;
     const gap=Math.max(0,Number(goal.cashRequired)-cash-Math.max(0,Number(goal.stocks)||0));
@@ -192,8 +208,7 @@ export function redPillHomeInvestment({goal,snapshot:s,reset,now,lastPurchase,ca
     const income=s.conservativeIncomeRate,base=Math.max(income||0,Number(goal.netMoneyRate)||0);
     // Measure saturation of the money lane, not of the whole hybrid fleet.
     const lane=Number(s.moneyTarget)||s.networkRam;
-    if(!(income>0&&base>0&&s.networkRam>0&&lane>0&&s.productiveRam>=.8*lane&&
-        s.actualUsedRam>=.8*s.networkRam&&s.priorMoneyLanePressure&&s.moneyLanePressure))
+    if(!(income>0&&base>0&&moneyLaneSaturated(s)))
         return deny("red-pill-home-no-sustained-money-pressure");
     const savedRam=cores===null?addedRam*Math.min(1,lane/s.networkRam):
         Math.max(0,Number(s.homeWeakenRam)||0)/(cores+16);
@@ -321,9 +336,10 @@ export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snap
     if(s.mode==="xp"||!(s.homeWeakenRam>0)||!(s.networkRam>0))return deny("no-measured-home-weaken-work");
     const income=s.conservativeIncomeRate;
     if(!(Number.isFinite(income)&&income>0))return deny("no-stable-hacking-income");
+    if(typeof s.moneyLanePressure==="boolean"&&!moneyLaneSaturated(s))return deny("no-sustained-productive-pressure");
     // Only credit weaken capacity we actually reduce, not speculative grow speedup.
     out.estimatedRamSaved=s.homeWeakenRam/(cores+16);
-    out.estimatedExtraIncome=.5*income*out.estimatedRamSaved/s.networkRam;
+    out.estimatedExtraIncome=.5*income*out.estimatedRamSaved/Math.max(1,Number(s.productiveRam)||s.networkRam);
     out.paybackMs=1000*cost/out.estimatedExtraIncome;
     if(sleeveGoal)return {...out,...sleeveInvestmentDecision({goal:sleeveGoal,cash,cost,
         extraIncome:out.estimatedExtraIncome,baseIncome:income})};
@@ -368,7 +384,7 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && (!ns.args[3]||ns.args[1]<ns.getServerMoneyAvailable("home")*ns.args[3]) && ns.singularity.upgradeHomeCores()','/Temp/home-core-upgrade-purchase-v1.txt',[cores,cost,protectedCash,decision.reason==="cash-fraction-purchase"?cashFraction:0]);
         if(!success){record("home_core_evaluation",{...decision,allow:false,reason:"purchase-failed"});return false;}
         await ns.write(corePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cores:cores+1,cost}),"w");
-        if(decision.reason==="red-pill-home-eta-improved")await markInfrastructurePurchase(ns,"home-core",cost,decision);
+        if(decision.reason!=="cash-fraction-purchase")await markInfrastructurePurchase(ns,"home-core",cost,decision);
         record("home_core_upgrade",{...decision,previousCores:cores,cores:cores+1});
         return true;
     }catch(e){record("home_core_evaluation",{reason:"error",error:String(e)});return false;}
@@ -483,7 +499,7 @@ export function sleeveRamInvestment({goal,snapshot:s,reset,now,lastPurchase,kind
     if(!goal||!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
         !Number.isFinite(s.ts)||now<s.ts||now-s.ts>150000||s.homeRam!==homeRam&&kind==="home")
         return deny("sleeve-funding-stale-scheduler");
-    if(!(s.networkRam>0&&s.productiveUtilization>=.70&&s.conservativeIncomeRate>0&&addedRam>0))
+    if(!(s.networkRam>0&&(moneyLaneSaturated(s)||(typeof s.moneyLanePressure!=="boolean"&&s.productiveUtilization>=.70))&&s.conservativeIncomeRate>0&&addedRam>0))
         return deny("sleeve-funding-no-measured-money-pressure");
     const recent=lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase.augStart===reset.lastAugReset&&lastPurchase.ts>=s.ts;
     const sameBatch=recent&&kind==="cloud"&&lastPurchase.kind==="cloud"&&lastPurchase.sleeveSampleTs===s.ts;
@@ -492,7 +508,7 @@ export function sleeveRamInvestment({goal,snapshot:s,reset,now,lastPurchase,kind
     const priorCost=sameBatch?Number(lastPurchase.sleeveSampleSpend)||0:0;
     const count=sameBatch?Number(lastPurchase.sleeveSampleCount)||0:0;
     if(count>=4||priorRam>=.25*s.networkRam)return deny("sleeve-funding-expansion-window-full");
-    const estimate=ram=>.5*s.conservativeIncomeRate*Math.min(.25,ram/s.networkRam);
+    const estimate=ram=>.5*s.conservativeIncomeRate*Math.min(.25,marginalMoneyCapacity(s,ram));
     const totalRam=priorRam+addedRam,totalCost=priorCost+cost;
     const extra=estimate(totalRam)-estimate(priorRam);
     // A maximum of four cloud purchases against one sample; the aggregate
