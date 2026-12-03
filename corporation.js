@@ -5,7 +5,7 @@
  */
 
 import { argsSchema } from './corporation-options.js';
-import { formatMoney, formatNumberShort, getActiveSourceFiles, getStocksValue, getFilePath } from './helpers.js';
+import { formatMoney, formatNumberShort, getActiveSourceFiles, getStocksValue, getFilePath, getNsDataThroughFile } from './helpers.js';
 
 // Formatting for money and big numbers.
 const mf = (n) => formatMoney(n, 6, 2);
@@ -132,6 +132,7 @@ let myCorporation;
 let options;
 let verbose;
 let raisingCapital = 0; // Used to flag that we are trying to raise private funding
+let profitableSince=0,lastBribeAt=0;
 let extraReserve = 0; // Used when we're saving to fund a new product.
 let fillSpaceQueue = []; // Flag these offices as needing workers assigned to roles.
 let lateGameGrowthLimited = false;
@@ -366,6 +367,10 @@ async function doManageCorporation(ns) {
 
     // See if we can raise more money.
     await tryRaiseCapital(ns);
+    if(currentNode===3&&!options.mock&&Date.now()-lastBribeAt>=60000){
+        lastBribeAt=Date.now();
+        try{await tryVictoryBribe(ns);}catch(error){logOnce(ns,'INFO: Daedalus bribe deferred: '+String(error));}
+    }
 
     myCorporation = ns.corporation.getCorporation();
     let budget = myCorporation.funds - options['reserve-amount'] - extraReserve;
@@ -705,9 +710,16 @@ async function tryRaiseCapital(ns) {
         }
         // Finally, if we're out of private funding, we may as well go public
         offer = ns.corporation.getInvestmentOffer();
-        if (options['can-go-public'] && !options.mock && offer.round > 4) {
+        const profit=myCorporation.revenue-myCorporation.expenses;
+        profitableSince=profit>0?(profitableSince||Date.now()):0;
+        const reserve=options['reserve-amount']+extraReserve+estimateDevelopmentFundingNeed(ns);
+        const ownership=myCorporation.numShares/myCorporation.totalShares;
+        const earlyIpo=currentNode===3&&offer.round>=3&&offer.round<=4&&profitableSince>0&&Date.now()-profitableSince>=300000&&
+            !corporationHasDevelopmentBacklog(ns)&&myCorporation.funds>=reserve+10e9&&myCorporation.funds>=reserve+offer.funds&&
+            profit*.1*ownership>=25e6&&offer.funds<=profit*1800;
+        if (options['can-go-public'] && !options.mock && (offer.round > 4||earlyIpo)) {
             // Looks like we're out of private funding. Time to go public.
-            log(ns, `SUCCESS: Private funding complete. Time to IPO. Selling ${options['issue-shares']} shares.`);
+            log(ns, `SUCCESS: ${earlyIpo?'Profitable and funded BN3 corporation; remaining private offer is small relative to earnings.':'Private funding complete.'} Time to IPO. Issuing ${options['issue-shares']} shares.`);
             ns.corporation.goPublic(options['issue-shares']);
             // and set our dividend to 10%
             ns.corporation.issueDividends(0.1);
@@ -725,6 +737,25 @@ async function tryRaiseCapital(ns) {
         if (issuedFunds > 0) myCorporation = ns.corporation.getCorporation();
         tryBuyBackShares(ns);
     }
+}
+
+
+async function tryVictoryBribe(ns){
+    const corp=ns.corporation.getCorporation(),constants=getCorpConstants(ns);
+    if(corp.valuation<constants.bribeThreshold||corp.revenue<=corp.expenses||!corp.divisions.length)return;
+    const reserve=options['reserve-amount']+extraReserve+estimateDevelopmentFundingNeed(ns)+Math.max(10e9,(corp.revenue-corp.expenses)*300);
+    const surplus=Math.max(0,corp.funds-reserve);
+    if(surplus<constants.bribeAmountPerReputation||corporationHasDevelopmentBacklog(ns))return;
+    // Use the existing worker helper to avoid adding Singularity APIs to corporation RAM.
+    const goal=await getNsDataThroughFile(ns,`(() => {
+        const p=ns.getPlayer();
+        if(!p.factions.includes("Daedalus")||ns.singularity.getOwnedAugmentations(true).includes("The Red Pill"))return null;
+        return {gap:Math.max(0,ns.singularity.getAugmentationRepReq("The Red Pill")-ns.singularity.getFactionRep("Daedalus"))};
+    })()`,"/Temp/corporation-bribe-goal.txt",[],false,1,50,true);
+    if(!(goal?.gap>0))return;
+    const amount=Math.min(goal.gap*constants.bribeAmountPerReputation,surplus*.10);
+    if(amount>=constants.bribeAmountPerReputation&&ns.corporation.bribe("Daedalus",amount))
+        log(ns,"SUCCESS: Corporate Daedalus bribe "+mf(amount)+" (approx "+nf(amount/constants.bribeAmountPerReputation)+" rep).");
 }
 
 function tryIssueNewSharesForGrowth(ns) {
