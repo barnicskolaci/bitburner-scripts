@@ -2124,7 +2124,7 @@ export async function main(ns) {
                         cashSeconds:Number.isFinite(cashSeconds)?cashSeconds:null};
                 }
             }
-            if(world?.target>world.hacking&&!sleeveGoal){
+            if(world&&world.target>world.hacking&&!sleeveGoal){
                 if(world.mode==="finish-xp"){
                     hybridAllocation.desired=.1;
                     hybridAllocation.fraction=.1;
