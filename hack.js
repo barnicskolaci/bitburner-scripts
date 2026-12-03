@@ -152,7 +152,7 @@ export async function main(ns) {
     let currentTerminalServer = ""; // Periodically updated when intelligence farming, the current connected terminal server.
     let dictSourceFiles = (/**@returns{{[bitNode: number]: number;}}*/() => undefined)(); // Available source files
     let bitNodeMults = (/**@returns{BitNodeMultipliers}*/() => undefined)();
-    let benchmarkResetInfo = null;
+    let benchmarkResetInfo = null, bn3InstalledCount = 0;
     let bitNodeN = 1; // The bitnode we're in
     let _cachedPlayerInfo = (/**@returns{Player}*/() => undefined)(); // stores multipliers for player abilities and other player info
 
@@ -288,6 +288,9 @@ export async function main(ns) {
         }
         benchmarkResetInfo = resetInfo;
         bitNodeN = resetInfo.currentNode;
+        if(bitNodeN===3){
+            try{bn3InstalledCount=await getNsDataThroughFile(ns, '(() => { const a=ns.getResetInfo().ownedAugs; return a instanceof Map?a.size:new Set(ns.singularity.getOwnedAugmentations()).size; })()', '/Temp/hack-bn3-installed-count.txt');}catch{bn3InstalledCount=0;}
+        }
         dictSourceFiles = await getActiveSourceFiles_Custom(ns, getNsDataThroughFile);
         log(ns, "The following source files are active: " + JSON.stringify(dictSourceFiles));
 
@@ -2089,8 +2092,7 @@ export async function main(ns) {
             // Preserve a small money lane, rather than starving XP on a cash-goal estimate.
             if(reset?.currentNode===3&&!sleeveGoal){
                 const p=ns.getPlayer();
-                const count=reset.ownedAugs instanceof Map?reset.ownedAugs.size:0;
-                if(count>=30&&!p.factions.includes("Daedalus")&&p.skills.hacking<2500){
+                if(bn3InstalledCount>=(bitNodeMults?.DaedalusAugsRequirement??30)&&!p.factions.includes("Daedalus")&&p.skills.hacking<2500){
                     hybridAllocation.desired=Math.min(hybridAllocation.desired,.25);
                     hybridAllocation.fraction=Math.min(hybridAllocation.fraction,.25);
                 }
