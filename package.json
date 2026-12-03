@@ -4,7 +4,8 @@
   "scripts": {
     "build": "node build/compile.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node tests/run-regressions.mjs && node tests/build-foundation.tests.mjs && node tests/regression-runner.tests.mjs"
+    "test": "node tests/run-regressions.mjs && node tests/build-foundation.tests.mjs && node tests/regression-runner.tests.mjs && node tests/generated-check.tests.mjs",
+    "check:generated": "node build/check-generated.mjs"
   },
   "devDependencies": {
     "typescript": "5.9.3"

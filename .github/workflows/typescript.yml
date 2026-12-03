@@ -24,5 +24,7 @@ jobs:
         run: npm run typecheck
       - name: Compile deployable JavaScript
         run: npm run build
+      - name: Check generated JavaScript is committed
+        run: npm run check:generated
       - name: Run regression checks
         run: npm test

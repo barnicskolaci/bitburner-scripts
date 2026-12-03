@@ -40,8 +40,21 @@ for (const emittedFile of emittedFiles) {
   const sourcePath = deployedPath.replace(/\.js$/, ".ts");
   try {
     await stat(sourcePath);
-  } catch {
-    continue;
+  } catch (error) {
+    if (error?.code === "ENOENT") continue;
+    throw error;
+  }
+  let deployedMetadata;
+  try {
+    deployedMetadata = await stat(deployedPath);
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      throw new Error(`Refusing to create a new deployment target ${deployedRelativePath}; every TypeScript sidecar must match an existing JavaScript file.`);
+    }
+    throw error;
+  }
+  if (!deployedMetadata.isFile()) {
+    throw new Error(`Refusing to replace non-file deployment target ${deployedRelativePath}.`);
   }
   await mkdir(dirname(deployedPath), { recursive: true });
   await cp(emittedFile, deployedPath);

@@ -5,7 +5,7 @@
 - Branch: `typescript-migration`
 - Starting commit: `41b153003b3a336c152f5d072438e08415527193` (`origin/main` when the worktree was created)
 - Target runtime: Bitburner 3.0.1, build `3162fd2`, Steam desktop
-- Phase 0: foundation implemented; final offline checks passed, independent review pending
+- Phase 0: foundation and review fixes implemented; final offline checks and independent review pending
 - Live Bitburner behavior: not yet retested during this migration. Current checks are offline Node/TypeScript checks, not live game validation.
 
 The checkout contains 137 tracked files, including 95 `main(ns)` entry points and 17 existing `*.tests.js` files. Sixteen test files are self-running; `darknet-worker.tests.js` exports test cases for the worker and is covered by the worker's separate `runSelfTest()` path. The existing `start` alias is `run autopilot.js`. `git-pull.js` fetches `.js`, `.ns`, `.txt`, and `.script` files, so `.ts` source files remain local while generated `.js` retains the deployed paths.
@@ -17,7 +17,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 ## Foundation decisions
 
 - TypeScript source lives in `.ts` sidecars next to the `.js` files it generates. This lets TypeScript resolve neighboring legacy JavaScript through the same relative import used by the game.
-- TypeScript compiles as ESM into ignored `.tmp/tsc`; the build copies only outputs with a matching `.ts` sidecar to their existing JavaScript paths.
+- TypeScript compiles as ESM into ignored `.tmp/tsc`; the build copies only outputs with a matching `.ts` sidecar to an existing regular JavaScript file, and refuses to create new deployment paths.
 - Type-only Netscript API imports are erased. Runtime imports keep their `.js` specifiers; no bundling or runtime package is introduced.
 - Strict compiler settings are enabled for TypeScript, including `strict`, `noUncheckedIndexedAccess`, and `exactOptionalPropertyTypes`. `allowJs` lets TypeScript resolve unmigrated JavaScript imports; `checkJs` stays off until each module is migrated.
 - `types/NetscriptDefinitions.d.ts` is pinned to official game source commit `3162fd2590e221eadd0c0fbd46151913f7c4c41c`, SHA-256 `BFABB0F495CC89133BA042420F5D6D514C7F068502565E3BC5F90DA5E60242ED`.
@@ -28,9 +28,9 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | Module | Status | Evidence |
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
-| Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, and left legacy JS unchanged |
+| Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target |
 | JavaScript regression baseline | Complete | Final `npm test` passed all 16 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
-| GitHub Actions checks | Complete | Workflow YAML parsed; local clean install, typecheck, build, and regression commands passed |
+| GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 
 ## Remaining modules
 
