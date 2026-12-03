@@ -29,6 +29,7 @@ export function autocomplete(data, _) {
 export async function main(ns) {
     const options = getConfiguration(ns, argsSchema);
     if (!options) return; // Invalid options, or ran in --help mode.
+    if(ns.getResetInfo().currentNode===3) return await runCheapBn3Hacknet(ns,options);
     const continuous = options.continuous;
     const interval = options.interval;
     let maxSpend = options["max-spend"];
@@ -217,4 +218,55 @@ function upgradeCalibratedHacknet(ns,maxSpend,horizon,options){
     setStatus(ns,(success?"Purchased ":"Failed to purchase ")+kind+" for "+formatMoney(cost)+
         (cheap?" (below live cash threshold).":" (estimated cash payback "+formatDuration(choice.payoffSeconds*1000)+")."));
     return success?cost:0;
+}
+
+/** BN3: cash only, strict incremental one-hour payback, bounded cheap batch. */
+export function chooseCheapBn3Hacknet(offers,budget,hashServers=false){
+    return offers.filter(o=>Number.isFinite(o.cost)&&o.cost>0&&o.cost<=budget&&
+        Number.isFinite(o.production)&&o.production>0)
+        .map(o=>({...o,income:o.production*(hashServers?250000:1)}))
+        .map(o=>({...o,payoffSeconds:o.cost/o.income}))
+        .filter(o=>o.payoffSeconds<=3600)
+        .sort((a,b)=>a.payoffSeconds-b.payoffSeconds||a.cost-b.cost)[0]??null;
+}
+async function runCheapBn3Hacknet(ns,options){
+    do{
+        const reset=ns.getResetInfo(),p=ns.getPlayer(),now=Date.now();
+        const read=f=>{try{return JSON.parse(ns.read(f)||"null");}catch{return null;}};
+        const install=read("/Temp/faction-manager-install-state.txt"),intent=read("reset-intent.txt");
+        if((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
+            (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset))return;
+        const reserve=progressionReserve({existing:Math.max(0,Number(options.reserve)||0,Number(ns.read("reserve.txt"))||0),
+            install,goal:read(infrastructureGoalFile),reset,now});
+        // One small batch per invocation; never buy merely because income was earned.
+        const cap=Math.min(Number(options["max-spend"]),Math.max(0,p.money-reserve)*.005);
+        const hashServers=ns.hacknet.numNodes()>0?ns.hacknet.hashCapacity()>0:options["hash-servers"];
+        const mult=p.mults.hacknet_node_money*Number(options["node-money-multiplier"]);
+        const rate=x=>hacknetProduction(x,hashServers,mult);
+        let spent=0,addedIncome=0,purchases=0,lastPayoff=null;
+        for(let n=0;n<32&&spent<cap;n++){
+            const offers=[];
+            for(let i=0;i<ns.hacknet.numNodes();i++){
+                const st=ns.hacknet.getNodeStats(i),current=rate(st);
+                for(const [kind,cost,next] of [
+                    ["level",ns.hacknet.getLevelUpgradeCost(i,1),{...st,level:st.level+1}],
+                    ["ram",ns.hacknet.getRamUpgradeCost(i,1),{...st,ram:st.ram*2}],
+                    ["cores",ns.hacknet.getCoreUpgradeCost(i,1),{...st,cores:st.cores+1}]])
+                    offers.push({kind,i,cost,production:rate(next)-current});
+            }
+            if(ns.hacknet.numNodes()<ns.hacknet.maxNumNodes())offers.push({kind:"new",i:-1,
+                cost:ns.hacknet.getPurchaseNodeCost(),production:rate({level:1,ram:1,cores:1,ramUsed:0})});
+            const best=chooseCheapBn3Hacknet(offers,Math.min(cap-spent,Math.max(0,ns.getPlayer().money-reserve)),hashServers);
+            if(!best)break;
+            const {kind,i,cost}=best;
+            const ok=kind==="new"?ns.hacknet.purchaseNode()!==-1:kind==="level"?ns.hacknet.upgradeLevel(i,1):
+                kind==="ram"?ns.hacknet.upgradeRam(i,1):ns.hacknet.upgradeCore(i,1);
+            if(!ok)break;
+            spent+=cost;addedIncome+=best.income;purchases++;lastPayoff=best.payoffSeconds;
+        }
+        writeBenchmark(ns,{event:"hacknet_bn3_batch",purchases,spent,addedIncome,lastPayoff,horizonSeconds:3600,
+            budget:cap,reserve,nodes:ns.hacknet.numNodes(),hashServers},"hacknet-upgrade-manager",reset);
+        if(purchases)setStatus(ns,"BN3 Hacknet: "+purchases+" cheap upgrades, "+formatMoney(spent)+", all <= 1h payback.");
+        if(options.continuous)await ns.sleep(Math.max(60000,Number(options.interval)||0));
+    }while(options.continuous);
 }
