@@ -160,7 +160,7 @@ interface ResetIntent {
 }
 
 export type DataThroughFile = (ns: NS, script: string, file: string, args?: readonly unknown[], silent?: boolean, retries?: number) => Promise<unknown>;
-export type InfrastructureQuery = (ns: NS, script: string, file: string, args?: readonly unknown[]) => Promise<unknown>;
+export type InfrastructureQuery = (ns: NS, script: string, file: string, args?: unknown[]) => Promise<unknown>;
 
 export const infrastructureSnapshotFile = "/Temp/infrastructure-roi.txt";
 export const infrastructurePurchaseFile = "/Temp/infrastructure-last-purchase.txt";
@@ -528,8 +528,8 @@ export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snap
     if(paybackMs>3600000)return deny("payback-too-long");
     return {...out,allow:true,reason:"estimated-core-payback-acceptable"};
 }
-export async function tryUpgradeHomeCore(ns: NS,query: InfrastructureQuery,{reserve=0,protectedCost=0,resetMode=false,record=(_event: string,_fields: unknown)=>{}}: {
-    reserve?: number; protectedCost?: number; resetMode?: boolean; record?: (event: string, fields: unknown) => void;
+export async function tryUpgradeHomeCore(ns: NS,query: InfrastructureQuery,{reserve=0,protectedCost=0,resetMode=false,record=(_event: string,_fields: object)=>{}}: {
+    reserve?: number; protectedCost?: number; resetMode?: boolean; record?: (event: string, fields: object) => void;
 } = {}): Promise<boolean> {
     let locked=false;
     try{
