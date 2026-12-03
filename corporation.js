@@ -17,7 +17,7 @@ const _ = globalThis._; // lodash
 /** @typedef {import('./index.js').CorporationInfo} CorporationInfo */
 
 // Global constants
-const version = '2026-12-03-bn3-focused-growth.4';
+const version = '2026-12-03-bn3-focused-growth.5';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -376,7 +376,7 @@ function focusedJobs(count,industry,round,rp,headquarters,profit){
         a.Operations=1;a.Engineer=1;a.Business=1;a.Management=1;
         a["Research & Development"]=count-4;return a;
     }
-    const order=industry==="Tobacco"?["Engineer","Management","Operations","Engineer","Business","Engineer","Management","Operations","Engineer","Research & Development"]:
+    const order=industry==="Tobacco"?(count<=3?["Engineer","Operations","Business"]:["Engineer","Management","Operations","Business","Engineer","Engineer","Management","Operations","Engineer","Research & Development"]):
         ["Engineer","Operations","Business","Management","Research & Development"];
     for(let i=0;i<count;i++)a[order[i%order.length]]++;
     return a;
@@ -494,7 +494,10 @@ async function manageFocusedBn3(ns){
         catch(error){logOnce(ns,"BN3 purchase deferred: "+String(error));return false;}
     };
     // Keep morale/energy healthy, including assets retained from the old manager.
-    const wellness=maintainEmployeeWellness(ns,Math.min(remaining,Math.max(1e9,remaining*.05)),d=>required.includes(getDivisionIndustryName(d))||d.lastCycleRevenue>d.lastCycleExpenses);
+    const smallTobaccoHQ=myCorporation.public&&core.Tobacco&&
+        corp.getOffice(core.Tobacco.name,getDivisionProductCity(core.Tobacco)).size<12;
+    const wellnessBudget=smallTobaccoHQ?remaining*.15:Math.min(remaining,Math.max(1e9,remaining*.05));
+    const wellness=maintainEmployeeWellness(ns,wellnessBudget,d=>required.includes(getDivisionIndustryName(d))||d.lastCycleRevenue>d.lastCycleExpenses);
     remaining=Math.max(0,remaining-wellness);
     myCorporation=corp.getCorporation();
     const blockers=focusedFoundation(ns,core,round);
@@ -510,9 +513,8 @@ async function manageFocusedBn3(ns){
         if(corp.goPublic(options["issue-shares"])){corp.issueDividends(.1);log(ns,"SUCCESS: BN3 completed private funding; now public with 10% dividends.");return;}
     }
     const settling=!myCorporation.public&&round<=4&&decision.settle&&options["can-accept-funding"];
-    // A public corporation with an unfinished first product and a tiny HQ needs
-    // to bank revenue for incremental seats, not repeatedly spend every spare
-    // dollar on boosts or other cities. Preserve existing production and wellness.
+    // A public corporation with a tiny HQ needs to bank revenue for incremental
+    // seats even after its first product completes. Preserve production and wellness.
     let hqRecovery=false;
     if(myCorporation.public&&core.Tobacco){
         const d=core.Tobacco,city=getDivisionProductCity(d);
