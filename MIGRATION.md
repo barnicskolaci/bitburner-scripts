@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 67 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 68 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -97,6 +97,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `infiltration-runner.ts` | Complete | Strict typecheck/build passed; baseline and generated JavaScript both pass the missing-arguments cleanup check; all 65 regression suites and build/runner checks passed; live UI automation remains unverified |
 | `infiltrate.ts` | Complete | Strict typecheck/build passed; lifecycle, duplicate key-listener, trusted-event, removal, and restoration checks pass against baseline and generated JavaScript; live UI behavior and RAM impact remain unverified |
 | `infiltration-hud.ts` | Complete | Strict typecheck/build passed; eight refresh, close, cleanup, and duplicate-instance checks pass against baseline and generated JavaScript; live UI behavior and RAM impact remain unverified |
+| `farm-intelligence.ts` | Complete | Strict typecheck/build passed; four reset-timing, invitation-guard, cleanup, temporary-launcher, and status checks pass against baseline and generated JavaScript |
 
 ## Remaining modules
 
@@ -126,6 +127,8 @@ The migrated `infiltration-runner.ts` preserves the 4.6 GB RAM override, startup
 The migrated `infiltrate.ts` preserves the browser-only automation, 1.6 GB RAM override, start/stop/status flags, bounded key batches, solver selection and key ordering, performance telemetry, and reversible keydown listener shim. Nine focused lifecycle and listener-shim checks pass against the baseline and generated JavaScript. Live UI behavior and game RAM impact remain unverified.
 
 The migrated `infiltration-hud.ts` preserves the optional diagnostic overlay, backup/live benchmark-log parsing, append detection, deduplication, recent-run summaries, pause/minimize/copy controls, 30-second refresh, duplicate-instance guard, and at-exit cleanup. Eight focused checks pass against baseline and generated JavaScript. Live UI behavior and game RAM impact remain unverified.
+
+The migrated `farm-intelligence.ts` preserves the 20-minute reset safety cutoff, five-second reset branch, ten-invitation admission guard, cleanup wait, generated invite-joining helper, and soft-reset loop. Four focused checks pass against baseline and generated JavaScript.
 
 ## How to continue
 

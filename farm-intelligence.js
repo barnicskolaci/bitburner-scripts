@@ -1,13 +1,12 @@
-import { log, waitForProcessToComplete, formatDuration, getFilePath } from './helpers.js'
-
-/** @param {NS} ns */
+import { log, waitForProcessToComplete, formatDuration, getFilePath } from './helpers.js';
 export async function main(ns) {
     const timeSinceLastAug = Date.now() - ns.getResetInfo().lastAugReset;
     if (timeSinceLastAug > 20 * 60 * 1000) {
         return log(ns, `WARNING: It's been ${formatDuration(timeSinceLastAug)} since your last reset. ` +
             `For your protection, we will not soft-reset. Either install augs or soft-reset manually ` +
             `once before running this script.`, true);
-    } else if (timeSinceLastAug > 5000) {
+    }
+    else if (timeSinceLastAug > 5000) {
         log(ns, `Resetting to get a list of instantly-available invites...`, true);
         return ns.singularity.softReset(ns.getScriptName());
     }
