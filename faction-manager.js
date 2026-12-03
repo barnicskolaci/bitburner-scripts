@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { inspectionPauseRemaining } from './infiltration-reward-policy.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { soaNames, surplusSoaBudget } from './soa-policy.js';
 import { evaluateEarlyCycle, favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset } from './early-cycle-policy.js';
@@ -622,7 +623,8 @@ function getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs = 10 * 60 * 1000
     let status = null;
     try { status = JSON.parse(ns.read(factionWorkIdleStatusFile) || "null"); }
     catch { return null; }
-    const noProgressReasons = new Set(["nothing-actionable", "bladeburner-active", "deferred-invite"]);
+    if(inspectionPauseRemaining()>0)return null;
+    const noProgressReasons = new Set(["nothing-actionable"]);
     if (!status || !noProgressReasons.has(status.reason)) return null;
     if (status.lastAugReset != resetInfo.lastAugReset) return null;
     if (!hasRecentFactionWorkTimestamp(status, maxAgeMs)) return null;
@@ -1021,6 +1023,7 @@ async function getCompanyResetHoldReason(ns, state, resetInfo, status, summary, 
 }
 
 async function shouldDelayAutomatedInstall(ns, resetInfo, status, augsNeeded, augsNeededInclNf, ignoreFactionProgressBlocker = false) {
+    if(inspectionPauseRemaining()>0)return '[MANUAL INSPECTION] Automatic reset paused.';
     if (await checkIfGrafting(ns))
         return `Grafting in progress. Not installing augmentations.`;
     if (!ignoreFactionProgressBlocker) {
@@ -1248,6 +1251,7 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
 }
 
 async function launchAscendForManagedInstall(ns, status, summary, resetInfo, minimumNeuroFlux = 0) {
+    if(inspectionPauseRemaining()>0)return '[MANUAL INSPECTION] Reset handoff postponed.';
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', options['on-reset-script']];
     const exclusions=options['omit-aug'].map(a=>a.replaceAll("_"," "));
@@ -1335,6 +1339,12 @@ function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
 
 async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf11Level) {
     const state = readInstallState(ns, resetInfo);
+    const inspection=inspectionPauseRemaining();
+    if(inspection>0){
+        state.installCountdown=0;
+        writeInstallState(ns,state);
+        return {status:'[MANUAL INSPECTION] Automatic reset paused for '+formatDuration(inspection)+'.'};
+    }
     if (options['money-focus-active']) {
         state.reservedPurchase = 0;
         state.installCountdown = 0;
@@ -1637,12 +1647,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         installCountdown = 0;
         resetStatus = `${earlyInstallReason}\n${resetStatus}`;
     }
-    if (!shouldReset && !adaptive.eligible && factionWorkIdleStatus && summary.pendingAugCount > 0) {
-        shouldReset = true;
-        installCountdown = 0;
-        resetStatus = `Faction work made no progress recently (${factionWorkIdleStatus.reason}), so installing the currently available batch instead of waiting for ` +
-            `${augsNeeded} new augs.\n${resetStatus}`;
-    }
+    // Idle or interrupted faction work alone is not a reason to reset.
     if (bn3FirstInstall) {
         resetStatus = (bn3FirstInstallNfFallback ?
             `BN3 first-install mode: no non-NeuroFlux augmentation is ready; installing maximum affordable NeuroFlux Governor levels instead.` :
