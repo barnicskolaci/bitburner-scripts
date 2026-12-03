@@ -4,6 +4,7 @@ import {
 } from './helpers.js'
 
 import { bn3GangBudget } from './victory-policy.js';
+import { writeBenchmark } from './benchmark-policy.js';
 
 // Global config
 const updateInterval = 200; // We can improve our timing by updating more often than gang stats do (which is every 2 seconds for stats, every 20 seconds for territory)
@@ -15,7 +16,18 @@ const defaultMaxSpendPerTickPermanentEquipment = 0.2; // If the --augmentation-b
 
 // Territory-related variables
 const gangsByPower = ["Speakers for the Dead", "The Dark Army", "The Syndicate", "Tetrads", "Slum Snakes", /* Hack gangs don't scale as far */ "The Black Hand", /* "NiteSec" Been there, not fun. */]
-const territoryEngageThreshold = 0.60; // Minimum average win chance (of gangs with territory) before we engage other clans
+const territoryEngageThreshold = 0.98; // Minimum WORST opponent win chance, not average.
+let lastGangLoss=0;
+function safeGangWarfare({node,worstChance,members,now,lastLoss,finished}){
+    return !finished&&node!==3&&members.length>=6&&worstChance>=territoryEngageThreshold&&
+        now-lastLoss>=300000&&members.filter(m=>m.def>=1000).length>=3;
+}
+function safeWarfareAssignment(member,info,node){
+    // At zero clash chance, safely accumulate power. If clashes are possible,
+    // never expose BN3 members, or vulnerable members in other nodes.
+    return info.territoryClashChance===0&&!info.territoryWarfareEngaged||
+        node!==3&&member.def>=1000;
+}
 let territoryTickDetected = false;
 let territoryTickTime = 20000; // Est. milliseconds until territory *ticks*. Can vary if processing offline time
 let territoryTickWaitPadding = 200; // Start waiting this many milliseconds before we think territory will tick, in case it ticks early (increases automatically after misfires)
@@ -123,6 +135,7 @@ async function initialize(ns) {
     const playerData = await getNsDataThroughFile(ns, 'ns.getPlayer()');
     log(ns, "Collecting gang information...");
     const myGangInfo = await getNsDataThroughFile(ns, 'ns.gang.getGangInformation()');
+    if(resetInfo.currentNode===3&&myGangInfo.territoryWarfareEngaged)await runCommand(ns,'ns.gang.setTerritoryWarfare(false)');
     myGangFaction = myGangInfo.faction;
     if (loggedWaiting)
         log(ns, `SUCCESS: Created gang ${myGangFaction} (At ${formatDuration(Date.now() - resetInfo.lastNodeReset)} into BitNode)`, true, 'success');
@@ -180,7 +193,8 @@ async function initialize(ns) {
     const dictMembers = await (/**@returns{Promise<{[gangMember: string]: GangMemberInfo;}>}*/() =>
         getGangInfoDict(ns, myGangMembers, 'getMemberInformation'))();
     for (const member of Object.values(dictMembers)) // Initialize the current activity of each member
-        assignedTasks[member.name] = (member.task && member.task !== "Unassigned") ? member.task : ("Train " + (isHackGang ? "Hacking" : "Combat"));
+        assignedTasks[member.name] = (member.task && !["Unassigned","Territory Warfare"].includes(member.task)) ? member.task : ("Train " + (isHackGang ? "Hacking" : "Combat"));
+    await updateMemberActivities(ns,dictMembers); // Clear stale warfare tasks before any further work.
     while (myGangMembers.length < 3) await doRecruitMember(ns); // We should be able to recruit our first three members immediately (for free)
     // Peform all updates / actions normally performed on territory tick (every 20 seconds) once before starting the main loop
     lastLoopTime = Date.now()
@@ -242,15 +256,23 @@ async function onTerritoryTick(ns, myGangInfo) {
         lastOtherGangInfo = null;
     }
 
-    // Update gang members in case someone died in a clash
+    // Detect loss before recruiting a replacement.
+    const previousMembers=myGangMembers.slice();
     myGangMembers = await getNsDataThroughFile(ns, 'ns.gang.getMemberNames()');
+    const lost=previousMembers.filter(name=>!myGangMembers.includes(name));
+    if(lost.length){
+        lastGangLoss=Date.now();
+        await runCommand(ns,'ns.gang.setTerritoryWarfare(false)');
+        for(const name of lost){delete assignedTasks[name];delete lastMemberReset[name];}
+        writeBenchmark(ns,{event:"gang_member_loss",members:lost,respect:myGangInfo.respect,territory:myGangInfo.territory,power:myGangInfo.power},"gangs",resetInfo);
+    }
     const canRecruit = await getNsDataThroughFile(ns, 'ns.gang.canRecruitMember()');
     if (canRecruit)
         await doRecruitMember(ns) // Recruit new members if available
     const dictMembers = await getGangInfoDict(ns, myGangMembers, 'getMemberInformation');
     if (!options['no-auto-ascending']) await tryAscendMembers(ns); // Ascend members if we deem it a good time
     await tryUpgradeMembers(ns, dictMembers); // Upgrade members if possible
-    await enableOrDisableWarfare(ns, myGangInfo); // Update whether we should be participating in gang warfare
+    await enableOrDisableWarfare(ns, myGangInfo,dictMembers); // Update whether we should be participating in gang warfare
     const optStat = await getCrimeFocus(ns, myGangInfo);
     // There's a chance we do training instead of work for this next tick. If training, we primarily train our main stat, with a small chance to train less-important stats
     // Money-focused gangs already gain task-relevant experience from crimes. Avoid idling the entire gang for random training;
@@ -269,11 +291,11 @@ async function onTerritoryTick(ns, myGangInfo) {
 async function updateMemberActivities(ns, dictMemberInfo = null, forceTask = null, myGangInfo = null) {
     const dictMembers = dictMemberInfo || (await getGangInfoDict(ns, myGangMembers, 'getMemberInformation'));
     const workOrders = [];
-    const maxMemberDefense = Math.max(...Object.values(dictMembers).map(m => m.def));
     for (const member of Object.values(dictMembers)) { // Set the desired activity of each member
-        let task = forceTask ? forceTask : assignedTasks[member.name];
-        if (forceTask == "Territory Warfare" && myGangInfo.territoryClashChance > 0 && (member.def < 100 || member.def < Math.min(10000, maxMemberDefense * 0.1)))
-            task = assignedTasks[member.name]; // Hack: Spare low-defense members from engaging in in warfare since they have a higher chance of dying
+        const fallback="Train "+(isHackGang?"Hacking":"Combat");
+        let task = forceTask || assignedTasks[member.name] || fallback;
+        if(task==="Territory Warfare"&&(!myGangInfo||!safeWarfareAssignment(member,myGangInfo,resetInfo.currentNode)))
+            task=assignedTasks[member.name]&&assignedTasks[member.name]!=="Territory Warfare"?assignedTasks[member.name]:fallback;
         if (member.task != task) workOrders.push({ name: member.name, task }); // Only bother with the API call if this isn't their current task
     }
     if (workOrders.length == 0) return;
@@ -582,7 +604,7 @@ async function waitForGameUpdate(ns, oldGangInfo) {
 /** Checks whether we should be engaging in warfare based on our gang power and that of other gangs.
  * @param {NS} ns
  * @param {GangGenInfo} myGangInfo **/
-async function enableOrDisableWarfare(ns, myGangInfo) {
+async function enableOrDisableWarfare(ns, myGangInfo,dictMembers) {
     warfareFinished = Math.round(myGangInfo.territory * 2 ** 20) / 2 ** 20 /* Handle API imprecision */ >= 1;
     if (warfareFinished && !myGangInfo.territoryWarfareEngaged) return; // No need to engage once we hit 100%
     const otherGangs = await getOtherGangInformation(ns); // Returns dict of { [gangName]: { "power": Number, "territory": Number } }
@@ -596,7 +618,12 @@ async function enableOrDisableWarfare(ns, myGangInfo) {
     }
     // Turn on territory warfare only if we have a better than <territoryEngageThreshold>% chance of beating our random opponent
     const averageWinChance = totalWinChance / totalActiveGangs;
-    const shouldEngage = !warfareFinished && territoryEngageThreshold <= averageWinChance;
+    const shouldEngage = totalActiveGangs>0&&safeGangWarfare({node:resetInfo.currentNode,worstChance:lowestWinChance,
+        members:Object.values(dictMembers),now:Date.now(),lastLoss:lastGangLoss,finished:warfareFinished});
+    writeBenchmark(ns,{event:"gang_progress",members:Object.values(dictMembers).map(m=>({name:m.name,task:m.task,def:m.def,earnedRespect:m.earnedRespect})),
+        respect:myGangInfo.respect,respectRate:myGangInfo.respectGainRate,moneyRate:myGangInfo.moneyGainRate,
+        territory:myGangInfo.territory,power:myGangInfo.power,worstChance:lowestWinChance,clashChance:myGangInfo.territoryClashChance,
+        engaged:myGangInfo.territoryWarfareEngaged,shouldEngage},"gangs",resetInfo);
     if (shouldEngage != myGangInfo.territoryWarfareEngaged) {
         log(ns, (warfareFinished ? 'SUCCESS' : 'INFO') + `: Toggling participation in territory warfare to ${shouldEngage}. Our power: ${formatNumberShort(myGangInfo.power)}. ` +
             (!warfareFinished ? `Lowest win chance is ${(100 * lowestWinChance).toFixed(2)}% with ${lowestWinChanceGang} (power ${formatNumberShort(otherGangs[lowestWinChanceGang]?.power)}). ` +
