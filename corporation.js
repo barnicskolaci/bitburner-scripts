@@ -619,12 +619,14 @@ async function tryRaiseCapital(ns) {
         // If we've finished round 4, clear our raising capital flag.
         if (offer.round > 4) raisingCapital = 0;
         let willAccept = true;
+        const fundingBlockers = [];
         if (offer && offer.round <= 4) {
             log(ns, `Considering raising private capital round ${offer.round}. Offered ${mf(offer.funds)} for ${nf(offer.shares)} shares.`);
 
             // Make sure all employees are happy.
             let satisfied = allEmployeesSatisfied(ns);
             if (!satisfied) {
+                fundingBlockers.push('employee-wellness');
                 let prefix = '    *';
                 if (!willAccept) prefix = '     ';
                 log(ns, `${prefix}  Round ${offer.round} financing waiting on employee stats to stabilize.`);
@@ -636,6 +638,7 @@ async function tryRaiseCapital(ns) {
                 let industry = getIndustry(division);
                 for (const city of division.cities) {
                     if (!ns.corporation.hasWarehouse(division.name, city)) {
+                        fundingBlockers.push('missing-warehouse:'+division.name+'/'+city);
                         let prefix = '    *';
                         if (!willAccept) prefix = '     ';
                         logOnce(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name}/${city} warehouse.`);
@@ -646,6 +649,7 @@ async function tryRaiseCapital(ns) {
                     let warehouseSpaceRequiredForCycle = getReservedWarehouseSpace(ns, industry, division, city);
                     let warehouseSpaceAvailable = warehouse.size - warehouseSpaceRequiredForCycle - warehouse.sizeUsed;
                     if (warehouseSpaceAvailable > warehouseSpaceRequiredForCycle * 0.2) {
+                        fundingBlockers.push('warehouse-fill:'+division.name+'/'+city);
                         let prefix = '    *';
                         if (!willAccept) prefix = '     ';
                         log(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name} warehouses to gain materials.`);
@@ -659,6 +663,7 @@ async function tryRaiseCapital(ns) {
                 const maxProducts = getMaxProducts(ns, division.name);
                 let industry = getIndustry(division);
                 if (industry.makesProducts && division.products.length < maxProducts) {
+                    fundingBlockers.push('product-count:'+division.name);
                     let prefix = '    *';
                     if (!willAccept) prefix = '     ';
                     log(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name} division to create products (${division.products.length}/${maxProducts})`);
@@ -670,6 +675,7 @@ async function tryRaiseCapital(ns) {
                         .map((prodName) => tryGetProduct(ns, division.name, prodName, getDivisionProductCity(division)))
                         .filter((prod) => prod && prod.developmentProgress >= 100);
                     if (completeProducts.length < maxProducts) {
+                        fundingBlockers.push('product-development:'+division.name);
                         let prefix = '    *';
                         if (!willAccept) prefix = '     ';
                         log(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name} division to complete products (${completeProducts.length}/${maxProducts})`);
@@ -683,6 +689,7 @@ async function tryRaiseCapital(ns) {
             if (willAccept) raisingCapital++;
             else raisingCapital = 0;
 
+            try { ns.write('/Temp/corporation-funding-status.txt',JSON.stringify({pid:ns.pid,updated:Date.now(),round:offer.round,willAccept,raisingCapital,blockers:fundingBlockers}), 'w'); } catch {}
             // If we've passed all the checks, then accept the next round of funding.
             if (options['can-accept-funding'] && raisingCapital > 4 && !options.mock) {
                 let success = ns.corporation.acceptInvestmentOffer();
@@ -708,6 +715,12 @@ async function tryRaiseCapital(ns) {
     } else {
         // We're public, so we can't be raising capital.
         raisingCapital = 0;
+        if (!options.mock && currentNode===3 && myCorporation.dividendRate===0 &&
+            myCorporation.revenue>myCorporation.expenses && myCorporation.funds>=options['reserve-amount']+extraReserve+10e9 &&
+            !corporationHasDevelopmentBacklog(ns)) {
+            ns.corporation.issueDividends(0.1);
+            log(ns,'Restored 10% dividends on profitable, adequately funded BN3 corporation.');
+        }
         const issuedFunds = tryIssueNewSharesForGrowth(ns);
         if (issuedFunds > 0) myCorporation = ns.corporation.getCorporation();
         tryBuyBackShares(ns);
