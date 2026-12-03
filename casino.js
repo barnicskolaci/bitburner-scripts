@@ -36,6 +36,7 @@ function filterArgsForGame(game, rawArgs) {
         '--enable-logging',
         '--training-bet',
         '--disable-gym-training',
+        '--disable-darknet',
         '--kill-all-scripts',
         '--no-deleting-remote-files',
         '--on-completion-script',
