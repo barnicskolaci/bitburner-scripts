@@ -187,6 +187,8 @@ export async function main(ns) {
                 continue;
             }
 
+            const rootCrawler=findRunningProcess(ns,darkweb,worker);
+            if(rootCrawler&&workerGeneration(rootCrawler)>generation){await ns.sleep(interval);continue;}
             if(!await ns.scp(worker, darkweb, "home"))throw Error("Could not copy crawler to darkweb");
             if (phishingWorker && ns.fileExists(phishingWorker, "home")) await ns.scp(phishingWorker, darkweb, "home");
             if (!options["disable-migration"] && ns.fileExists(migrationWorker, "home")) await ns.scp(migrationWorker, darkweb, "home");
@@ -206,8 +208,7 @@ export async function main(ns) {
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
             // Stop old-generation workers only after copying the updated root files.
-            const rootCrawler=findRunningProcess(ns,darkweb,worker);
-            if(rootCrawler&&workerGeneration(rootCrawler)>generation){await ns.sleep(interval);continue;}
+
             if(!rootCrawler||workerGeneration(rootCrawler)<generation){
                 const names=new Set([worker,phishingWorker,migrationWorker,stockWorker,stormWorker,stasis,"share-home-worker.js"]);
                 for(const p of ns.ps(darkweb))if(names.has(p.filename.split("/").pop()))ns.kill(p.pid);
