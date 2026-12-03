@@ -437,7 +437,8 @@ function focusedStatus(ns,round,core,blockers,decision){
         raisingCapital:decision.settle?1:0,blockers,reason:decision.reason,offer:myCorporation.public?null:ns.corporation.getInvestmentOffer().funds,
         funds:myCorporation.funds,profit:myCorporation.revenue-myCorporation.expenses,public:myCorporation.public,
         divisions:focusedIndustries.map(name=>{const d=core[name];return d?{name,division:d.name,cities:d.cities.length,
-            research:d.researchPoints,headquarters:ns.corporation.getOffice(d.name,focusedProductCity(ns,d)).size,products:d.products.map(p=>({name:p,progress:tryGetProduct(ns,d.name,p,focusedProductCity(ns,d))?.developmentProgress??null})),
+            research:d.researchPoints,hqCity:focusedProductCity(ns,d),headquarters:ns.corporation.getOffice(d.name,focusedProductCity(ns,d)).size,
+            nextSeatCost:name==="Tobacco"?ns.corporation.getOfficeSizeUpgradeCost(d.name,focusedProductCity(ns,d),1):null,products:d.products.map(p=>({name:p,progress:tryGetProduct(ns,d.name,p,focusedProductCity(ns,d))?.developmentProgress??null})),
             profit:d.lastCycleRevenue-d.lastCycleExpenses}:null;}).filter(Boolean)};
     ns.write("/Temp/corporation-funding-status.txt",JSON.stringify(snap),"w");
 }
@@ -490,7 +491,8 @@ async function manageFocusedBn3(ns){
         corp.getOffice(tobacco.name,focusedProductCity(ns,tobacco)).size<12;
     // A fixed billion-dollar floor prevents even a single seat at a stalled public HQ.
     // Preserve an operating runway instead during recovery, then restore normal reserves.
-    const reserve=recoveringHQ?Math.max(100e6,Math.max(0,myCorporation.expenses)*60):Math.max(1e9,Number(options["reserve-amount"])||0);
+    const recoveringProducts=myCorporation.public&&tobacco&&tobacco.products.length<2;
+    const reserve=(recoveringHQ||recoveringProducts)?Math.max(100e6,Math.max(0,myCorporation.expenses)*60):Math.max(1e9,Number(options["reserve-amount"])||0);
     const profit=myCorporation.revenue-myCorporation.expenses;
     const required=focusedRequiredIndustries(round);
     // Seed funding grants both APIs in BN3. Recover cleanly if an existing corp lacks either.
@@ -643,7 +645,7 @@ async function manageFocusedBn3(ns){
     focusedRoutes(ns,core);
     if(round>=3&&core.Tobacco){
         const d=corp.getDivision(core.Tobacco.name),city=focusedProductCity(ns,d);
-        // Preserve at least half the research pool; TA-II is bought with its prerequisite together.
+        // Buy the research multiplier promptly; TA-II is bought with its prerequisite together.
         const research=d.researchPoints;
         if(!corp.hasResearched(d.name,"Hi-Tech R&D Laboratory")&&research>=corp.getResearchCost(d.name,"Hi-Tech R&D Laboratory"))
             corp.research(d.name,"Hi-Tech R&D Laboratory");
@@ -660,8 +662,7 @@ async function manageFocusedBn3(ns){
             // design and advertising scale with investment^0.1 in v3.0.1.
             const cost=underfunded?Math.max(100e6,Math.min(500e6,cash*.10)):Math.max(minimumProductInvestment,cash*.02);
             const hasEmptySlot=d.products.length<getMaxProducts(ns,d.name);
-            if(underfunded&&!hasEmptySlot){/* preserve existing completed products */}else
-            if(cost<=remaining&&cost<=corp.getCorporation().funds-reserve){
+            if((!underfunded||hasEmptySlot)&&cost<=remaining&&cost<=corp.getCorporation().funds-reserve){
                 if(d.products.length>=getMaxProducts(ns,d.name)){
                     // Never remove the only completed product; replace the weakest of at least two.
                     const weakest=products.filter(p=>p.developmentProgress>=100).sort((a,b)=>a.rating-b.rating)[0];
