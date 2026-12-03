@@ -1,13 +1,7 @@
-import {
-    log, disableLogs, getFilePath, getConfiguration, formatNumberShort, formatRam,
-    getNsDataThroughFile, waitForProcessToComplete, getActiveSourceFiles, instanceCount, unEscapeArrayArgs,
-    tail, formatDuration
-} from './helpers.js'
-
+import { log, disableLogs, getFilePath, getConfiguration, formatNumberShort, formatRam, getNsDataThroughFile, waitForProcessToComplete, getActiveSourceFiles, instanceCount, unEscapeArrayArgs, tail, formatDuration } from './helpers.js';
 // Name of the external script that will be created and called to generate charges
 const chargeScript = "/Temp/stanek.js.charge.js";
 let awakeningRep = 1E6, serenityRep = 100E6; // Base reputation cost - can be scaled by bitnode multipliers
-
 const argsSchema = [
     ['reserved-ram', 32], // Don't use this RAM
     ['reserved-ram-ideal', 64], // Leave this amount of RAM free if it represents less than 5% of available RAM
@@ -22,35 +16,50 @@ const argsSchema = [
     ['no-tail', false], // By default, keeps a tail window open, because it's pretty important to know when this script is running (can't use home for anything else)
     ['reputation-threshold', 0.2], // By default, if we are this close to the rep needed for an unowned stanek upgrade (e.g. "Stanek's Gift - Serenity"), we will keep charging despite the 'max-charges' setting
 ];
-
-export function autocomplete(data, args) {
+export function autocomplete(data, _args) {
     data.flags(argsSchema);
     return [];
 }
-
-let options, currentServer, maxCharges, idealReservedRam, chargeAttempts, sf4Level, shouldContinueForAug, progressBaselines;
-
+let options = {
+    'reserved-ram': 32,
+    'reserved-ram-ideal': 64,
+    'max-charges': 120,
+    'on-startup-script': null,
+    'on-startup-script-args': [],
+    'on-completion-script': null,
+    'on-completion-script-args': [],
+    'no-tail': false,
+    'reputation-threshold': 0.2,
+};
+let currentServer = '';
+let maxCharges = 120;
+let idealReservedRam = 32;
+let chargeAttempts = {};
+let sf4Level = 0;
+let shouldContinueForAug = () => false;
+let progressBaselines = {};
 /** Maximizes charge on stanek fragments based on current home RAM.
  * NOTE: You should have no other scripts running on home while you do this to get the best peak charge possible
  *       Stanek stats benefit more from charges with a high avg RAM used per charge, rather than just more charges.
  * @param {NS} ns **/
 export async function main(ns) {
     const runOptions = getConfiguration(ns, argsSchema);
-    if (!runOptions || await instanceCount(ns) > 1) return; // Prevent multiple instances of this script from being started, even with different args.
+    if (!runOptions || await instanceCount(ns) > 1)
+        return; // Prevent multiple instances of this script from being started, even with different args.
     options = runOptions; // We don't set the global "options" until we're sure this is the only running instance
-    disableLogs(ns, ['sleep', 'run', 'getServerMaxRam', 'getServerUsedRam'])
-
+    disableLogs(ns, ['sleep', 'run', 'getServerMaxRam', 'getServerUsedRam']);
     // Validate whether we can run
     if ((await getActiveFragments(ns)).length == 0) {
         // Try to run our helper script to set up the grid
         const pid = ns.run(getFilePath('stanek.js.create.js'));
-        if (pid) await waitForProcessToComplete(ns, pid);
-        else log(ns, "ERROR while attempting to run stanek.js.create.js (pid was 0)");
+        if (pid)
+            await waitForProcessToComplete(ns, pid);
+        else
+            log(ns, "ERROR while attempting to run stanek.js.create.js (pid was 0)");
         // Verify that this worked.
         if ((await getActiveFragments(ns)).length == 0)
             return log(ns, "ERROR: You must manually populate your stanek grid with your desired fragments before you run this script to charge them.", true, 'error');
     }
-
     currentServer = await getNsDataThroughFile(ns, `ns.getHostname()`);
     maxCharges = options['max-charges']; // Don't bother adding charges beyond this amount
     idealReservedRam = 32; // Reserve this much RAM, if it wouldnt make a big difference anyway. Leaves room for other temp-scripts to spawn.
@@ -61,61 +70,64 @@ export async function main(ns) {
         if (ns.run(startupScript, 1, ...startupArgs)) {
             log(ns, `INFO: Stanek.js is launching accompanying 'on-startup-script': ${startupScript}...`, false, 'info');
             await ns.sleep(1000); // Give time for the accompanying script to start up and consume its required RAM footprint.
-        } else
+        }
+        else
             log(ns, `WARNING: Stanek.js has started successfully, but failed to launch accompanying 'on-startup-script': ${startupScript}...`, false, 'warning');
     }
     chargeAttempts = {}; // We keep track of how many times we've charged each segment, to work around a placement bug where fragments can overlap, and then don't register charge
     progressBaselines = {};
-
     const chargeScriptBody = "export async function main(ns) { await ns.stanek.chargeFragment(ns.args[0], ns.args[1]); }";
-    const checkOnChargeScript = () => { // We must use this periodically since cleanup might be run while we're charging.
+    const checkOnChargeScript = () => {
         // Check if our charge script exists. If not, we can create it (facilitates copying stanek.js to a new server to run)
         if (ns.read(chargeScript) != chargeScriptBody)
             ns.write(chargeScript, chargeScriptBody, "w");
-    }
-
+    };
     // Check what augs we own and establish the theshold to continue grinding REP if we're close to one.
     const ownedSourceFiles = await getActiveSourceFiles(ns);
     sf4Level = ownedSourceFiles[4] || 0;
     shouldContinueForAug = () => false;
     if (sf4Level == 0) {
         log(ns, `INFO: SF4 required to get owned faction rep and augmentation info. Ignoring the --reputation-threshold setting.`);
-    } else {
+    }
+    else {
         const ownedAugmentations = await getNsDataThroughFile(ns, `ns.singularity.getOwnedAugmentations(true)`, '/Temp/player-augs-purchased.txt');
         const [strAwakening, strSerenity] = ["Stanek's Gift - Awakening", "Stanek's Gift - Serenity"];
         const [awakeningOwned, serenityOwned] = [ownedAugmentations.includes(strAwakening), ownedAugmentations.includes(strSerenity)];
         if (!awakeningOwned || !serenityOwned) {
-            [awakeningRep, serenityRep] = await getNsDataThroughFile(ns,
-                `[${[strAwakening, strSerenity].map(a => `ns.singularity.getAugmentationRepReq(\"${a}\")`)}]`,
-                '/Temp/stanek-aug-rep-reqs.txt');
+            [awakeningRep, serenityRep] = await getNsDataThroughFile(ns, `[${[strAwakening, strSerenity].map(a => `ns.singularity.getAugmentationRepReq(\"${a}\")`)}]`, '/Temp/stanek-aug-rep-reqs.txt');
             log(ns, `INFO: Stanek Augmentations Rep Requirements are Awakening: ${formatNumberShort(awakeningRep)}, ` +
                 `Serenity: ${formatNumberShort(serenityRep)} (--reputation-threshold = ${options['reputation-threshold']})`);
         }
         shouldContinueForAug = (currentRep) => // return true if currentRep is high enough that we should keep grinding for the next unowned aug
-            !awakeningOwned && options['reputation-threshold'] * awakeningRep <= currentRep && currentRep < awakeningRep ||
-            !serenityOwned && options['reputation-threshold'] * serenityRep <= currentRep && currentRep < serenityRep
+         !awakeningOwned && runOptions['reputation-threshold'] * awakeningRep <= currentRep && currentRep < awakeningRep ||
+            !serenityOwned && runOptions['reputation-threshold'] * serenityRep <= currentRep && currentRep < serenityRep;
     }
-
     // Start the main stanek loop
     let lastLoopSuccessful = true;
     while (true) {
         await ns.sleep(lastLoopSuccessful ? 10 : 1000); // Only sleep a short while between charges if things are going well
         lastLoopSuccessful = false;
         try {
-            if (!options['no-tail']) tail(ns); // Keep a tail window open unless otherwise configured
+            if (!options['no-tail'])
+                tail(ns); // Keep a tail window open unless otherwise configured
             checkOnChargeScript();
             const fragmentsToCharge = await getFragmentsToCharge(ns);
-            if (fragmentsToCharge === undefined) continue;
-            if (fragmentsToCharge.length == 0) break; // All fragments at max desired charge
+            if (fragmentsToCharge === undefined)
+                continue;
+            if (fragmentsToCharge.length == 0)
+                break; // All fragments at max desired charge
             lastLoopSuccessful = await tryChargeAllFragments(ns, fragmentsToCharge);
         }
         catch (err) {
+            const message = typeof err === 'string' ? err : err instanceof Error
+                ? err.message || JSON.stringify(err)
+                : typeof err === 'object' && err !== null && 'message' in err && err.message
+                    ? String(err.message) : JSON.stringify(err);
             log(ns, `WARNING: stanek.js Caught (and suppressed) an unexpected error in the main loop:\n` +
-                (typeof err === 'string' ? err : err.message || JSON.stringify(err)), false, 'warning');
+                message, false, 'warning');
         }
     }
     log(ns, `SUCCESS: All stanek fragments at desired charge ${maxCharges}`, true, 'success');
-
     // Run the completion script before shutting down
     let completionScript = options['on-completion-script'];
     let completionArgs = unEscapeArrayArgs(options['on-completion-script-args']);
@@ -124,11 +136,11 @@ export async function main(ns) {
             log(ns, `INFO: Stanek.js shutting down and launching ${completionScript}...`, false, 'info');
             if (!options['no-tail'])
                 ns.ui.closeTail(); // Close the tail window if we opened it
-        } else
+        }
+        else
             log(ns, `WARNING: Stanek.js shutting down, but failed to launch ${completionScript}...`, false, 'warning');
     }
 }
-
 /** Get Fragments to Charge
  * @param {NS} ns
  * @returns {Promise<ActiveFragment[]>} whether all fragments were charged successfully **/
@@ -142,7 +154,6 @@ async function getFragmentsToCharge(ns) {
     // If we have SF4, get our updated faction rep, and determine if we should continue past --max-charges to earn rep for the next augmentation
     const churchRep = sf4Level ? await getNsDataThroughFile(ns, 'ns.singularity.getFactionRep(ns.args[0])', null, ["Church of the Machine God"]) : 0;
     const shouldContinue = shouldContinueForAug(churchRep);
-
     // Collect information about each fragment's charge status, and prepare a status update
     let fragmentSummary = '';
     let minCharges = Number.MAX_SAFE_INTEGER;
@@ -156,12 +167,14 @@ async function getFragmentsToCharge(ns) {
                 log(ns, `WARNING: Detected that fragment ${fragment.id} at [${fragment.x},${fragment.y}] is not accepting charge nano (root overlaps with another segment root?)`, true, 'warning');
                 chargeAttempts[fragment.id] = 2; // Hack: We will never try to charge this fragment again. Abuse this dict value so we don't see htis log again.
             }
-        } else if (fragment.id < 100) {
+        }
+        else if (fragment.id < 100) {
             minRawCharges = Math.min(minRawCharges, fragment.numCharge);
-            minCharges = Math.min(minCharges, fragment.numCharge) // Track the least-charged fragment (ignoring fragments that take no charge)
+            minCharges = Math.min(minCharges, fragment.numCharge); // Track the least-charged fragment (ignoring fragments that take no charge)
         }
     }
-    if (minRawCharges == Number.MAX_SAFE_INTEGER) minRawCharges = 0;
+    if (minRawCharges == Number.MAX_SAFE_INTEGER)
+        minRawCharges = 0;
     minCharges = Math.ceil(minCharges); // Fractional charges now occur. Round these up.
     if (minCharges >= maxCharges && !shouldContinue && fragments.some(f => (chargeAttempts[f.id] || 0) > 0))
         return []; // Max charges reached
@@ -177,14 +190,12 @@ async function getFragmentsToCharge(ns) {
         `Current charges:\n${fragmentSummary}`);
     return fragmentsToCharge;
 }
-
 function formatTargetStatus(key, currentValue, targetValue, unit) {
     const eta = estimateProgressEta(key, currentValue, targetValue);
     const current = key == 'rep' ? formatNumberShort(currentValue) : currentValue.toFixed(1);
     const target = key == 'rep' ? formatNumberShort(targetValue) : targetValue;
     return `${current}/${target} ${unit}, ETA ${Number.isFinite(eta) ? formatDuration(eta) : 'estimating'}`;
 }
-
 function estimateProgressEta(key, currentValue, targetValue) {
     const now = Date.now();
     const baseline = progressBaselines[key];
@@ -192,13 +203,14 @@ function estimateProgressEta(key, currentValue, targetValue) {
         progressBaselines[key] = { currentValue, targetValue, time: now };
         return Number.NaN;
     }
-    if (currentValue >= targetValue) return 0;
+    if (currentValue >= targetValue)
+        return 0;
     const elapsed = now - baseline.time;
     const progress = currentValue - baseline.currentValue;
-    if (elapsed < 5000 || progress <= 0) return Number.NaN;
+    if (elapsed < 5000 || progress <= 0)
+        return Number.NaN;
     return (targetValue - currentValue) / (progress / elapsed);
 }
-
 /** Try to charge all the specified fragments using available ram
  * @param {NS} ns
  * @returns {Promise<bool>} whether all fragments were charged successfully **/
@@ -222,8 +234,8 @@ async function tryChargeAllFragments(ns, fragmentsToCharge) {
         await waitForProcessToComplete(ns, pid);
         chargeAttempts[fragment.id] = 1 + (chargeAttempts[fragment.id] || 0);
     }
+    return undefined;
 }
-
 /** Get the current active stanek fragments
  * @param {NS} ns
  * @returns {Promise<ActiveFragment[]>} **/
