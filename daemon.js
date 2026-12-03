@@ -212,7 +212,7 @@ export async function main(ns) {
     let playerInGang = false;
     let corporationLaunchGateStatus = null;
     let corporationLaunchGateStatusTime = 0;
-    let lastBn3CorpAdmission = 0, lastCorpSnapshot = 0;
+    let lastBn3CorpAdmission = 0, lastCorpSnapshot = 0, directCorpFailures = 0;
     const corpLeaseFile = '/Temp/corporation-home-lease.txt';
     let hacknetHashStatus = null;
     let hacknetHashStatusTime = 0;
@@ -428,15 +428,22 @@ export async function main(ns) {
         // Lease only a viable missing manager; expire automatically if daemon stops.
         const pending=direct&&!running?cost:0;
         ns.write(corpLeaseFile,JSON.stringify({pid:ns.pid,updated:Date.now(),pendingRam:pending}),"w");
-        if(!enabled||running)return;
+        if(!enabled||running){directCorpFailures=0;return;}
         let pid=0,reason=direct?"waiting-for-ram":"remote-fallback-or-invalid-script";
-        if(direct&&free>=cost+homeReservedRam){
+        if(directCorpFailures>=2)reason="diagnostic-launcher-fallback";
+        if(direct&&directCorpFailures<2&&free>=cost+homeReservedRam){
             try {
                 pid=ns.exec(getFilePath("corporation.js"),"home",{threads:1,temporary:false},
                     ...(!openTailWindows?["--no-tail-windows"]:[]));
                 reason=pid?"started":"exec-returned-zero";
             }catch(error){reason="exec-error: "+getErrorInfo(error);}
-            if(pid)ns.write(corpLeaseFile,JSON.stringify({pid:ns.pid,updated:Date.now(),pendingRam:0}),"w");
+            if(pid){
+                directCorpFailures=0;
+                ns.write(corpLeaseFile,JSON.stringify({pid:ns.pid,updated:Date.now(),pendingRam:0}),"w");
+            }else{
+                directCorpFailures++;
+                ns.print('WARN: Corporation direct launch rejected: '+reason+' ('+directCorpFailures+'/2 before diagnostic fallback).');
+            }
         }
         writeBenchmark(ns,{event:"corporation_admission",requiredRam:cost,freeRam:free,
             reserveRam:homeReservedRam,pendingRam:pid?0:pending,launchedPid:pid,reason},"daemon",benchmarkResetInfo);
@@ -700,7 +707,7 @@ export async function main(ns) {
             if (!(bitNodeN == 3 || (dictSourceFiles[3] ?? 0) >= 3)) return false;
             if (whichServerIsRunning(ns, 'corporation.js', false)[0] != null) return false;
             if (!hasFreeRamForScript(ns, getFilePath('corporation.js'), shouldBypassCorporationHomeRamGate())) return false;
-            if (bitNodeN == 3) return !canAdmitBn3CorpOnHome(ns); // Direct home admission handles normal BN3; retain remote fallback.
+            if (bitNodeN == 3) return !canAdmitBn3CorpOnHome(ns) || directCorpFailures>=2; // Retain diagnostic/remote fallback.
             const status = await getCorporationLaunchGateStatus(ns);
             if (!status) return true; // If the lightweight preflight fails, let run-corporation.js perform its own startup checks.
             return status.hasCorporation || status.netWorth >= corporationSelfFundingCost;
