@@ -335,13 +335,16 @@ async function optimizeGangCrime(ns, myGangInfo, optStat = null) {
         wanted: computeWantedGains(myGangInfo, taskName, m),
     })).filter(task => task.wanted <= 0 || task.money > 0 || task.respect > 0)])); // Completely remove tasks that offer no gains, but would generate wanted levels
     const getObjectiveGain = task => getGangObjectiveGain(task, optStat);
-    // Train the weakest half while preserving the strongest income/respect producers.
+    // Train recent recruits/ascensions and genuinely weak members, not half
+    // the roster forever. Established members can earn recruitment respect.
     const development=new Set();
     if(resetInfo.currentNode===3&&!options['no-training']){
-        const ranked=Object.values(dictMembers).sort((a,b)=>importantStats.reduce((n,k)=>n+a[k]-b[k],0));
-        const count=Math.max(1,Math.floor(ranked.length/2));
-        for(const m of ranked.slice(0,count))development.add(m.name);
-        for(const m of ranked)if(Date.now()-(lastMemberReset[m.name]||0)<options['min-training-ticks']*territoryTickTime)development.add(m.name);
+        const strength=m=>importantStats.reduce((n,k)=>n+Math.max(0,m[k]||0),0)/importantStats.length;
+        const ranked=Object.values(dictMembers).sort((a,b)=>strength(a)-strength(b));
+        const best=ranked.length?strength(ranked[ranked.length-1]):0;
+        const floor=Math.max(100,Math.min(300,best*.65));
+        for(const m of ranked)if(Date.now()-(lastMemberReset[m.name]||0)<options['min-training-ticks']*territoryTickTime||
+            strength(m)<floor)development.add(m.name);
         // Restrict the optimizer's search itself, including its wanted-recovery pass.
         for(const name of development)memberTaskRates[name]=memberTaskRates[name].filter(t=>t.name==="Train "+(isHackGang?"Hacking":"Combat"));
     }
@@ -502,11 +505,12 @@ async function tryAscendMembers(ns,dictMembers={},info={}) {
     const dictAscensionResults = await getGangInfoDict(ns, myGangMembers, 'getAscensionResult');
     if(resetInfo.currentNode===3){
         const now=Date.now();
-        // Ascend at most one member per 3 minutes; avoid repeatedly sacrificing
-        // the gang's recruitment capital. Prefer strong gains at low respect loss.
-        if(Object.values(lastMemberReset).some(t=>now-t<180000))return;
+        // Preserve recruitment capital. Wait for a meaningful multiplier gain
+        // instead of repeatedly resetting otherwise productive members.
+        if(Object.values(lastMemberReset).some(t=>now-t<300000))return;
+        const maxRespectLoss=Math.max(0,info.respect*(myGangMembers.length<12?.03:.10));
         const candidates=myGangMembers.map(name=>({name,result:dictAscensionResults[name],m:dictMembers[name]}))
-            .filter(x=>x.result&&x.m&&importantStats.some(k=>x.result[k]>=1.30)&&x.m.earnedRespect<=Math.max(100,info.respect*.15))
+            .filter(x=>x.result&&x.m&&importantStats.some(k=>x.result[k]>=1.45)&&x.m.earnedRespect<=maxRespectLoss)
             .sort((a,b)=>Math.max(...importantStats.map(k=>b.result[k]))-Math.max(...importantStats.map(k=>a.result[k])));
         const best=candidates[0];if(!best)return;
         const result=await getNsDataThroughFile(ns,'ns.gang.ascendMember(ns.args[0])',null,[best.name]);
