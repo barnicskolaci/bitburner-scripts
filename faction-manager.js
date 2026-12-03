@@ -1728,6 +1728,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         benchmarkPurchase(ns,'bn3_reset_value',{...value,gain,effectiveMult,names});
         if(!value.allow){state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);return {status:'[BN3 VICTORY] '+value.reason+'; hacking multiplier gain '+product("hacking").toFixed(3)+'x.'};}
         shouldReset=true;earlyInstallReason='[BN3 VICTORY] '+value.reason;installCountdown=0;
+        resetStatus=earlyInstallReason+"; projected hacking multiplier "+product("hacking").toFixed(3)+"x.\n"+baseResetStatus;
     }
     // Repeatable-only installs have their own break-even decision.
     if (nfLeftoverOnly && !installTargetReady && summary.pendingAugCount === 0) shouldReset = false;
