@@ -230,3 +230,38 @@ export function createCasinoDarknetBootstrap(ns,enabled=true){
         }catch(error){ns.print("INFO: Optional casino Darknet deferred: "+String(error));}
     };
 }
+
+
+/** A bounded XP worker during high-RAM casino handoffs. No UI actions or spending.
+ * Keep the low-RAM casino script's API footprint unchanged via a temporary helper. */
+const casinoXpBootstrapSource=`export async function main(ns){
+    try{
+        const script="/Remote/weak-target.js",target="n00dles";
+        if(ns.getServerMaxRam("home")<64||!ns.fileExists(script,"home"))return;
+        if(ns.ps("home").some(p=>p.filename===script&&p.args.includes("casino-bootstrap")))return;
+        if(!ns.hasRootAccess(target))ns.nuke(target);
+        if(!ns.hasRootAccess(target))return;
+        const free=ns.getServerMaxRam("home")-ns.getServerUsedRam("home"),ram=ns.getScriptRam(script,"home");
+        const threads=ram>0?Math.floor(Math.min(free*.8,Math.max(0,free-32))/ram):0;
+        if(threads>0)ns.run(script,{threads,preventDuplicates:true},target,Date.now(),0,"weakenForXp",true,true,"casino-bootstrap");
+    }catch(e){ns.print("INFO: Casino XP deferred: "+String(e));}
+}`;
+export function createCasinoXpBootstrap(ns){
+    let next=0;
+    const file="/Temp/casino-xp-bootstrap.js";
+    return {
+        sync(){
+            if(Date.now()<next)return;
+            next=Date.now()+15000;
+            try{
+                if(ns.getServerMaxRam("home")<64||ns.ps("home").some(p=>p.args.includes("casino-bootstrap")||p.filename===file))return;
+                if(ns.read(file)!==casinoXpBootstrapSource)ns.write(file,casinoXpBootstrapSource,"w");
+                ns.run(file,{threads:1,temporary:true});
+            }catch(e){ns.print("INFO: Casino XP helper deferred: "+String(e));}
+        },
+        stop(){
+            for(const p of ns.ps("home"))
+                if(p.filename===file||p.args.includes("casino-bootstrap"))ns.kill(p.pid);
+        }
+    };
+}
