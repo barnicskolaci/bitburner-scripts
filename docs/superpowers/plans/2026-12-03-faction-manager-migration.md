@@ -44,7 +44,7 @@
 - Generated: `faction-manager.js`
 
 - [ ] Type the Netscript entry points, argument schema, manager state, data records, and helper results without weakening compiler settings.
-- [ ] An initial sidecar trial produced 824 strict TypeScript diagnostics; it was removed. Define the shared domain types and characterize purchase, donation, and reset behavior before retrying.
+- [ ] Two sidecar trials produced 824 and 793 strict diagnostics (the second imported `NS`); both were removed. Define the shared domain types and characterize purchase, donation, and reset behavior before retrying.
 - [ ] Compile and run the focused regression against generated JavaScript after the full typing is complete.
 
 ### Task 3: Full verification and record
