@@ -1,5 +1,3 @@
-// Entry positions and skill weights from v3.0.1 JobTracks and CompanyPositionsMetadata.
-// Singularity exposes live requirements and wages, but not the reputation weights.
 const jobTrackEntries = {
     Software: "Software Engineering Intern",
     "Software Consultant": "Software Consultant",
@@ -54,23 +52,34 @@ const jobWeights = {
     "Part-time Employee": [1, 0, 70, 10, 0, 10, 10],
 };
 const jobSkills = ["hacking", "charisma", "strength", "defense", "dexterity", "agility"];
-
 export function selectCompanyJob({ positions, skills, rep, currentName }) {
-    const byName = new Map(positions.map(position => [position.name, position]));
-    const qualifies = position => position && rep >= position.requiredReputation &&
+    const byName = new Map(positions.map((position) => [position.name, position]));
+    const qualifies = (position) => !!position && rep >= position.requiredReputation &&
         Object.entries(position.requiredSkills).every(([skill, level]) => (skills[skill] ?? 0) >= level);
     // Intelligence and the player's company rep multipliers are common to all jobs here.
-    const score = position => {
-        const [multiplier, ...weights] = jobWeights[position?.name] ?? [];
-        return multiplier * weights.reduce((sum, weight, index) => sum + weight * (skills[jobSkills[index]] ?? 0), 0);
+    const score = (position) => {
+        const [multiplier, ...weights] = position ? jobWeights[position.name] ?? [] : [];
+        return (multiplier ?? Number.NaN) * weights.reduce((sum, weight, index) => {
+            const skill = jobSkills[index];
+            return sum + weight * (skill ? skills[skill] ?? 0 : 0);
+        }, 0);
     };
-    let position = byName.get(currentName), applyField = null;
-    if (currentName && !Number.isFinite(score(position))) return { position, applyField, next: null };
+    let position = currentName ? byName.get(currentName) : undefined, applyField = null;
+    if (currentName && !Number.isFinite(score(position)))
+        return { position, applyField, next: null };
     for (const [field, entry] of Object.entries(jobTrackEntries)) {
         let offer = byName.get(entry);
-        if (!qualifies(offer)) continue;
+        if (!qualifies(offer))
+            continue;
         // applyToCompany starts at the entry position and walks the available, qualified promotions.
-        while (qualifies(byName.get(offer.nextPosition))) offer = byName.get(offer.nextPosition);
+        let nextPosition = offer.nextPosition;
+        while (nextPosition !== null) {
+            const promotion = byName.get(nextPosition);
+            if (!qualifies(promotion))
+                break;
+            offer = promotion;
+            nextPosition = offer.nextPosition;
+        }
         const delta = score(offer) - score(position);
         if (Number.isFinite(score(offer)) && (!position || delta > 1e-9 ||
             (Math.abs(delta) <= 1e-9 && offer.salary > position.salary))) {
@@ -78,46 +87,54 @@ export function selectCompanyJob({ positions, skills, rep, currentName }) {
             applyField = field;
         }
     }
-    return { position, applyField, next: byName.get(position?.nextPosition) ?? null };
+    const nextPosition = position?.nextPosition;
+    return { position, applyField, next: nextPosition !== null && nextPosition !== undefined ? byName.get(nextPosition) ?? null : null };
 }
-
 // Legacy IT/software estimates used for ranking company invitation targets.
 // Estimates hold current skills fixed and include promotions as rep accumulates.
 export function companyPromotionCandidates(jobs, skills, rep, offset, backdoored) {
-    return jobs.flatMap(job => job.reqRep.map((req,tier) => {
-        const minHack = job.reqHck[tier] ? job.reqHck[tier]+offset : 0;
-        const minCha = job.reqCha[tier] ? job.reqCha[tier]+offset : 0;
-        const minRep = req*(backdoored?0.75:1);
-        const chaWeight = job.chaWeight[tier];
-        const performance = (job.repMult[tier]*(skills.hacking*(1-chaWeight)+skills.charisma*chaWeight)
-            + (skills.intelligence||0))/975;
-        return {role:job.name,tier,minHack,minCha,minRep,performance};
-    })).filter(j=>skills.hacking>=j.minHack && skills.charisma>=j.minCha && rep>=j.minRep)
-      .sort((a,b)=>b.performance-a.performance || b.tier-a.tier || (a.role==="Software"?-1:1));
+    return jobs.flatMap(job => job.reqRep.map((req, tier) => {
+        const reqHck = job.reqHck[tier];
+        const reqCha = job.reqCha[tier];
+        const minHack = reqHck ? reqHck + offset : 0;
+        const minCha = reqCha ? reqCha + offset : 0;
+        const minRep = req * (backdoored ? 0.75 : 1);
+        const chaWeight = job.chaWeight[tier] ?? Number.NaN;
+        const repMult = job.repMult[tier] ?? Number.NaN;
+        const performance = (repMult * (skills.hacking * (1 - chaWeight) + skills.charisma * chaWeight)
+            + (skills.intelligence || 0)) / 975;
+        return { role: job.name, tier, minHack, minCha, minRep, performance };
+    })).filter(j => skills.hacking >= j.minHack && skills.charisma >= j.minCha && rep >= j.minRep)
+        .sort((a, b) => b.performance - a.performance || b.tier - a.tier || (a.role === "Software" ? -1 : 1));
 }
-export function estimateCompanyUnlock({jobs,skills,rep,favor,offset=0,backdoored,companyRepMult,nodeRepMult,focusMult=1,target}) {
-    const end = target ?? (backdoored?300000:400000);
-    const rateFactor=5*companyRepMult*nodeRepMult*focusMult*(1+favor/100);
-    if (!Number.isFinite(rateFactor)||rateFactor<=0||!Number.isFinite(rep)) return null;
-    let cursor=Math.max(0,rep), seconds=0, firstRate=null;
-    const milestones=[...new Set(jobs.flatMap(j=>j.reqRep.map(r=>r*(backdoored?0.75:1)))
-        .filter(r=>r>cursor&&r<end))].sort((a,b)=>a-b).concat(end);
-    for(const next of milestones) {
-        if(next<=cursor) continue;
-        const best=companyPromotionCandidates(jobs,skills,cursor,offset,backdoored)[0];
-        const rate=(best?.performance||0)*rateFactor;
-        if(!(rate>0)) return null;
-        if(firstRate===null)firstRate=rate;
-        seconds+=(next-cursor)/rate;cursor=next;
+export function estimateCompanyUnlock({ jobs, skills, rep, favor, offset = 0, backdoored, companyRepMult, nodeRepMult, focusMult = 1, target }) {
+    const end = target ?? (backdoored ? 300000 : 400000);
+    const rateFactor = 5 * companyRepMult * nodeRepMult * focusMult * (1 + favor / 100);
+    if (!Number.isFinite(rateFactor) || rateFactor <= 0 || !Number.isFinite(rep))
+        return null;
+    let cursor = Math.max(0, rep), seconds = 0, firstRate = null;
+    const milestones = [...new Set(jobs.flatMap(j => j.reqRep.map(r => r * (backdoored ? 0.75 : 1)))
+            .filter(r => r > cursor && r < end))].sort((a, b) => a - b).concat(end);
+    for (const next of milestones) {
+        if (next <= cursor)
+            continue;
+        const best = companyPromotionCandidates(jobs, skills, cursor, offset, backdoored)[0];
+        const rate = (best?.performance || 0) * rateFactor;
+        if (!(rate > 0))
+            return null;
+        if (firstRate === null)
+            firstRate = rate;
+        seconds += (next - cursor) / rate;
+        cursor = next;
     }
-    return {etaMs:seconds*1000,initialRate:firstRate,target:end};
+    return { etaMs: seconds * 1000, initialRate: firstRate, target: end };
 }
-export function companyFavorAfterReset(favor,rep) {
-    return Math.min(35331,Math.log1p(Math.expm1(0.019802627296179712*favor)+rep/25000)/0.019802627296179712);
+export function companyFavorAfterReset(favor, rep) {
+    return Math.min(35331, Math.log1p(Math.expm1(0.019802627296179712 * favor) + rep / 25000) / 0.019802627296179712);
 }
 export function rankCompanyUnlocks(rows) {
     // Discount duplicated access, but retain it as a fallback. No fictitious dollar values.
-    return rows.filter(r=>Number.isFinite(r.etaMs)&&r.etaMs>=0)
-        .map(r=>({...r,score:(r.exclusive+0.2*r.shared)/Math.max(60000,r.etaMs)}))
-        .sort((a,b)=>b.score-a.score||a.etaMs-b.etaMs||a.order-b.order);
+    return rows.filter((r) => typeof r.etaMs === "number" && Number.isFinite(r.etaMs) && r.etaMs >= 0)
+        .map(r => ({ ...r, score: (r.exclusive + 0.2 * r.shared) / Math.max(60000, r.etaMs) }))
+        .sort((a, b) => b.score - a.score || a.etaMs - b.etaMs || a.order - b.order);
 }
