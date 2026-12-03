@@ -605,6 +605,14 @@ export async function main(ns) {
                         const target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");
                         homeSharePendingRam=pendingHomeShareRam(lease,target,Date.now());
                     }catch{}
+                    try{
+                        const lease=JSON.parse(ns.read("/Temp/corporation-home-lease.txt")||"null");
+                        const age=Date.now()-lease?.updated;
+                        if(age>=0&&age<45000&&Number.isFinite(lease.pendingRam)&&lease.pendingRam>0&&
+                            ns.ps("home").some(p=>p.pid===lease.pid&&p.filename.split("/").pop()==="daemon.js")&&
+                            !ns.ps("home").some(p=>p.filename.split("/").pop()==="corporation.js"))
+                            homeSharePendingRam+=lease.pendingRam;
+                    }catch{}
                 }
                 stockPositions=options['disable-stock-influence']||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
                     []:parseStockPositions(ns.read(stockPositionFile));
