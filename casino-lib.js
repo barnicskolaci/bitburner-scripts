@@ -187,3 +187,40 @@ export function createCasinoGymRotation(ns, enabled = true) {
         };
     } catch { return noop; }
 }
+
+ 
+const casinoDarknetBootstrapSource=`export async function main(ns){
+    const out=String(ns.args[0]);
+    try{
+        const reserve=10e6;
+        if(!ns.fileExists("DarkscapeNavigator.exe","home")){
+            if(!ns.hasTorRouter()&&ns.getPlayer().money>=reserve+200000)ns.singularity.purchaseTor();
+            if(ns.hasTorRouter()){
+                const cost=ns.singularity.getDarkwebProgramCost("DarkscapeNavigator.exe");
+                if(Number.isFinite(cost)&&cost>0&&ns.getPlayer().money>=reserve+cost)ns.singularity.purchaseProgram("DarkscapeNavigator.exe");
+            }
+        }
+        const file="darknet.js",ram=ns.getScriptRam(file,"home");
+        const free=ns.getServerMaxRam("home")-ns.getServerUsedRam("home");
+        if(ns.fileExists("DarkscapeNavigator.exe","home")&&ram>0&&free>=ram+16&&
+            !ns.ps("home").some(p=>p.filename===file)){
+            const pid=ns.run(file,1,"--no-tail-windows");
+            ns.write(out,JSON.stringify({pid}),"w");
+        }
+    }catch(error){ns.write(out,JSON.stringify({error:String(error)}),"w");}
+}`;
+export function createCasinoDarknetBootstrap(ns,enabled=true){
+    let next=0;
+    return async function sync(){
+        if(!enabled||Date.now()<next)return;
+        next=Date.now()+15000;
+        try{
+            if(ns.getPlayer().money<10e6||ns.ps().some(p=>p.filename==="darknet.js"))return;
+            const file="/Temp/casino-darknet-bootstrap.js",out="/Temp/casino-darknet-result.txt";
+            if(ns.read(file)!==casinoDarknetBootstrapSource)ns.write(file,casinoDarknetBootstrapSource,"w");
+            if(ns.ps().some(p=>p.filename===file))return;
+            const pid=ns.run(file,{threads:1,temporary:true},out);
+            if(pid)ns.print("INFO: Checking casino background Darknet admission.");
+        }catch(error){ns.print("INFO: Optional casino Darknet deferred: "+String(error));}
+    };
+}
