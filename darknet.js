@@ -153,7 +153,7 @@ export async function main(ns) {
         try{
             if(launch.pid>0){
                 // Pull as well as relying on the worker's push. Reject stale or previous-worker status.
-                transfer=await ns.scp(darknetStockStatusFile,"home",launch.host??darkweb);
+                try{transfer=await ns.scp(darknetStockStatusFile,"home",launch.host??darkweb);}catch(e){transfer="push-only: "+formatError(e);}
                 worker=freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid,Date.now(),
                     Math.max(180000,3*Number(options["stock-promotion-interval"]||60000)));
             }
@@ -197,17 +197,25 @@ export async function main(ns) {
                 "--origin", "home",
                 "--dedicated-phishing",
                 "--karma-v1",
+                "--promotion-relay-v1",
             ];
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
             // Launch stock helper before the crawler/phishing can occupy the available RAM.
             const crawlerReserve=findRunningProcess(ns,darkweb,worker)?0:ns.getScriptRam(worker,darkweb);
             const stockLaunch=await launchReachableStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
+            const relayFile="/Temp/darknet-promotion-relay.txt";
+            const reset=ns.getResetInfo();
+            ns.write(relayFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,
+                enabled:stockLaunch.reason==="no-reachable-promotion-capacity",script:stockWorker,
+                explicit:String(options["promote-stock"]||""),interval:Math.max(1000,Number(options["stock-promotion-interval"])||60000)}),"w");
+            await ns.scp(relayFile,darkweb,"home");
             await reportPromotion(stockLaunch);
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
                 (!runningWorker.args.includes("--dedicated-phishing") ||
                     !runningWorker.args.includes("--karma-v1") ||
+                    !runningWorker.args.includes("--promotion-relay-v1") ||
                     (!options["legacy-resource-allocation"] && !runningWorker.args.includes("--resource-v1")))) {
                 ns.kill(runningWorker.pid);
                 terminalLog(ns, options, `INFO: Restarting ${worker} on ${darkweb} to enable current Darknet karma/resource policy.`);
@@ -264,6 +272,14 @@ async function launchReachableStockHelper(ns,options,root,script,copied,loggedSt
     if(options["disable-stock-promotion"])return {reason:"disabled",pid:0};
     const inputs=inspectPromotionInputs(ns.read(stockPositionFile));
     const activeDemand=!!options["promote-stock"]||!!choosePromotion(inputs.positions);
+    // A relayed worker may be reachable only from the crawler. Its own pushed
+    // heartbeat is the lease; never spawn a second worker while it is fresh.
+    try{
+        const prior=JSON.parse(ns.read(darknetStockStatusFile)||"null"),reset=ns.getResetInfo();
+        if(prior?.host&&prior.host!==root&&prior.ts>=reset.lastAugReset&&prior.pid>0&&
+            freshPromotionStatus(prior,prior.pid,Date.now(),Math.max(180000,3*Number(options["stock-promotion-interval"]||60000))))
+            return {reason:"running-relayed",host:prior.host,pid:prior.pid,threads:prior.threads};
+    }catch{}
     let candidates=[];
     try{candidates=[...new Set([...ns.dnet.getStasisLinkedServers(false),...ns.dnet.probe(false)])].filter(h=>h!==root);}catch{}
     let passwords={};
