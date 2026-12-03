@@ -624,12 +624,12 @@ export async function main(ns) {
             launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
                 '--result-file', preCasinoInfiltrationResultFile,
                 '--on-completion-script', getFilePath('casino.js'),
-                '--on-completion-script-args', JSON.stringify(['--game', 'roulette',
+                '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
                     '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
             return true;
         }
         log(ns, `INFO: Handing off to casino.js for roulette before startup consumes RAM.`, true, 'info');
-        launchSpawnHandoff(ns, getFilePath('casino.js'), ['--game', 'roulette',
+        launchSpawnHandoff(ns, getFilePath('casino.js'), ['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
         return true;
     }
@@ -670,7 +670,7 @@ export async function main(ns) {
             launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
                 '--result-file', preCasinoInfiltrationResultFile,
                 '--on-completion-script', getFilePath('casino.js'),
-                '--on-completion-script-args', JSON.stringify(['--game', 'roulette',
+                '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
                     '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
             return true;
         }
@@ -1224,7 +1224,7 @@ export async function main(ns) {
                 launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
                     '--result-file', preCasinoInfiltrationResultFile,
                     '--on-completion-script', getFilePath('casino.js'),
-                    '--on-completion-script-args', JSON.stringify(['--game', 'roulette',
+                    '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
                         '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
                 return;
             }
@@ -1583,7 +1583,7 @@ export async function main(ns) {
             _ = await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
 
         log(ns, `INFO: Spawning casino.js for roulette so autopilot frees RAM before roulette starts.`, true, 'info');
-        launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette',
+        launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
         return true;
     }
