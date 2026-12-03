@@ -68,3 +68,101 @@ export async function navigateToCasino(ns, click, findRequiredElement, goToCasin
 export async function openCasinoGame(click, findRequiredElement, gameButtonText, retries = 15) {
     await click(await findRequiredElement(`//button[contains(text(), '${gameButtonText}')]`, retries));
 }
+
+ 
+// Optional unfocused gym training. The short-lived worker isolates Singularity RAM.
+export const casinoGymStats = ["strength", "defense", "dexterity", "agility"];
+export const casinoGymWinInterval = 3;
+const casinoGymStateFile = "casino-gym-state.txt";
+const casinoGymWorkerFile = "/Temp/casino-gym-worker.js";
+const casinoGymMinimumCash = 1e6;
+const casinoGymWorkerSource = `export async function main(ns) {
+    const [resultFile, stat, previous] = ns.args;
+    let ok = false;
+    try {
+        const work = ns.singularity.getCurrentWork();
+        const atGym = work?.type === "CLASS" && work.location === "Snap Fitness Gym";
+        if (stat === "stop") {
+            ok = !atGym || String(work.classType).toLowerCase() !== previous ||
+                ns.singularity.stopAction();
+        } else if (work?.type !== "GRAFTING") {
+            ok = atGym && String(work.classType).toLowerCase() === stat ||
+                ns.singularity.gymWorkout("Snap Fitness Gym", stat, false);
+        }
+    } catch {}
+    ns.write(resultFile, JSON.stringify({ok: !!ok}), "w");
+}`;
+
+export function casinoGymStatForWins(wins) {
+    return casinoGymStats[Math.floor(Math.max(0, Number(wins) || 0) / casinoGymWinInterval) % casinoGymStats.length];
+}
+
+export function createCasinoGymRotation(ns, enabled = true) {
+    const noop = { sync: async () => {}, onWin: async () => {}, stop: async () => {} };
+    if (!enabled) return noop;
+    try {
+        const reset = ns.getResetInfo();
+        if (reset.currentNode !== 4 && !(reset.ownedSF?.get(4) > 0)) return noop;
+        let old;
+        try { old = JSON.parse(ns.read(casinoGymStateFile)); } catch {}
+        const sameCycle = old?.nodeStart === reset.lastNodeReset && old?.augStart === reset.lastAugReset;
+        const state = {
+            nodeStart: reset.lastNodeReset, augStart: reset.lastAugReset,
+            wins: sameCycle && Number.isSafeInteger(old.wins) && old.wins >= 0 ? old.wins : 0,
+            active: sameCycle && casinoGymStats.includes(old.active) ? old.active : null
+        };
+        let applied = null, attempted = "", attemptedAt = 0, warned = false;
+        const persist = () => ns.write(casinoGymStateFile, JSON.stringify(state), "w");
+        const warn = () => {
+            if (!warned) ns.print("INFO: Optional casino gym worker unavailable; continuing casino normally.");
+            warned = true;
+        };
+        async function runWorker(stat) {
+            const resultFile = "/Temp/casino-gym-result-" + ns.pid + ".txt";
+            if (ns.read(casinoGymWorkerFile) !== casinoGymWorkerSource)
+                ns.write(casinoGymWorkerFile, casinoGymWorkerSource, "w");
+            ns.write(resultFile, "", "w");
+            const pid = ns.run(casinoGymWorkerFile, {threads:1, temporary:true}, resultFile, stat, state.active || "");
+            if (!pid) return false;
+            for (let i = 0; i < 20; i++) {
+                if (!ns.ps().some(p => p.pid === pid)) {
+                    try { return JSON.parse(ns.read(resultFile))?.ok === true; }
+                    catch { return false; }
+                }
+                await ns.sleep(25);
+            }
+            ns.kill(pid);
+            return false;
+        }
+        async function sync() {
+            try {
+                const player = ns.getPlayer();
+                const desired = player.city === "Aevum" && player.money >= casinoGymMinimumCash ?
+                    casinoGymStatForWins(state.wins) : null;
+                if (!desired && !state.active) return;
+                if (desired && applied === desired) return;
+                const key = desired || "stop";
+                if (attempted === key && Date.now() - attemptedAt < 30000) return;
+                attempted = key; attemptedAt = Date.now();
+                if (!await runWorker(key)) { warn(); return; }
+                state.active = desired; applied = desired;
+                persist();
+                if (desired) ns.print("INFO: Casino gym training " + desired + " (" + state.wins + " confirmed wins).");
+            } catch { warn(); }
+        }
+        return {
+            sync,
+            async onWin() {
+                try { state.wins++; persist(); await sync(); }
+                catch { warn(); }
+            },
+            async stop() {
+                try {
+                    if (!state.active) return;
+                    if (await runWorker("stop")) { state.active = applied = null; persist(); }
+                    else warn();
+                } catch { warn(); }
+            }
+        };
+    } catch { return noop; }
+}
