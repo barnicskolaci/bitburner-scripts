@@ -35,6 +35,10 @@ export async function launchHarvestWorker(ns,{script,args,dependencies=[],deadli
     try{d.freeAfter=free();}catch{}
     return {pid:0,...d};
 }
+/**
+ * @param {NS} ns
+ * @param {{script:string,args:unknown[],dependencies?:string[],deadline:number,resultFile:string,expected:Record<string,unknown>,final?:boolean}} options
+ */
 export async function runHarvestPass(ns,{script,args,dependencies=[],deadline,resultFile,expected,final=false}) {
     let launch={pid:0,reason:"not-attempted"},result=null,timedOut=false,error=null;
     try {
