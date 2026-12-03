@@ -1,7 +1,9 @@
-import { parseShortNumber } from './helpers.js'
-/** @param {NS} ns **/
+import { parseShortNumber } from './helpers.js';
 export async function main(ns) {
-    let parsed = parseShortNumber(ns.args[0]);
-    await ns.write('reserve.txt', parsed, "w");
+    const argument = ns.args[0];
+    const parsed = argument === undefined ? parseShortNumber()
+        : typeof argument === 'string' ? parseShortNumber(argument)
+            : Number(argument);
+    await Reflect.apply(ns.write, ns, ['reserve.txt', parsed, "w"]);
     ns.tprint(`Set to reserve ${parsed.toLocaleString('en')}`);
 }
