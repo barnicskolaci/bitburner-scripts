@@ -544,7 +544,9 @@ export async function main(ns) {
         await establishMultipliers(ns); // figure out the various bitNode and player multipliers
 
         // Helper to determine whether we meed a given home RAM requirement (To avoid wasting precious early-BN RAM, many scripts don't launch unless we have more than a certain amount)
-        const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
+        // Helper registration happens before buildServerList initialises homeServer.
+        // Query installed home capacity directly; this check never depends on cached server objects.
+        const reqRam = (ram) => ns.getServerMaxRam("home") >= ram;
         // Helper to decide whether we should launch one of the hacknet upgrade manager scripts.
         const ordinaryHacknetRoiArgs=()=>options['money-focus']?[]:
             ["--calibrated-roi","--max-upgrades-per-run",32,"--hash-servers",bitNodeN===9||9 in dictSourceFiles,
