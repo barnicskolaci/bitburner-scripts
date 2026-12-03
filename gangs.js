@@ -321,10 +321,12 @@ async function optimizeGangCrime(ns, myGangInfo, optStat = null) {
     const dictMembers = await getGangInfoDict(ns, myGangMembers, 'getMemberInformation');
     // Tolerate our wanted level increasing, as long as reputation increases several orders of magnitude faster and we do not currently have a penalty more than -0.01%
     let currentWantedPenalty = getWantedPenalty(myGangInfo) - 1;
+    // Near-perfect wanted suppression consumes too many productive slots in BN3.
+    const penaltyLimit=resetInfo.currentNode===3?.01:wantedPenaltyThreshold;
     // Note, until we have ~200 respect, the best way to recover from wanted penalty is to focus on gaining respect, rather than doing vigilante work.
-    let wantedGainTolerance = currentWantedPenalty < -1.1 * wantedPenaltyThreshold && myGangInfo.wantedLevel >= (1.1 + myGangInfo.respect / 1000) &&
+    let wantedGainTolerance = currentWantedPenalty < -1.1 * penaltyLimit && myGangInfo.wantedLevel >= (1.1 + myGangInfo.respect / 1000) &&
         myGangInfo.respect > 200 ? -0.01 * myGangInfo.wantedLevel /* Recover from wanted penalty */ :
-        currentWantedPenalty < -0.9 * wantedPenaltyThreshold && myGangInfo.wantedLevel >= (1.1 + myGangInfo.respect / 10000) ? 0 /* Sustain */ :
+        currentWantedPenalty < -0.9 * penaltyLimit && myGangInfo.wantedLevel >= (1.1 + myGangInfo.respect / 10000) ? 0 /* Sustain */ :
             Math.max(myGangInfo.respectGainRate / 1000, myGangInfo.wantedLevel / 10) /* Allow wanted to increase at a manageable rate */;
     optStat ??= await getCrimeFocus(ns, myGangInfo);
     // Pre-compute how every gang member will perform at every task
