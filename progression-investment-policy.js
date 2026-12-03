@@ -40,7 +40,9 @@ export function balancedCombatTargets(skills, requirement=null){
     const minimum=Math.min(...stats.map(k=>skills[k]??0));
     return stats.flatMap(stat=>{
         const current=skills[stat]??0;
-        const cap=requirement??(stat==="defense"?200:100);
+        // Background gym time overlaps infiltration. Raise the balanced floor as skills grow,
+        // rather than treating the first early-game milestone as a permanent cap.
+        const cap=requirement??Math.max(stat==="defense"?200:100,minimum+25);
         const balanceCap=stat==="defense"&&minimum>=100?cap:Math.max(50,minimum+25);
         // Reach the shared early milestones before progressing much further.
         const milestone=current<50?50:current<100?100:Infinity;
