@@ -6,7 +6,7 @@ import {
     instanceCount, getConfiguration, getNsDataThroughFile, getFilePath, getActiveSourceFiles, tryGetBitNodeMultipliers,
     formatDuration, formatMoney, formatNumberShort, disableLogs, log, getErrorInfo, tail, devConsole, getStocksValue, waitForProcessToComplete
 } from './helpers.js'
-import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { reputationForFavor } from './favor-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
@@ -47,6 +47,7 @@ const argsSchema = [
     ['prioritize-invites', false], // Prioritize working for as many invites as is practical before starting to grind for faction reputation
     ['get-invited-to-every-faction', false], // You want to be in every faction? You got it!
     ['karma-threshold-for-gang-invites', -40000], // Prioritize working for gang invites once we have this much negative Karma
+    ['allow-active-gang-reputation', false], // Opt in to spending player focus on gang reputation.
     ['disable-treating-gang-as-sole-provider-of-its-augs', false], // Set to true if you still want to grind for rep with factions that only have augs your gang provides
     ['infiltrate-for-money-under', 0], // If set, use company infiltration for money until this cash threshold is reached
     ['max-infiltration-difficulty', 3.2], // Keep a safety margin under the game's 3.5 hard lock and favor stability over greed.
@@ -546,7 +547,8 @@ async function loadStartupData(ns) {
     playerGang = gangInfo ? gangInfo.faction : null;
     if (playerGang && !options['disable-treating-gang-as-sole-provider-of-its-augs']) {
         // Whatever augmentations the gang provides are so easy to get from them, might as well ignore any other factions that have them.
-        const gangAugs = dictFactionAugs[playerGang];
+        const gangRep=await getFactionReputation(ns,playerGang);
+        const gangAugs = (dictFactionAugs[playerGang]||[]).filter(a=>dictAugRepReqs[a]<=gangRep);
         const protectedGangAugs = new Set(options['desired-augs'].filter(aug => !installedAugmentations.includes(aug)));
         ns.print(`Your gang ${playerGang} provides easy access to ${gangAugs.length} augs. Ignoring these augs from the original factions that provide them` +
             (protectedGangAugs.size > 0 ? `, except uninstalled desired augs: ${[...protectedGangAugs].join(", ")}.` : `.`));
@@ -559,8 +561,10 @@ async function loadStartupData(ns) {
 
     // Treat "awaiting install" augmentations as still relevant for faction progression in the current reset.
     const isRelevantAug = aug => aug !== strNF && !installedAugmentations.includes(aug);
-    const isDesiredAug = aug => isRelevantAug(aug) &&
-        isDesiredFactionAugmentation(aug, dictAugStats[aug], options['desired-stats'], options['desired-augs']);
+    const lateBn3=bn3VictoryPreparation(currentBitnode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&!options['crime-focus'];
+    const isDesiredAug = aug => isRelevantAug(aug) && (lateBn3 ?
+        options['desired-augs'].includes(aug)||bn3ProgressionGain(dictAugStats[aug])>1 :
+        isDesiredFactionAugmentation(aug, dictAugStats[aug], options['desired-stats'], options['desired-augs']));
 
     companyDesiredAugs = Object.fromEntries(allKnownFactions.map(f => [f,dictFactionAugs[f].filter(a=>isDesiredAug(a)&&!purchasedAugmentations.includes(a))]));
     factionRepGoals = Object.fromEntries(allKnownFactions.map(f => [f, companyDesiredAugs[f].map(name => ({
@@ -2385,6 +2389,7 @@ let lastPassiveFactionStatusUpdate = 0;
  *                               Hack: If set to a number, we will work until that reputation amount regardless of augmentation reputation requirements.
  * */
 export async function workForSingleFaction(ns, factionName, forceThroughInvitePriority = false, forceBestAug = false, forceRep = false) {
+    if(playerGang===factionName&&!options['allow-active-gang-reputation'])return false;
     if (passiveInfiltrationFactions.includes(factionName))
         return await handlePassiveInfiltrationFaction(ns, factionName);
     let highestRepAug = forceBestAug ? mostExpensiveAugByFaction[factionName] : mostExpensiveDesiredAugByFaction[factionName];
@@ -3294,6 +3299,7 @@ async function runInfiltrationRunner(ns, city, company, factionName = null, take
         }
         if(marketPlan.nextReward<=0)return {success:false,reason:"market-recovery",launched:false};
     }
+    if(!takeCash&&factionName&&factionName===playerGang&&!options['allow-active-gang-reputation'])return {success:false,reason:'passive-gang-reputation',launched:false};
     if(inspectionPauseRemaining()>0){await ns.sleep(Math.min(5000,inspectionPauseRemaining()));return {success:false,reason:'manual-inspection-pause',launched:false};}
     const attemptStarted = Date.now();
     const recordAttempt = (result, launched = false) => {
@@ -3897,7 +3903,7 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
 // One bounded idle pass, then rescan invitations and reputation. Never farm cash
 // instead of an active graft or Bladeburner action; never deliberately reset for NFG.
 async function tryIdleProgression(ns){
-    if(![1,2,4,5,10,11,12].includes(currentBitnode)||options['invites-only']||
+    if(![1,2,3,4,5,10,11,12].includes(currentBitnode)||options['invites-only']||
         options['get-invited-to-every-faction']||hasRedPillPurchased)return false;
     const player=await getPlayerInfo(ns),work=await getCurrentWorkInfo(ns);
     if(await isValidInterruption(ns,work)||work.type==="GRAFTING")return false;
@@ -3906,9 +3912,10 @@ async function tryIdleProgression(ns){
     // An idle BN10 worker may earn cash even without a recognised invitation
     // gate or low wallet balance. Reputation scans still precede this fallback.
     const stocks=await getStocksValue(ns);
-    const gap=Math.max(0,Number(moneyGateStatus?.requirement||0)-player.money-stocks,
+    const bn3CountReady=currentBitnode===3&&new Set(await getNsDataThroughFile(ns,'ns.singularity.getOwnedAugmentations()','/Temp/idle-bn3-augs.txt')).size>=bitNodeMults.DaedalusAugsRequirement;
+    const gap=Math.max(0,bn3CountReady&&!player.factions.includes('Daedalus')?100e9-player.money-stocks:0,Number(moneyGateStatus?.requirement||0)-player.money-stocks,
         Math.min(1e9,Math.max(200e6,Number(ns.read("reserve.txt"))||0))-player.money);
-    const cashPolicy=idleCashPolicy(currentBitnode,gap,bitNodeMults.InfiltrationMoney);
+    const cashPolicy=bn3CountReady&&gap>0&&bitNodeMults.InfiltrationMoney>0?{allow:true,fundingGap:gap,reason:'BN3 Daedalus cash preparation'}:idleCashPolicy(currentBitnode,gap,bitNodeMults.InfiltrationMoney);
     if(cashPolicy.allow){
         const location=await pickBestMoneyInfiltrationLocation(ns,player.money,{fundingGap:cashPolicy.fundingGap});
         const payout=location?.marketPlan?.nextReward??location?.reward?.sellCash??0;
