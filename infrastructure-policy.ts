@@ -467,9 +467,9 @@ export function hacknetProduction({level,ram,cores,ramUsed=0}: { level: number; 
         .001*level*1.07**Math.log2(ram)*(1+(cores-1)/5)*Math.max(0,1-ramUsed/ram)*multiplier:
         1.5*level*1.035**(ram-1)*(cores+5)/6*multiplier;
 }
-export function chooseHacknetInvestment({offers,cash,cap,hashServers,horizonSeconds}: {
-    offers: readonly HacknetOffer[]; cash: number; cap: number; hashServers: boolean; horizonSeconds: number;
-}): (HacknetOffer & {income: number; payoffSeconds: number}) | null {
+export function chooseHacknetInvestment<T extends HacknetOffer>({offers,cash,cap,hashServers,horizonSeconds}: {
+    offers: readonly T[]; cash: number; cap: number; hashServers: boolean; horizonSeconds: number;
+}): (T & {income: number; payoffSeconds: number}) | null {
     if(!Number.isFinite(cash)||cash<=0||!(cap>0)||!(horizonSeconds>0))return null;
     return offers.flatMap(o=>{
         if(!Number.isFinite(o.cost)||o.cost<=0||o.cost>Math.min(cash,cap)||!Number.isFinite(o.production)||o.production<=0)return [];

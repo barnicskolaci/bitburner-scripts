@@ -868,7 +868,7 @@ export function checkNsInstance(ns, fnName = "this function") {
  * - Loading a persistent defaults override from a local config file named after the script.
  * - Rendering "--help" output without all scripts having to explicitly specify it
  * @param {NS} ns The nestcript instance passed to your script's main entry point
- * @param {[string, string | number | boolean | string[]][]} argsSchema - Specification of possible command line args. **/
+ * @param {[string, string | number | boolean | string[] | null][]} argsSchema - Specification of possible command line args. **/
 export function getConfiguration(ns, argsSchema) {
     checkNsInstance(ns, '"getConfig"');
     const scriptName = ns.getScriptName();
