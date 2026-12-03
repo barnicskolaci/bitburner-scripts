@@ -1,4 +1,4 @@
-import {darknetStockStatusFile,darknetStockLauncherFile,freshPromotionStatus} from './stock-influence-policy.js';
+import {darknetStockStatusFile,darknetStockLauncherFile,freshPromotionStatus,stockPositionFile,inspectPromotionInputs,choosePromotion} from './stock-influence-policy.js';
 import {writeBenchmark} from './benchmark-policy.js';
 
 const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
@@ -153,7 +153,7 @@ export async function main(ns) {
         try{
             if(launch.pid>0){
                 // Pull as well as relying on the worker's push. Reject stale or previous-worker status.
-                transfer=await ns.scp(darknetStockStatusFile,"home",darkweb);
+                transfer=await ns.scp(darknetStockStatusFile,"home",launch.host??darkweb);
                 worker=freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid,Date.now(),
                     Math.max(180000,3*Number(options["stock-promotion-interval"]||60000)));
             }
@@ -202,7 +202,7 @@ export async function main(ns) {
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
             // Launch stock helper before the crawler/phishing can occupy the available RAM.
             const crawlerReserve=findRunningProcess(ns,darkweb,worker)?0:ns.getScriptRam(worker,darkweb);
-            const stockLaunch=await launchStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
+            const stockLaunch=await launchReachableStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
             await reportPromotion(stockLaunch);
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
@@ -256,6 +256,44 @@ async function launchOptionalHelpers(ns, options, host, migrationWorker, stockWo
             ...(options["verbose-terminal"] ? ["--verbose-terminal"] : []),
         ], loggedStatus);
 
+}
+
+// A small darkweb cannot host both the crawler and promotion worker. Preserve
+// exploration and use an already reachable/authenticated Darknet server instead.
+async function launchReachableStockHelper(ns,options,root,script,copied,loggedStatus,reserve){
+    if(options["disable-stock-promotion"])return {reason:"disabled",pid:0};
+    const inputs=inspectPromotionInputs(ns.read(stockPositionFile));
+    const activeDemand=!!options["promote-stock"]||!!choosePromotion(inputs.positions);
+    let candidates=[];
+    try{candidates=[...new Set([...ns.dnet.getStasisLinkedServers(false),...ns.dnet.probe(false)])].filter(h=>h!==root);}catch{}
+    let passwords={};
+    try{passwords=JSON.parse(ns.read("/Temp/darknet-passwords.txt")||"{}");}catch{}
+    // Reuse an existing worker before admitting another. Session attachment is
+    // immediate and only uses credentials discovered by the in-game crawler.
+    const accessible=[];
+    for(const host of candidates){
+        try{
+            if(typeof passwords[host]==="string"&&!ns.dnet.connectToSession(host,passwords[host]).success)continue;
+            const existing=findRunningProcess(ns,host,script);
+            if(existing?.args.includes("--promotion-v2"))return {reason:"running",host,pid:existing.pid,threads:existing.threads};
+            accessible.push(host);
+        }catch{}
+    }
+    const existing=findRunningProcess(ns,root,script);
+    if(existing?.args.includes("--promotion-v2"))return {reason:"running",host:root,pid:existing.pid,threads:existing.threads};
+    if(!activeDemand)return {reason:inputs.positions.length?"no-aligned-holdings":inputs.reason,pid:0,host:root};
+    const primary=await launchStockHelper(ns,options,root,script,copied,loggedStatus,reserve);
+    if(primary.pid>0||primary.reason!=="insufficient-ram")return {...primary,host:root};
+    for(const host of accessible){
+        try{
+            const ram=ns.getScriptRam(script,"home"),free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host);
+            if(!(ram>0)||free<ram+16)continue;
+            const ok=await ns.scp([script,"stock-influence-policy.js"],host,"home");
+            const result=await launchStockHelper(ns,options,host,script,ok,loggedStatus,16);
+            if(result.pid>0)return {...result,host};
+        }catch{}
+    }
+    return {...primary,host:root,reason:"no-reachable-promotion-capacity",candidateCount:accessible.length};
 }
 
 export async function launchStockHelper(ns,options,host,script,copied,loggedStatus,reserve=0){
