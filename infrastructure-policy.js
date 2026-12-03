@@ -163,7 +163,7 @@ export function observeInfrastructure(previous,s) {
         Math.min(incomeRate,previous.incomeRate):null;
     const xpRate=comparable&&Number.isFinite(s.hackingXp)&&Number.isFinite(previous.hackingXp)&&s.hackingXp>=previous.hackingXp?
         (s.hackingXp-previous.hackingXp)*1000/(s.ts-previous.ts):null;
-    return {...s,priorPressure:!!(comparable&&previous.pressure),priorXpPressure:!!(comparable&&previous.xpPressure),xpRate,incomeRate,conservativeIncomeRate};
+    return {...s,priorPressure:!!(comparable&&previous.pressure),priorXpPressure:!!(comparable&&previous.xpPressure),priorMoneyLanePressure:!!(comparable&&previous.moneyLanePressure),xpRate,incomeRate,conservativeIncomeRate};
 }
 function readJson(ns,file) { try {return JSON.parse(ns.read(file)||"null")} catch {return null} }
 export function progressionReserve({existing, install, goal, reset, now}) {
@@ -173,17 +173,59 @@ export function progressionReserve({existing, install, goal, reset, now}) {
     // A cash-only conservative reserve; do not write global reserve.txt (the purchaser must be able to use it).
     return Math.max(0, Number(existing) || 0, batch, victory);
 }
+// BN3: permanent investments may compete with a not-yet-fundable Red Pill,
+// but never spend an already fundable victory or an external protected batch.
+export function redPillHomeInvestment({goal,snapshot:s,reset,now,lastPurchase,cash,reserve=0,cost,addedRam=0,homeRam,cores=null}){
+    if(reset.currentNode!==3||goal?.kind!=="red-pill"||!goal.donationUnlocked||
+        goal.nodeStart!==reset.lastNodeReset||goal.augStart!==reset.lastAugReset||
+        !Number.isFinite(goal.ts)||now<goal.ts||now-goal.ts>180000||!(goal.remainingRep>0))return null;
+    const gap=Math.max(0,Number(goal.cashRequired)-cash-Math.max(0,Number(goal.stocks)||0));
+    const out={allow:false,reason:"red-pill-home-no-measured-return",gap,cost,progressionReserve:Math.max(0,reserve)};
+    const deny=reason=>({...out,reason});
+    if(!Number.isFinite(gap)||gap<=0)return deny("red-pill-already-fundable");
+    if(!(cost>0&&cost<=cash-reserve&&cost<=cash*.5))return deny("red-pill-home-cash-limit");
+    if(!s||s.nodeStart!==reset.lastNodeReset||s.augStart!==reset.lastAugReset||
+        !Number.isFinite(s.ts)||now<s.ts||now-s.ts>150000||s.homeRam!==homeRam||
+        (cores!==null&&s.homeCores!==cores))return deny("red-pill-home-stale-scheduler");
+    if(lastPurchase?.nodeStart===reset.lastNodeReset&&lastPurchase.augStart===reset.lastAugReset&&
+        (lastPurchase.ts>=s.ts||now-lastPurchase.ts<120000))return deny("red-pill-home-awaiting-observation");
+    const income=s.conservativeIncomeRate,base=Math.max(income||0,Number(goal.netMoneyRate)||0);
+    // Measure saturation of the money lane, not of the whole hybrid fleet.
+    const lane=Number(s.moneyTarget)||s.networkRam;
+    if(!(income>0&&base>0&&s.networkRam>0&&lane>0&&s.productiveRam>=.8*lane&&
+        s.actualUsedRam>=.8*s.networkRam&&s.priorMoneyLanePressure&&s.moneyLanePressure))
+        return deny("red-pill-home-no-sustained-money-pressure");
+    const savedRam=cores===null?addedRam*Math.min(1,lane/s.networkRam):
+        Math.max(0,Number(s.homeWeakenRam)||0)/(cores+16);
+    const extra=.5*income*Math.min(.25,savedRam/Math.max(1,s.productiveRam));
+    if(!(extra>0))return deny("red-pill-home-no-measured-return");
+    const before=gap/base;
+    const delay=60,after=delay+Math.max(0,gap+cost-base*delay)/(base+extra);
+    const allow=before>delay&&before-after>=Math.max(30,before*.02)&&cost/extra<=3600;
+    return {...out,allow,reason:allow?"red-pill-home-eta-improved":"red-pill-home-eta-not-improved",
+        incomeRate:income,baseIncome:base,estimatedExtraIncome:extra,estimatedRamSaved:savedRam,
+        beforeSeconds:before,afterSeconds:after,paybackMs:1000*cost/extra};
+}
+
 export function checkInfrastructure(ns,inputs) {
     const reset = ns.getResetInfo();
     const now = Date.now();
+    const goal=readJson(ns,infrastructureGoalFile);
     const reserve = progressionReserve({existing:inputs.reserve,
         install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
-        goal:readJson(ns,infrastructureGoalFile),reset,now});
+        goal,reset,now});
     const install=readJson(ns,"/Temp/faction-manager-install-state.txt");
     const intent=readJson(ns,"reset-intent.txt");
     if(inputs.kind==="cloud"&&((install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)||
         (intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)))
         return {allow:false,reason:"reset-imminent",progressionReserve:reserve};
+    if(inputs.kind==="home"&&!(install?.lastAugReset===reset.lastAugReset&&install.installCountdown>now)&&
+        !(intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)){
+        const decision=redPillHomeInvestment({...inputs,goal,reset,now,
+            reserve:progressionReserve({existing:inputs.reserve,install,goal:null,reset,now}),
+            snapshot:readJson(ns,infrastructureSnapshotFile),lastPurchase:readJson(ns,infrastructurePurchaseFile)});
+        if(decision)return decision;
+    }
     const sleeveGoal=readSleeveFunding(ns);
     if(["cloud","home"].includes(inputs.kind)&&Number.isFinite(inputs.addedRam)&&inputs.addedRam>0){
         const cheap=cashFractionPurchase({cost:inputs.cost,cash:inputs.cash,fraction:inputs.cashFraction,reserve,sleeveGoal});
@@ -296,9 +338,22 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         const current=await query(ns,'[ns.getServer("home").cpuCores,ns.singularity.getUpgradeHomeCoresCost()]',
             '/Temp/home-core-upgrade-quote-v1.txt');
         const [cores,cost]=current;
-        const evaluate=()=>evaluateHomeCore({cash:ns.getServerMoneyAvailable("home"),reserve:resetMode?reserve:progressionReserve({
+        const evaluate=()=>{
+            if(!resetMode&&cores<8){
+                const t=Date.now(),install=readJson(ns,"/Temp/faction-manager-install-state.txt"),intent=readJson(ns,"reset-intent.txt");
+                if(!(install?.lastAugReset===reset.lastAugReset&&install.installCountdown>t)&&
+                    !(intent?.nodeStart===reset.lastNodeReset&&intent?.augStart===reset.lastAugReset)){
+                    const decision=redPillHomeInvestment({goal:readJson(ns,infrastructureGoalFile),snapshot:s,reset,now:t,
+                        lastPurchase:readJson(ns,infrastructurePurchaseFile),cash:ns.getServerMoneyAvailable("home"),
+                        reserve:Math.max(protectedCost,progressionReserve({existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install,goal:null,reset,now:t})),
+                        cost,cores,homeRam:ns.getServerMaxRam("home")});
+                    if(decision)return decision;
+                }
+            }
+            return evaluateHomeCore({cash:ns.getServerMoneyAvailable("home"),reserve:resetMode?reserve:progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
             goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}),protectedCost,cost,cores,snapshot:s,reset,now:Date.now(),lastCore,sleeveGoal:resetMode?null:readSleeveFunding(ns),cashFraction:resetMode?0:cashFraction});
+        };
         let decision=evaluate();
         record("home_core_evaluation",decision);
         if(!decision.allow||(cashOnly&&decision.reason!=="cash-fraction-purchase"))return false;
@@ -307,12 +362,13 @@ export async function tryUpgradeHomeCore(ns,query,{reserve=0,protectedCost=0,res
         decision=evaluate();
         if(!decision.allow||(cashOnly&&decision.reason!=="cash-fraction-purchase"))return false;
         // Recheck live count and quote before buying; no extra cost beyond the approved amount.
-        const protectedCash=resetMode?Math.max(reserve,protectedCost):readSleeveFunding(ns)?Math.max(0,protectedCost):Math.max(protectedCost,progressionReserve({
+        const protectedCash=decision.reason==="red-pill-home-eta-improved"?decision.progressionReserve:resetMode?Math.max(reserve,protectedCost):readSleeveFunding(ns)?Math.max(0,protectedCost):Math.max(protectedCost,progressionReserve({
             existing:Math.max(reserve,Number(ns.read("reserve.txt"))||0),install:readJson(ns,"/Temp/faction-manager-install-state.txt"),
             goal:readJson(ns,infrastructureGoalFile),reset,now:Date.now()}));
         const success=await query(ns,'ns.getServer("home").cpuCores===ns.args[0] && ns.singularity.getUpgradeHomeCoresCost()<=ns.args[1] && ns.getServerMoneyAvailable("home")-ns.args[2]>=ns.args[1] && (!ns.args[3]||ns.args[1]<ns.getServerMoneyAvailable("home")*ns.args[3]) && ns.singularity.upgradeHomeCores()','/Temp/home-core-upgrade-purchase-v1.txt',[cores,cost,protectedCash,decision.reason==="cash-fraction-purchase"?cashFraction:0]);
         if(!success){record("home_core_evaluation",{...decision,allow:false,reason:"purchase-failed"});return false;}
         await ns.write(corePurchaseFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cores:cores+1,cost}),"w");
+        if(decision.reason==="red-pill-home-eta-improved")await markInfrastructurePurchase(ns,"home-core",cost,decision);
         record("home_core_upgrade",{...decision,previousCores:cores,cores:cores+1});
         return true;
     }catch(e){record("home_core_evaluation",{reason:"error",error:String(e)});return false;}
