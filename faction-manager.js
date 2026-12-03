@@ -1395,7 +1395,8 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                 cashRequired: ownedAugmentations.includes(augTRP) ? 0 :
                     Math.max(0, trp.price + (canDonateToFaction(daedalus) ? trpDonation : 0)),
                 kind:"red-pill", donationUnlocked:canDonateToFaction(daedalus),
-                stocks:Math.max(0,stockValue), remainingRep:Math.max(0,trp.reputation-daedalus.reputation)
+                stocks:Math.max(0,stockValue), remainingRep:Math.max(0,trp.reputation-daedalus.reputation),
+                netMoneyRate:favorObservation?.netMoneyRate??null
             }), "w");
         } catch {}
         const trpReady = (trp.canAfford() || trp.canAffordWithDonation()) &&
