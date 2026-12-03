@@ -8,24 +8,32 @@ import { disableLogs, formatMoney, formatRam, scanAllServers } from './helpers.j
  * @param {NS} ns
  */
 export async function main(ns) {
-    const version = '2026-07-13-no-tail-windows-fix.1';
+    const version = '2026-12-03-launch-diagnostics.1';
     ns.print(`run-corporation.js version ${version}`);
     const options = ns.flags(argsSchema);
-    disableLogs(ns, ['getServerMaxRam', 'getServerUsedRam', 'scp', 'exec', 'write', 'read', 'sleep', 'ps']);
+    disableLogs(ns, ['getServerMaxRam', 'getServerUsedRam', 'scp', 'write', 'read', 'sleep', 'ps']);
 	const scriptName = 'corporation.js';
 	const scriptDependencies = ['helpers.js', 'corporation-options.js'];
     const scriptSize = ns.getScriptRam(scriptName, 'home');
+    const missing = [scriptName, ...scriptDependencies].filter(file => !ns.fileExists(file, "home"));
+    if (missing.length || !Number.isFinite(scriptSize) || scriptSize <= 0) {
+        ns.tprint("ERROR: Corporation script missing or cannot compile on home. Missing files: " +
+            (missing.join(", ") || "none") + "; RAM quote: " + scriptSize + ". Resync all three files.");
+        return;
+    }
 	
     // Get a list of all the servers, and see if any of them can handle our script.
     let servers = scanAllServers(ns);
-    servers = servers.filter((hostname) => !isFlaggedForDeletion(ns, hostname));
+    servers = servers.filter((hostname) => ns.hasRootAccess(hostname) && !isFlaggedForDeletion(ns, hostname));
+    const alreadyRunning = servers.flatMap(hostname => ns.ps(hostname)).find(p => p.filename === scriptName);
+    if (alreadyRunning) { ns.print("Corporation already running (pid " + alreadyRunning.pid + ")."); return; }
     servers = servers.filter((hostname) => ns.getServerMaxRam(hostname) >= scriptSize)
         .sort((a, b) => getFreeRam(ns, b) - getFreeRam(ns, a));
 
     if (servers.length > 0) {
         for (const hostname of servers) {
 			let freeRam = getFreeRam(ns, hostname);
-			if (freeRam > scriptSize) {
+			if (freeRam + 0.001 >= scriptSize) {
                 const status = await getCorporationStartupStatus(ns, hostname);
                 if (status && !status.hasCorporation && status.currentNode !== 3 && status.playerMoney + status.stockValue < 150e9) {
                     ns.tprint(`No corporation exists and self-funding is not affordable. Need ${formatMoney(150e9)}, ` +
@@ -34,12 +42,18 @@ export async function main(ns) {
                     ns.exit();
                 }
                 if (hostname != 'home') {
-                    await ns.scp(scriptName, hostname);
-                    await ns.scp(scriptDependencies, hostname);
+                    if (!(await ns.scp([scriptName, ...scriptDependencies], hostname))) {
+                        ns.print("WARNING: Corporation file copy failed on " + hostname);
+                        continue;
+                    }
                 }
 				let pid = ns.exec(scriptName, hostname, 1, ...ns.args);
                 if (!pid) {
-                    ns.tprint(`ERROR: Failed to launch '${scriptName}' on '${hostname}' despite ${formatRam(freeRam)} free RAM.`);
+                    const reason = ns.getScriptLogs(ns.pid).slice(-8).join("\n");
+                    const liveRam = getFreeRam(ns, hostname);
+                    const existing = ns.ps(hostname).find(p => p.filename === scriptName);
+                    if (existing) return;
+                    ns.tprint(`WARNING: Corporation launch deferred on '${hostname}': required ${formatRam(scriptSize)}, live free ${formatRam(liveRam)}. Game log:\n${reason}`);
                     continue;
                 }
 				if (!options['no-tail-windows'])
