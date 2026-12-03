@@ -11,13 +11,14 @@ export function autocomplete(data, args) {
 export async function main(ns) {
     const args = ns.args;
     if (args.length == 0)
-        return ns.tprint(`INFO: Searches for text in files.\n${usage}`)
-    const search = args.length == 1 ? args[0] : args.slice(1, args.length).join(" ");
+        return ns.tprint(`INFO: Searches for text in files.\n${usage}`);
+    const search = args.length == 1 ? String(args[0]) : args.slice(1, args.length).join(" ");
     // Two or more arguments, treat the first argument as a file name
     if (args.length > 1) {
-        const fileName = args[0];
+        const fileName = String(args[0]);
         const contents = ns.read(fileName);
-        if (!contents) return ns.tprint(`ERROR: File not found: "${fileName}".\n${usage}`);
+        if (!contents)
+            return ns.tprint(`ERROR: File not found: "${fileName}".\n${usage}`);
         const output = searchRows(contents, search, fileName);
         return ns.tprint(output.length > 0 ? output.join("\n") :
             `Search string "${search}" not found in file ${fileName}`);
@@ -30,9 +31,7 @@ export async function main(ns) {
 }
 /** Helper to search a single file's output */
 function searchRows(text, search, fileName) {
-    const output = text.split("\n").map((row, i) => [row, i])
-        .filter(([row, _]) => row.includes(search))
-        .map(([row, i]) => `${i + 1}`.padStart(3) + `: ${row}`)
+    const output = text.split("\n").flatMap((row, index) => row.includes(search) ? [`${index + 1}`.padStart(3) + `: ${row}`] : []);
     if (output.length > 0 && fileName)
         output.unshift(`Found ${output.length} occurrences of the string "${search}" in file ${fileName}:`);
     return output;
