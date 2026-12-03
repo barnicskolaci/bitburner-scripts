@@ -369,19 +369,35 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         const crime = await bestKarmaCrime(ns, sleeve);
         return await crimeTask(ns, crime ?? "Homicide", i, sleeve, "gang karma is a priority; sleeve is ready");
     }
-    // Give a recovered sleeve the player's live reputation target during infiltration.
-    if(resetInfo.currentNode===3&&playerInGang&&!options.crime&&i===followPlayerSleeve&&sleeve.shock===0){
-        let target=null;
-        try{target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");}catch{}
-        const now=Date.now();
-        if(target?.status==="active"&&target.lastAugReset===resetInfo.lastAugReset&&now>=target.updated&&
-            now-target.updated<300000&&target.remainingRep>0&&playerInfo.factions.includes(target.factionName)&&
-            target.factionName!=="Slum Snakes"&&playerWorkInfo.type!=="FACTION"){
-            const faction=target.factionName;
-            const work=works[workByFaction[faction]??2];
-            workByFaction[faction]??=2;
-            return ["work for faction '"+faction+"' ("+work+")","ns.sleeve.setToFactionWork(ns.args[0], ns.args[1], ns.args[2])",
-                [i,faction,work],"supporting active faction reputation target"];
+    // Post-gang BN3: all synchronized sleeves should advance the victory route.
+    // One follows the active rep target; the others donate study XP to the player.
+    // The game's ordinary two-hour training limit is irrelevant after this milestone.
+    if(resetInfo.currentNode===3&&playerInGang&&!options.crime&&sleeve.shock===0){
+        if(i===followPlayerSleeve){
+            let target=null;
+            try{target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");}catch{}
+            const now=Date.now();
+            const faction=target?.status==="active"&&target.lastAugReset===resetInfo.lastAugReset&&now>=target.updated&&
+                now-target.updated<300000&&target.remainingRep>0&&playerInfo.factions.includes(target.factionName)&&
+                target.factionName!=="Slum Snakes"?target.factionName:
+                playerWorkInfo.type==="FACTION"?playerWorkInfo.factionName:null;
+            if(faction){
+                const work=works[workByFaction[faction]??2];
+                workByFaction[faction]??=2;
+                return ["work for faction '"+faction+"' ("+work+")","ns.sleeve.setToFactionWork(ns.args[0], ns.args[1], ns.args[2])",
+                    [i,faction,work],"supporting active faction reputation target"];
+            }
+        }
+        // Sleeve class XP also reaches the player, scaled by synchronization.
+        // Preserve actual cash reserves and a generous buffer for the next loop.
+        if(!options["disable-training"]&&playerInfo.money>Math.max(10e6,trainingReserve+1e6)){
+            const city=ns.enums.CityName.Volhaven,univ=ns.enums.LocationName.VolhavenZBInstituteOfTechnology;
+            if(sleeve.city!==city){
+                const moved=await getNsDataThroughFile(ns,'ns.sleeve.travel(ns.args[0], ns.args[1])',null,[i,city]);
+                if(!moved)return await crimeTask(ns,"Mug",i,sleeve,"waiting for university travel");
+            }
+            return ["study hacking ("+univ+")","ns.sleeve.setToUniversityCourse(ns.args[0], ns.args[1], ns.args[2])",
+                [i,univ,ns.enums.UniversityClassType.algorithms],"contributing synchronized hacking XP to player"];
         }
     }
     // Train if our sleeve's physical stats aren't where we want them
