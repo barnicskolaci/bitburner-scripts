@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import {
+  formatDuration, formatMoney, formatNumber, formatNumberShort, formatRam,
+  getFilePath, jsonReplacer, jsonReviver, parseShortNumber, pathJoin, unEscapeArrayArgs,
+} from '../helpers.js';
+
+assert.equal(formatMoney(1234), '$1.234k');
+assert.equal(formatNumberShort(1234567), '1.235m');
+assert.equal(parseShortNumber('1.5k'), 1500);
+assert.equal(formatNumber(12.345), '12.3');
+assert.equal(formatRam(1028, false), '1.03 TB');
+assert.equal(formatDuration(12345), '12.3s');
+assert.equal(pathJoin('', 'Temp/', '/state.txt'), 'Temp/state.txt');
+assert.equal(getFilePath('/Temp/state.txt'), '/Temp/state.txt');
+assert.deepEqual(unEscapeArrayArgs(['"one"', "'two'", 'three']), ['one', 'two', 'three']);
+
+const value = { positiveInfinity: Infinity, negativeInfinity: -Infinity, notANumber: NaN, big: 12n, map: new Map([['a', 1]]), set: new Set(['x']) };
+const roundTrip = JSON.parse(JSON.stringify(value, jsonReplacer), jsonReviver);
+assert.equal(roundTrip.positiveInfinity, Infinity);
+assert.equal(roundTrip.negativeInfinity, -Infinity);
+assert.ok(Number.isNaN(roundTrip.notANumber));
+assert.equal(roundTrip.big, 12n);
+assert.deepEqual([...roundTrip.map], [['a', 1]]);
+assert.deepEqual([...roundTrip.set], ['x']);
+console.log('Helper formatting, paths, JSON transport, and argument unescaping passed');
