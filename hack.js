@@ -2084,6 +2084,17 @@ export async function main(ns) {
                 cashRequired:Math.max(Number(goal?.cashRequired)||0,Number(victory?.cashRequired)||0,
                     Number(urgent?.cashRequired)||0,reserve>0?reserve+stocks:0),
                 passivePerSecond,urgentXp:urgent?.urgentXp===true,previous:hybridAllocation?.fraction??null});
+            // BN3 with its augmentation count gate satisfied: ordinary hacking cash
+            // is heavily penalized, while XP is essential to the Daedalus/daemon route.
+            // Preserve a small money lane, rather than starving XP on a cash-goal estimate.
+            if(reset?.currentNode===3&&!sleeveGoal){
+                const p=ns.getPlayer();
+                const count=reset.ownedAugs instanceof Map?reset.ownedAugs.size:0;
+                if(count>=30&&!p.factions.includes("Daedalus")&&p.skills.hacking<2500){
+                    hybridAllocation.desired=Math.min(hybridAllocation.desired,.25);
+                    hybridAllocation.fraction=Math.min(hybridAllocation.fraction,.25);
+                }
+            }
             hybridSampleAt=now;
         }
         const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
