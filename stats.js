@@ -501,7 +501,8 @@ async function progressionRows(ns, bitNode, sf) {
         ["Infil", false],
         ["Rep", false],
         ["ETA", false],
-        ["Until", false]
+        ["Until", false],
+        ["Activity", false]
     ];
 
     if (bitNode !== 4 && !(4 in sf)) return rows;
@@ -603,6 +604,18 @@ async function progressionRows(ns, bitNode, sf) {
     }
 
     const work = progressionSample?.work;
+    // Show live focus independently of infiltration. A missing focus is a real
+    // idle slot, not a reason to silently hide the activity row.
+    const gymNames={str:"Strength",def:"Defense",dex:"Dexterity",agi:"Agility"};
+    const activity=work?.type==="CLASS"?(gymNames[String(work.classType).toLowerCase()]?
+        "Gym: "+gymNames[String(work.classType).toLowerCase()]:"Study: "+(work.classType||"unknown")):
+        work?.type==="COMPANY"?work.companyName:
+        work?.type==="FACTION"?work.factionName:
+        work?.type==="CRIME"?work.crimeType:
+        work?.type==="GRAFTING"?"Grafting":
+        work?.type|| (progressionSample?"Idle":"Unknown");
+    rows[4]=["Activity",true,activity,
+        runner?"Background Singularity activity during infiltration (sampled every 5s).":"Current Singularity activity (sampled every 5s)."];
 
     if (work?.type) {
         const key = work.classType ||
