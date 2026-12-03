@@ -31,7 +31,7 @@ let detectedCycleTick = 0; // This will be reset to zero once we've detected the
 let inversionAgreementThreshold = 6; // If this many stocks are detected as being in an "inversion", consider this the stock market cycle point
 const expectedTickTime = 6000;
 const catchUpTickTime = 4000;
-let lastTick = 0;
+let lastTick = 0, lastRapidTickLog=0;
 let sleepInterval = 1000;
 let resetInfo = (/**@returns{ResetInfo}*/() => undefined)(); // Information about the current bitnode
 let bitNodeMults = (/**@returns{BitNodeMultipliers}*/() => undefined)();
@@ -422,7 +422,8 @@ async function refresh(ns, has4s, allStocks, myStocks) {
     const ticked = allStocks.some(stk => stk.ask_price != dictAskPrices[stk.sym]); // If any price has changed since our last update, the stock market has "ticked"
 
     if (ticked) {
-        if (Date.now() - lastTick < expectedTickTime - sleepInterval) {
+        if (Date.now() - lastTick < expectedTickTime - sleepInterval && Date.now()-lastRapidTickLog>=60000) {
+            lastRapidTickLog=Date.now();
             if (Date.now() - lastTick < catchUpTickTime - sleepInterval) {
                 let changedPrices = allStocks.filter(stk => stk.ask_price != dictAskPrices[stk.sym]);
                 log(ns, `WARNING: Detected a stock market tick after only ${formatDuration(Date.now() - lastTick)}, but expected ~${formatDuration(expectedTickTime)}. ` +
