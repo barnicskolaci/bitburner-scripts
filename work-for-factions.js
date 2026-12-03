@@ -569,7 +569,7 @@ async function loadStartupData(ns) {
     const isRelevantAug = aug => aug !== strNF && !installedAugmentations.includes(aug);
     const lateBn3=bn3VictoryPreparation(currentBitnode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&!options['crime-focus'];
     const isDesiredAug = aug => isRelevantAug(aug) && (lateBn3 ?
-        options['desired-augs'].includes(aug)||bn3ProgressionGain(dictAugStats[aug])>1 :
+        aug === 'The Red Pill'||Number(dictAugStats[aug]?.hacking??1)>1||Number(dictAugStats[aug]?.hacking_exp??1)>1 :
         isDesiredFactionAugmentation(aug, dictAugStats[aug], options['desired-stats'], options['desired-augs']));
 
     companyDesiredAugs = Object.fromEntries(allKnownFactions.map(f => [f,dictFactionAugs[f].filter(a=>isDesiredAug(a)&&!purchasedAugmentations.includes(a))]));
@@ -767,7 +767,8 @@ async function mainLoop(ns) {
     // BN3 after establishing a gang: work joined hacking factions before
     // long company unlocks, rather than ordering by cheap combat augmentations.
     if(currentBitnode===3&&playerGang&&!hasRedPillPurchased){
-        const fast=["Daedalus","BitRunners","The Black Hand","NiteSec"].filter(f=>player.factions.includes(f)&&!skipFactions.includes(f)&&!softCompletedFactions.includes(f));
+        const fast=["Daedalus","BitRunners","The Black Hand","NiteSec"].filter(f=>!skipFactions.includes(f)&&!softCompletedFactions.includes(f)&&canPursueFaction(player,f)&&
+            (player.factions.includes(f)||(f!=="Daedalus"&&player.skills.hacking>=(requiredHackByFaction[f]||0))));
         factionWorkOrder=[...new Set([...fast,...factionWorkOrder])];
     }
     // Work already accessible factions before expensive new employment unlocks.
