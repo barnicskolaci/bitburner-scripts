@@ -642,8 +642,11 @@ export async function main(ns) {
         const hacknetIncomeCap = () => remainingIncomeBudget(
             Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['hacknet-income-fraction']),getPlayerMoney(ns)*cashFraction()),
             Math.max(0,-(moneySources?.sinceInstall?.hacknet_expenses||0)));
+        // BN3 after the augmentation count gate: longer cycles make modest
+        // passive-income upgrades reasonable. Retain the cumulative income cap.
+        const hacknetHorizon = horizon => bitNodeN===3 && Date.now()-benchmarkResetInfo.lastAugReset>=1800000 ? "4h" : horizon;
         const hacknetPurchaseArgs = (horizon,legacyFraction) => useIncomePurchasePolicy() ?
-            ["--max-payoff-time",horizon,"--max-spend",hacknetIncomeCap(),"--income-cap",hacknetIncomeCap(),"--cash-fraction",0,
+            ["--max-payoff-time",hacknetHorizon(horizon),"--max-spend",hacknetIncomeCap(),"--income-cap",hacknetIncomeCap(),"--cash-fraction",0,
                 "--reserve",hardCashReserve(),...ordinaryHacknetRoiArgs()] :
             ["--max-payoff-time",horizon,"--max-spend",getPlayerMoney(ns)*legacyFraction,"--reserve",hacknetReserve(ns),
                 "--cash-fraction",cashFraction(),"--cash-only",true,"--calibrated-roi","--max-upgrades-per-run",32,
