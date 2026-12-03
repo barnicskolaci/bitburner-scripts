@@ -11,7 +11,7 @@ import {
     getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
     formatDuration, getErrorInfo, devConsole
 } from './helpers.js'
-import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
@@ -369,6 +369,7 @@ export async function main(ns) {
     // Clear "priority" / "desired" lists of any augs we already own
     priorityAugs = priorityAugs.filter(name => !simulatedOwnedAugmentations.includes(name));
     desiredAugs = desiredAugs.filter(name => !simulatedOwnedAugmentations.includes(name));
+    bitNodeMults = await tryGetBitNodeMultipliers(ns);
     // Determine the set of desired augmentation stats. If not specified by the user, it's based on our situation
     desiredStatsFilters = options['stat-desired'];
     if ((desiredStatsFilters?.length ?? 0) == 0) { // If the user does has not specified stats or augmentations to prioritize, use sane defaults
@@ -425,8 +426,7 @@ export async function main(ns) {
     const sort = unshorten(options.sort || desiredStatsFilters[0]);
     displayFactionSummary(ns, sort, options.unique, afterFactions, hideSummaryStats);
 
-    // Determine the current bitnode multipliers
-    bitNodeMults = await tryGetBitNodeMultipliers(ns);
+    // Current BitNode multipliers were collected before selecting desired stats.
     const nfLevels = inferNeuroFluxLevels(augmentationData[strNF]?.reputation,
         bitNodeMults?.AugmentationRepCost, installedAugmentations, ownedAugmentations);
     nfInstalledLevel = Number.isInteger(resetInfo.installedNeuroFlux) && resetInfo.installedNeuroFlux >= 0 ? resetInfo.installedNeuroFlux : nfLevels.installed;
@@ -2289,9 +2289,12 @@ function getBudgetDropCandidate(augs) {
     const plannedPrereqs = new Set(augs.flatMap(aug => aug.prereqs || []));
     const unprotectedLeafAugs = unprotected.filter(aug => !plannedPrereqs.has(aug.name));
     const dropCandidates = unprotectedLeafAugs.length > 0 ? unprotectedLeafAugs : unprotected;
-    if (dropCandidates.length > 0)
-        return dropCandidates.slice().sort((a, b) =>
-            (a.reputation - b.reputation) || (a.price - b.price) || b.name.localeCompare(a.name))[0];
+    if (dropCandidates.length > 0){
+        const late=bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement);
+        const value=a=>Math.log(bn3ProgressionGain(a.stats))/Math.max(1,a.price);
+        return dropCandidates.slice().sort((a,b)=>(late?value(a)-value(b):0)||
+            (a.reputation-b.reputation)||(a.price-b.price)||b.name.localeCompare(a.name))[0];
+    }
     const prioritizedInOrder = protectedPriorityAugs.filter(name => augs.some(a => a.name == name));
     return prioritizedInOrder.length == 0 ? null : augs.find(a => a.name == prioritizedInOrder[prioritizedInOrder.length - 1]);
 }
@@ -2422,7 +2425,10 @@ async function manageFilteredSubset(ns, outputRows, subsetName, subset, printLis
 async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
     // Refresh player data to get an accurate read of current money
     playerData = await getPlayerInfo(ns);
-    const budget = Math.max(0, playerData.money + stockValue - getReservedCash());
+    let budget = Math.max(0, playerData.money + stockValue - getReservedCash());
+    if(options['manage-installs']&&bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&
+        !playerData.factions.includes("Daedalus")&&!['cashroot-only','soa-only','any'].includes(options['purchase-mode']))
+        budget=Math.min(budget,bn3AugmentationBudget(playerData.money+stockValue));
     if (shouldOnlyBuyTrpInBn8() || (options['manage-installs'] && shouldPrioritizeDaedalus(bitNode, playerData.factions, ownedAugmentations.includes(augTRP)))) {
         const trp = augmentationData[augTRP];
         accessibleAugs = accessibleAugs.filter(aug => aug.name == augTRP);
