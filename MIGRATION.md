@@ -5,10 +5,10 @@
 - Branch: `typescript-migration`
 - Starting commit: `41b153003b3a336c152f5d072438e08415527193` (`origin/main` when the worktree was created)
 - Target runtime: Bitburner 3.0.1, build `3162fd2`, Steam desktop
-- Phase 0: foundation and review fixes implemented; final offline checks and independent review pending
+- Phase 0: foundation implemented, offline checks passed, and independent review passed; Phase 1 is ready to begin
 - Live Bitburner behavior: not yet retested during this migration. Current checks are offline Node/TypeScript checks, not live game validation.
 
-The checkout contains 137 tracked files, including 95 `main(ns)` entry points and 17 existing `*.tests.js` files. Sixteen test files are self-running; `darknet-worker.tests.js` exports test cases for the worker and is covered by the worker's separate `runSelfTest()` path. The existing `start` alias is `run autopilot.js`. `git-pull.js` fetches `.js`, `.ns`, `.txt`, and `.script` files, so `.ts` source files remain local while generated `.js` retains the deployed paths.
+At the starting commit, the checkout contained 137 tracked files, including 95 `main(ns)` entry points and 17 existing `*.tests.js` files; the current migration branch contains 160 tracked files. Sixteen test files are self-running; `darknet-worker.tests.js` exports test cases for the worker and is covered by the worker's separate `runSelfTest()` path. The existing `start` alias is `run autopilot.js`. `git-pull.js` fetches `.js`, `.ns`, `.txt`, and `.script` files, so `.ts` source files remain local while generated `.js` retains the deployed paths.
 
 The untouched JavaScript baseline passed all 16 runnable regression files and the separate Darknet worker self-test (26/26). Results include 33 benchmark policy checks, 4034 stock/core assertions, and the existing spending, reset, faction, infrastructure, UI, and progression checks. `tests/darknet-worker.tests.js` is a helper module, not a standalone suite.
 
@@ -31,6 +31,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
 | JavaScript regression baseline | Complete | Final `npm test` passed all 16 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
+| Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 
 ## Remaining modules
 
