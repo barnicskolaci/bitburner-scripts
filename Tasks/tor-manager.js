@@ -4,11 +4,9 @@
  * dies a natural death once tor is bought. **/
 export async function main(ns) {
     const interval = 2000;
-
     var keepRunning = ns.args.length > 0 && ns.args[0] == "-c";
     if (!keepRunning)
-        ns.print(`tor-manager will run once. Run with argument "-c" to run continuously.`)
-
+        ns.print(`tor-manager will run once. Run with argument "-c" to run continuously.`);
     let hasTor = () => ns.hasTorRouter();
     if (hasTor())
         return ns.print('Player already has Tor');
@@ -20,6 +18,5 @@ export async function main(ns) {
         ns.singularity.purchaseTor();
         if (keepRunning)
             await ns.sleep(interval);
-    }
-    while (keepRunning);
+    } while (keepRunning);
 }
