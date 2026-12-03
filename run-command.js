@@ -1,14 +1,13 @@
-import { runCommand } from './helpers.js'
-
+import { runCommand } from './helpers.js';
 const escapeChars = ['"', "'", "`"];
-
-/** @param {NS} ns
+/**
  * The argument can consist of multiple commands to run. The output of the first command will automatically be printed
- * unless a subsequent command includes '; output = ...' - in which case that result will be printed instead. **/
+ * unless a subsequent command includes '; output = ...' - in which case that result will be printed instead.
+ */
 export async function main(ns) {
     let args = ns.args;
     if (args.length == 0)
-        return ns.tprint("You must run this script with an argument that is the code to test.")
+        return ns.tprint("You must run this script with an argument that is the code to test.");
     // Special first argument of -s will result in "silent" mode - do not output the result in the success case
     let silent = false;
     if (args.includes('-s')) {
@@ -17,10 +16,14 @@ export async function main(ns) {
     }
     const firstArg = String(args[0]);
     const escaped = escapeChars.some(c => firstArg.startsWith(c) && firstArg.endsWith(c));
-    let command = args == escaped ? args[0] : args.join(" "); // If args weren't escaped, join them together
+    const rawCommand = Number(String(args)) === Number(escaped) ? args[0] : args.join(" "); // Preserve the legacy array/boolean coercion
+    if (typeof rawCommand !== "string")
+        throw new TypeError("command.trim is not a function");
+    let command = rawCommand;
     // To avoid confusion, strip out any trailing spaces / semicolons
     command = command.trim();
-    if (command.endsWith(';')) command = command.slice(0, -1);
+    if (command.endsWith(';'))
+        command = command.slice(0, -1);
     // If the command appears to contian multiple statements, cleverly (and perhaps perilously)
     // see if we can inject a return statement so that we can get the return value of the last statement
     if (command.includes(';')) {
