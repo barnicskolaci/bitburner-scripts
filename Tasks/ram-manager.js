@@ -31,6 +31,25 @@ export async function main(ns) {
             schema: 1, event, ts: Date.now(), cashAtStart: money, reserve, ...fields
         }, "Tasks/ram-manager", ns.getResetInfo()); } catch {}
     };
+    // Persist the final decision and surface changes without spamming the terminal.
+    const explain=(decision,cost,ram)=>{
+        try{
+            const file="/Temp/home-ram-decision.txt",now=Date.now();
+            let prior=null;try{prior=JSON.parse(ns.read(file)||"null");}catch{}
+            const status={...decision,cost,ram,ts:now,cash:ns.getServerMoneyAvailable("home")};
+            const changed=prior?.reason!==status.reason||prior?.ram!==ram||prior?.allow!==status.allow;
+            const report=changed||now-(prior?.reportedAt||0)>=300000;
+            status.reportedAt=report?now:prior.reportedAt;
+            ns.write(file,JSON.stringify(status),"w");
+            if(report){
+                const payoff=Number.isFinite(status.paybackMs)?" | payback "+Math.ceil(status.paybackMs/60000)+"m":"";
+                const eta=Number.isFinite(status.beforeSeconds)&&Number.isFinite(status.afterSeconds)?
+                    " | funding ETA "+Math.ceil(status.beforeSeconds/60)+"m -> "+Math.ceil(status.afterSeconds/60)+"m":"";
+                ns.tprint("INFO: Home RAM "+formatRam(ram)+" -> "+formatRam(ram*2)+": "+
+                    (status.allow?"approved":"deferred")+" ("+status.reason+"), "+formatMoney(cost)+payoff+eta);
+            }
+        }catch{}
+    };
     const sleeveGoal=options['roi-gate']?readSleeveFunding(ns):null;
     const cashFraction=Math.max(0,Math.min(1,Number(options['cash-fraction'])||0));
     let spendable = sleeveGoal?money*.25:Math.min(money - reserve, money * options.budget);
@@ -111,7 +130,10 @@ export async function main(ns) {
             if(currentRam>=8192)ns.rm("/Temp/home-ram-priority.txt");
             roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction,homeRamTarget:options['priority-target']});
             record("infrastructure_roi_evaluation", {kind:"home",currentRam,nextRam,cost,...roi});
-            if (!roi.allow && (options['roi-gate']||roi.reason==='sleeve-purchase-fundable')) return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
+            if (!roi.allow && (options['roi-gate']||roi.reason==='sleeve-purchase-fundable')) {
+                explain(roi,cost,currentRam);
+                return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
+            }
         }
         record("home_ram_evaluation", {
             currentRam, nextRam, cost, spendable,
@@ -121,8 +143,13 @@ export async function main(ns) {
             affordableByBudget: spendable >= cost
         });
         const upgradeDesc = `home RAM from ${formatRam(currentRam)} to ${formatRam(nextRam)} (cost: ${formatMoney(cost)})`;
-        if (spendable < cost && roi?.reason!=="cash-fraction-purchase")
+        // An approved ROI decision already enforces its own live budget and reserve.
+        // Do not reapply a stale startup budget to a progression-ETA exception.
+        const etaApproved=roi?.allow&&roi.reason==="red-pill-home-eta-improved";
+        if (spendable < cost && roi?.reason!=="cash-fraction-purchase"&&!etaApproved){
+            explain({...roi,allow:false,reason:"manager-budget-limit",spendable},cost,currentRam);
             return log(ns, `Money we're allowed to spend (${formatMoney(spendable)}) is less than the cost (${formatMoney(cost)}) to upgrade ${upgradeDesc}`);
+        }
         let locked=false,success=false;
         if(options['roi-gate']||roi?.reason==='cash-fraction-purchase'){
             locked=await claimInfrastructurePurchase(ns);
@@ -131,7 +158,7 @@ export async function main(ns) {
         try{
             if(locked){
                 roi=checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:ns.getServerMaxRam("home"),cashFraction,homeRamTarget:options['priority-target']});
-                if(!roi.allow||ns.getServerMaxRam("home")!==currentRam)return;
+                if(!roi.allow||ns.getServerMaxRam("home")!==currentRam){explain({...roi,allow:false,reason:roi.allow?"capacity-changed":roi.reason},cost,currentRam);return;}
             }
             success=roi?.reason==="cash-fraction-purchase"?
                 await getNsDataThroughFile(ns,`(() => {
@@ -144,6 +171,7 @@ export async function main(ns) {
                 })()`,"/Temp/home-ram-roi-purchase.txt",[currentRam,cost,Math.max(0,roi?.progressionReserve??reserve)]);
             if(success&&locked)await markInfrastructurePurchase(ns,"home",cost,roi);
         }finally{if(locked)releaseInfrastructurePurchase(ns);}
+        if(roi)explain({...roi,allow:success,reason:success?roi.reason:"purchase-failed"},cost,currentRam);
         if(!success)return log(ns,`ERROR: Failed to upgrade ${upgradeDesc} thinking we could afford it `+
             `(cash: ${formatMoney(money)} budget: ${formatMoney(spendable)})`,true,'error');
         try {
