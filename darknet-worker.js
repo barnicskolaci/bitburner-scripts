@@ -98,7 +98,7 @@ export async function main(ns) {
             const dedicatedPhishing = !options["disable-phishing"] && await launchLocalPhishingWorker(ns, options["resource-v1"]);
             if (!options["disable-phishing"] && !dedicatedPhishing) await tryPhishing(ns);
             await crawlNeighbors(ns, script, String(options.origin), interval, maxAttempts, options["verbose-terminal"], options["resource-v1"], Number(options["refresh-generation"])||0);
-            if(options["promotion-relay-v1"]&&ns.getHostname()==="darkweb")await relayStockPromotion(ns);
+            if(options["promotion-relay-v1"]&&ns.getHostname()==="darkweb")await relayStockPromotion(ns,Number(options["refresh-generation"])||0);
         } catch (error) {
             ns.print(`WARN: Darknet worker cycle failed on ${ns.getHostname()}: ${formatError(error)}`);
         }
@@ -110,7 +110,7 @@ export async function main(ns) {
 // Only the root crawler handles this request; other crawlers keep their RAM
 // and do not compete for the single position-driven promotion worker.
 let lastPromotionRelay=0;
-async function relayStockPromotion(ns){
+async function relayStockPromotion(ns,generation=0){
     const now=Date.now();
     if(now-lastPromotionRelay<30000)return;
     lastPromotionRelay=now;
@@ -120,13 +120,13 @@ async function relayStockPromotion(ns){
         const request=JSON.parse(ns.read(requestFile)||"null");
         const reset=ns.getResetInfo();
         if(!request||request.augStart!==reset.lastAugReset||request.nodeStart!==reset.lastNodeReset||
-            now<request.ts||now-request.ts>90000||!request.enabled)return;
+            now<request.ts||now-request.ts>90000||!request.enabled||Number(request.generation||0)!==generation)return;
         let current=null;
         try{
             if(await ns.scp(statusFile,ns.getHostname(),"home"))
                 current=JSON.parse(ns.read(statusFile)||"null");
         }catch{}
-        if(current?.pid>0&&current.ts>=reset.lastAugReset&&now>=current.ts&&
+        if(current?.pid>0&&Number(current.generation||0)===generation&&current.ts>=reset.lastAugReset&&now>=current.ts&&
             now-current.ts<=Math.max(180000,3*request.interval))return;
         const script=request.script,policy="stock-influence-policy.js";
         if(!ns.fileExists(script,ns.getHostname())||!ns.fileExists(policy,ns.getHostname()))return;
@@ -136,11 +136,13 @@ async function relayStockPromotion(ns){
             if(typeof passwords[host]!=="string")continue;
             try{
                 if(!ns.dnet.connectToSession(host,passwords[host]).success)continue;
-                if(ns.ps(host).some(p=>p.filename===script&&p.args.includes("--promotion-v2")))return;
+                const old=ns.ps(host).filter(p=>p.filename===script);
+                if(old.some(p=>generationOf(p)>=generation&&p.args.includes("--promotion-v2")))return;
+                for(const p of old)if(generationOf(p)<generation)ns.kill(p.pid);
                 const free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host);
                 if(free<ram+16)continue;
                 if(!await ns.scp([script,policy],host,ns.getHostname()))continue;
-                const args=["--origin","home","--promotion-v2","--interval",request.interval];
+                const args=["--origin","home","--promotion-v2",REFRESH_GENERATION,generation,"--interval",request.interval];
                 if(request.explicit)args.push("--promote-stock",request.explicit);
                 const pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
                 if(pid>0){ns.print("INFO: Relayed stock promotion to "+host+" (pid "+pid+").");return;}
