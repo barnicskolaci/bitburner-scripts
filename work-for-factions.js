@@ -2428,7 +2428,13 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
             const goals = factionRepGoals[factionName] ?? [];
             if (!goals.length) return false;
             const owned = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations(true)', '/Temp/faction-rep-milestone-owned.txt');
-            const goal = chooseFactionRepMilestone(goals, currentReputation, new Set(owned));
+            let candidates=goals;
+            if(currentBitnode===3){
+                const p=await getPlayerInfo(ns),wealth=p.money+await getStocksValue(ns);
+                const budget=Math.max(0,wealth-(Number(ns.read("reserve.txt"))||0));
+                candidates=goals.filter(g=>g.cost<=budget);
+            }
+            const goal = chooseFactionRepMilestone(candidates, currentReputation, new Set(owned));
             if (!goal) return false;
             targetAugmentation = goal.name;
             factionRepRequired = goal.requiredRep;
