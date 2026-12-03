@@ -5,7 +5,7 @@
 - Branch: `typescript-migration`
 - Starting commit: `41b153003b3a336c152f5d072438e08415527193` (`origin/main` when the worktree was created)
 - Target runtime: Bitburner 3.0.1, build `3162fd2`, Steam desktop
-- Phase 0: foundation implemented, offline checks passed, and independent review passed; Phase 2 is in progress
+- Phase 0: foundation implemented and independently reviewed; Phases 1–3 are complete and Phase 4 progression managers are in progress
 - Live Bitburner behavior: not yet retested during this migration. Current checks are offline Node/TypeScript checks, not live game validation.
 
 At the starting commit, the checkout contained 137 tracked files, including 95 `main(ns)` entry points and 17 existing `*.tests.js` files. The foundation review checkpoint contained 160 files; later Phase 1 commits added sidecar sources and characterization tests. Sixteen test files were self-running at baseline; `darknet-worker.tests.js` exports test cases for the worker and is covered by the worker's separate `runSelfTest()` path. The existing `start` alias is `run autopilot.js`. `git-pull.js` fetches `.js`, `.ns`, `.txt`, and `.script` files, so `.ts` source files remain local while generated `.js` retains the deployed paths.
@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 77 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 78 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -107,6 +107,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `audit-patches.ts` | Complete | Strict typecheck/build passed; 13 patch marker, backup comparison, RAM, process-filter, and darkweb failure-report checks pass against original and generated JavaScript |
 | `darknet-proxy.ts` | Complete | Strict typecheck/build passed; 13 worker-generation, dynamic RAM estimate, exec, launch-failure, and result-port checks pass against original and generated JavaScript; live RAM comparison remains unmeasured |
 | `auto-augments.ts` | Complete | Strict typecheck/build passed; 14 dry-run planning and live-purchase checks preserve prerequisite order, reserve limits, unique seller selection, repeatable exclusion, verification, and no-reset behavior; live UI and RAM remain unverified |
+| `graft-manager.ts` | Complete | Strict typecheck/build passed; help output and duplicate-instance admission check pass; graft selection, travel, and live game behavior remain unverified |
 
 ## Remaining modules
 
