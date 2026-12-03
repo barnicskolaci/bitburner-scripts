@@ -567,7 +567,8 @@ async function loadStartupData(ns) {
 
     // Treat "awaiting install" augmentations as still relevant for faction progression in the current reset.
     const isRelevantAug = aug => aug !== strNF && !installedAugmentations.includes(aug);
-    const lateBn3=bn3VictoryPreparation(currentBitnode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&!options['crime-focus'];
+    const lateBn3=(bn3VictoryPreparation(currentBitnode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)||
+        (usesDaedalusVictoryPriority(currentBitnode)&&installedAugmentations.includes("The Red Pill")))&&!options['crime-focus'];
     const isDesiredAug = aug => isRelevantAug(aug) && (lateBn3 ?
         aug === 'The Red Pill'||Number(dictAugStats[aug]?.hacking??1)>1||Number(dictAugStats[aug]?.hacking_exp??1)>1 :
         isDesiredFactionAugmentation(aug, dictAugStats[aug], options['desired-stats'], options['desired-augs']));
@@ -729,6 +730,47 @@ async function mainLoop(ns) {
     }
     await refreshNetburnersEligibility(ns);
     moneyGateStatus = null;
+    if(usesDaedalusVictoryPriority(currentBitnode)&&hasRedPillPurchased&&
+        !options['invites-only']&&!options['get-invited-to-every-faction']&&!options['crime-focus']){
+        let plan=null;try{plan=JSON.parse(ns.read("/Temp/world-daemon-plan.txt")||"null");}catch{}
+        const fresh=plan?.nodeStart===resetInfo.lastNodeReset&&plan?.augStart===resetInfo.lastAugReset&&
+            Date.now()>=plan.ts&&Date.now()-plan.ts<=180000;
+        if(fresh&&plan.target>0&&player.skills.hacking>=plan.target){
+            writeFactionWorkIdleStatus(ns,resetInfo,"world-daemon-ready","World Daemon hacking requirement met.");
+            await ns.sleep(loopSleepInterval);return;
+        }
+        if(fresh&&plan.mode==="finish-xp"){
+            const work=await getCurrentWorkInfo(ns);
+            if(!(work.type==="CLASS"&&work.classType==="Algorithms"))
+                await study(ns,shouldFocus,"Algorithms",null,"Hack ≥ "+plan.target);
+            writeFactionWorkIdleStatus(ns,resetInfo,"world-daemon-xp","Final hacking XP rush.");
+            await ns.sleep(loopSleepInterval);return;
+        }
+        if(fresh&&plan.resetApproved){
+            writeFactionWorkIdleStatus(ns,resetInfo,"world-daemon-reset","Hacking multiplier batch approved.");
+            await ns.sleep(loopSleepInterval);return;
+        }
+        // Limit this stage to reachable, affordable hacking upgrades. Do not
+        // fall through to the generic all-faction / combat-invite grind.
+        const wealth=player.money+await getStocksValue(ns);
+        const budget=Math.max(0,wealth-(Number(ns.read("reserve.txt"))||0));
+        const candidates=Object.keys(factionRepGoals).filter(f=>!skipFactions.includes(f)&&
+            (factionRepGoals[f]||[]).some(g=>g.cost<=budget)&&canPursueFaction(player,f)&&
+            (player.factions.includes(f)||(!options['no-company-work']||!isCompanyInviteFaction(f)))&&
+            (f!=="Daedalus"||player.factions.includes(f)||wealth>=100e9));
+        candidates.sort((a,b)=>Number(player.factions.includes(b))-Number(player.factions.includes(a))||
+            Math.min(...factionRepGoals[a].filter(g=>g.cost<=budget).map(g=>g.requiredRep))-
+            Math.min(...factionRepGoals[b].filter(g=>g.cost<=budget).map(g=>g.requiredRep)));
+        for(const faction of candidates){
+            if(breakToMainLoop())return;
+            if(await workForSingleFaction(ns,faction))return;
+        }
+        if((bitNodeMults.InfiltrationMoney||0)>0){
+            await workForInfiltrationMoney(ns,player.money+1e9);return;
+        }
+        writeFactionWorkIdleStatus(ns,resetInfo,"world-daemon-funding","Waiting for affordable hacking multiplier upgrades.");
+        await ns.sleep(loopSleepInterval);return;
+    }
 
     // Once Daedalus is joined, the ordinary hacking victory path takes precedence.
     if (shouldPrioritizeDaedalus(currentBitnode, (await getPlayerInfo(ns)).factions, hasRedPillPurchased)) {
@@ -2427,7 +2469,8 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
     let factionRepRequired = highestRepAug;
     let targetAugCost = Math.max(0, mostExpensiveDesiredAugCostByFaction[factionName] || 0);
     let targetAugmentation = null;
-    const incremental = !forceBestAug && forceRep !== true && usesIncrementalFactionRepTargets(currentBitnode, options, factionName);
+    const incremental = !forceBestAug && forceRep !== true && (usesIncrementalFactionRepTargets(currentBitnode, options, factionName)||
+        (hasRedPillPurchased&&usesDaedalusVictoryPriority(currentBitnode)&&!options['crime-focus']&&!options['invites-only']));
     const donationEligible = currentBitnode!==8 &&
         factionName !== playerGang && !cannotWorkForFactions.includes(factionName) &&
         !passiveInfiltrationFactions.includes(factionName);
@@ -2459,7 +2502,7 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
             if (!goals.length) return false;
             const owned = await getNsDataThroughFile(ns, 'ns.singularity.getOwnedAugmentations(true)', '/Temp/faction-rep-milestone-owned.txt');
             let candidates=goals;
-            if(currentBitnode===3){
+            if(currentBitnode===3||(hasRedPillPurchased&&usesDaedalusVictoryPriority(currentBitnode))){
                 const p=await getPlayerInfo(ns),wealth=p.money+await getStocksValue(ns);
                 const budget=Math.max(0,wealth-(Number(ns.read("reserve.txt"))||0));
                 candidates=goals.filter(g=>g.cost<=budget);
