@@ -1,3 +1,4 @@
+// INFRASTRUCTURE-ECONOMY-V1
 /** @param {NS} ns
  * the purpose of the program-manager is to buy all the programs
  * from the darkweb we can afford so we don't have to do it manually

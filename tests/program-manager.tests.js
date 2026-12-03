@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { main } from '../Tasks/program-manager.js';
 
 const programNames = ['HTTPWorm.exe', 'Formulas.exe', 'BruteSSH.exe', 'Extra.exe'];
@@ -40,4 +41,7 @@ assert.equal(files.get('/Temp/darkweb-program-catalog.txt'), programNames.join('
 assert.deepEqual(purchased, ['BruteSSH.exe', 'Formulas.exe'],
     'buy ranked programs while keeping the global reserve and skip unaffordable programs');
 assert.ok(printed.some(message => message.includes('run continuously')));
+assert.ok((await readFile(new URL('../Tasks/program-manager.js', import.meta.url), 'utf8'))
+    .includes('INFRASTRUCTURE-ECONOMY-V1'),
+    'preserve the patch marker consumed by audit-patches.js');
 console.log('3 program manager ordering, catalog, and reserve checks passed');
