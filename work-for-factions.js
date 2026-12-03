@@ -2539,14 +2539,26 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
             if (direct.bestRepRate > 1.1 * infilRate &&
                 await startWorkForFaction(ns, factionName, direct.bestWork, shouldFocus)) {
                 ns.print(`INFO: Direct faction work selected for "${factionName}": ${formatNumberShort(direct.bestRepRate)} rep/s vs infiltration ${formatNumberShort(infilRate)} rep/s.`);
+                let rate=direct.bestRepRate,anchorRep=await getFactionReputation(ns,factionName),anchorAt=Date.now();
                 while (!breakToMainLoop()) {
                     currentReputation = await getFactionReputation(ns, factionName);
                     const remaining = Math.max(0, factionRepRequired - currentReputation);
+                    const now=Date.now();
+                    if(now-anchorAt>=60000){
+                        rate=Math.max(0,1000*(currentReputation-anchorRep)/(now-anchorAt));
+                        anchorRep=currentReputation;anchorAt=now;
+                        // Reconsider the route if the sustained direct rate is
+                        // clearly worse than the estimated infiltration rate.
+                        if(remaining>0&&infilRate>0&&rate<.8*infilRate){
+                            benchmarkWork(ns,"faction_method_comparison",{faction:factionName,directRate:rate,infiltrationRate:infilRate,decision:"switch-to-infiltration",rateSource:"sustained"});
+                            break;
+                        }
+                    }
                     writeFactionRepTargetStatus(ns, {
                         status: remaining > 0 ? "active" : "complete",
                         factionName, currentRep: currentReputation, targetRep: factionRepRequired,
                         remainingRep: remaining, highestRepAug, forceBestAug, forceRep,
-                        method: "direct-work", etaMs: 1000 * remaining / direct.bestRepRate
+                        method: "direct-work", etaMs: rate>0?1000 * remaining / rate:null
                     });
                     if (remaining === 0) {
                         await stop(ns);
@@ -2560,7 +2572,8 @@ export async function workForSingleFaction(ns, factionName, forceThroughInvitePr
                 const work = await getCurrentWorkInfo(ns);
                 if (work?.type === "FACTION" && work.factionName === factionName)
                     await stop(ns);
-                return false;
+                if(breakToMainLoop())return false;
+                // Sustained-rate check chose infiltration: fall through to it.
             }
             await stop(ns);
         } catch (err) {
@@ -3555,7 +3568,12 @@ async function measureRepGainRate(ns, fnSampleReputation) {
 /** Measure our faction rep gain rate (per second)
  * @param {NS} ns */
 async function measureFactionRepGainRate(ns, factionName) {
-    return await measureRepGainRate(ns, async () => await getFactionReputation(ns, factionName));
+    // Sample a multi-tick wall-clock interval, rather than assuming the first
+    // observed delta is a single 200ms simulation tick.
+    const startRep=await getFactionReputation(ns,factionName),start=Date.now();
+    await ns.sleep(3000);
+    const endRep=await getFactionReputation(ns,factionName),elapsed=Date.now()-start;
+    return elapsed>0?Math.max(0,1000*(endRep-startRep)/elapsed):0;
 }
 /** Measure our company rep gain rate (per second)
  * @param {NS} ns */
