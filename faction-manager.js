@@ -1393,7 +1393,9 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             ns.write(infrastructureGoalFile, JSON.stringify({
                 ts: Date.now(), nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset,
                 cashRequired: ownedAugmentations.includes(augTRP) ? 0 :
-                    Math.max(0, trp.price + (canDonateToFaction(daedalus) ? trpDonation : 0))
+                    Math.max(0, trp.price + (canDonateToFaction(daedalus) ? trpDonation : 0)),
+                kind:"red-pill", donationUnlocked:canDonateToFaction(daedalus),
+                stocks:Math.max(0,stockValue), remainingRep:Math.max(0,trp.reputation-daedalus.reputation)
             }), "w");
         } catch {}
         const trpReady = (trp.canAfford() || trp.canAffordWithDonation()) &&
@@ -1439,7 +1441,10 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         // Prefer sustained wall-clock throughput, not the optimistic probe maximum.
         const observedFresh = Number.isFinite(favorObservation?.repRate) &&
             favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000;
-        const repRate = Math.max(0, observedFresh ? observedRate : targetRate || 0);
+        // Compare a reset with the best credible no-reset route, not just a slow active job.
+        // Discount estimated infiltration throughput for travel, claiming and solver overhead.
+        const alternateRate = target?.method==="direct-work" ? .85*Math.max(0,Number(target.alternativeInfiltrationRate)||0) : 0;
+        const repRate = Math.max(0, observedFresh ? observedRate : targetRate || 0, alternateRate);
         const rejoinMs = favorObservation?.joinedAt == null ? null :
             Math.max(60000, favorObservation.joinedAt - resetInfo.lastAugReset);
         const netMoneyRate = favorObservation?.netMoneyRate ?? null;
@@ -1451,7 +1456,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         });
         benchmarkPurchase(ns, "favor_reset_evaluation", {
             faction: "Daedalus", rep: daedalus.reputation, favor: daedalus.favor,
-            threshold, targetRep: trp.reputation, repRate, observedRate, targetRate, rateSource:observedFresh?"observed":"target",
+            threshold, targetRep: trp.reputation, repRate, observedRate, targetRate, rateSource:alternateRate>Math.max(0,observedFresh?observedRate:targetRate||0)?"infiltration-alternative":observedFresh?"observed":"target", alternateRate,
             rejoinMs, netMoneyRate, donationMultiplier, ...plan
         });
         if (plan.decision === "reset") {
