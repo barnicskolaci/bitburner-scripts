@@ -1,12 +1,10 @@
 const supportedGames = ['blackjack', 'roulette'];
-
-export function autocomplete(data, args) {
+export function autocomplete(_data, args) {
     const lastFlag = args.length > 1 ? args[args.length - 2] : null;
     if (lastFlag === '--game')
         return supportedGames;
     return [];
 }
-
 function getSelectedGame(rawArgs) {
     for (let i = 0; i < rawArgs.length; i++) {
         if (rawArgs[i] !== '--game')
@@ -16,7 +14,6 @@ function getSelectedGame(rawArgs) {
     }
     return 'roulette';
 }
-
 function removeGameArg(rawArgs) {
     const forwardedArgs = [];
     for (let i = 0; i < rawArgs.length; i++) {
@@ -24,11 +21,12 @@ function removeGameArg(rawArgs) {
             i++;
             continue;
         }
-        forwardedArgs.push(rawArgs[i]);
+        const arg = rawArgs[i];
+        if (arg !== undefined)
+            forwardedArgs.push(arg);
     }
     return forwardedArgs;
 }
-
 function filterArgsForGame(game, rawArgs) {
     const allowedFlags = game === 'roulette' ? new Set([
         '--click-sleep-time',
@@ -46,6 +44,8 @@ function filterArgsForGame(game, rawArgs) {
     const filteredArgs = [];
     for (let i = 0; i < forwardedArgs.length; i++) {
         const arg = forwardedArgs[i];
+        if (arg === undefined)
+            continue;
         if (typeof arg !== 'string' || !arg.startsWith('--')) {
             filteredArgs.push(arg);
             continue;
@@ -55,12 +55,15 @@ function filterArgsForGame(game, rawArgs) {
             continue;
         }
         filteredArgs.push(arg);
-        if (i + 1 < forwardedArgs.length && !(typeof forwardedArgs[i + 1] === 'string' && forwardedArgs[i + 1].startsWith('--')))
-            filteredArgs.push(forwardedArgs[++i]);
+        const nextArg = forwardedArgs[i + 1];
+        if (i + 1 < forwardedArgs.length && !(typeof nextArg === 'string' && nextArg.startsWith('--'))) {
+            i++;
+            if (nextArg !== undefined)
+                filteredArgs.push(nextArg);
+        }
     }
     return filteredArgs;
 }
-
 /** @param {NS} ns **/
 export async function main(ns) {
     const game = getSelectedGame(ns.args);
@@ -73,6 +76,5 @@ export async function main(ns) {
         }, ...filterArgsForGame(game, ns.args));
         return;
     }
-
     ns.tprint(`ERROR: Unsupported casino game "${game}". Supported values: ${supportedGames.join(', ')}`);
 }

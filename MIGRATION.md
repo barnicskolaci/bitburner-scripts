@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 80 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 81 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -109,6 +109,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `auto-augments.ts` | Complete | Strict typecheck/build passed; 14 dry-run planning and live-purchase checks preserve prerequisite order, reserve limits, unique seller selection, repeatable exclusion, verification, and no-reset behavior; live UI and RAM remain unverified |
 | `graft-manager.ts` | Complete | Strict typecheck/build passed; help output and duplicate-instance admission check pass; graft selection, travel, and live game behavior remain unverified |
 | `crime.ts` | Complete | Strict typecheck/build passed; autocomplete and named-crime helper arguments, wait timing, and failure reporting pass focused regression checks |
+| `casino.ts` | Complete | Strict typecheck/build passed; blackjack and roulette routing, roulette argument filtering, autocomplete, and unsupported-game output pass focused checks |
 
 ## Remaining modules
 
