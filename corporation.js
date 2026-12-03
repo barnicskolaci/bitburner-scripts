@@ -17,7 +17,7 @@ const _ = globalThis._; // lodash
 /** @typedef {import('./index.js').CorporationInfo} CorporationInfo */
 
 // Global constants
-const version = '2026-12-03-bn3-focused-growth.7';
+const version = '2026-12-03-bn3-focused-growth.8';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -515,8 +515,16 @@ async function manageFocusedBn3(ns){
     // Keep morale/energy healthy, including assets retained from the old manager.
     const smallTobaccoHQ=myCorporation.public&&core.Tobacco&&
         corp.getOffice(core.Tobacco.name,focusedProductCity(ns,core.Tobacco)).size<12;
-    const wellnessBudget=smallTobaccoHQ?remaining*.15:Math.min(remaining,Math.max(1e9,remaining*.05));
+    // During public recovery, wellness is a recurring operating expense, not
+    // an unlimited fraction of cash. Bank unspent allowance so costly parties
+    // remain possible without consuming every dollar of profit each cycle.
+    const recoveringPublic=myCorporation.public&&(recoveringHQ||recoveringProducts);
+    const cycleProfit=Math.max(0,profit)*(constants.secondsPerMarketCycle||10);
+    const credit=recoveringPublic?Math.min(100e6,Math.max(0,Number(state.wellnessCredit)||0)+cycleProfit*.35):0;
+    const wellnessBudget=recoveringPublic?Math.min(remaining,credit):
+        smallTobaccoHQ?remaining*.15:Math.min(remaining,Math.max(1e9,remaining*.05));
     const wellness=maintainEmployeeWellness(ns,wellnessBudget,d=>required.includes(getDivisionIndustryName(d))||d.lastCycleRevenue>d.lastCycleExpenses);
+    state.wellnessCredit=Math.max(0,credit-wellness);
     remaining=Math.max(0,remaining-wellness);
     myCorporation=corp.getCorporation();
     const blockers=focusedFoundation(ns,core,round);
@@ -655,7 +663,7 @@ async function manageFocusedBn3(ns){
             if(corp.getDivision(d.name).researchPoints>=cost)for(const k of plan)corp.research(d.name,k);
         }
         const products=d.products.map(p=>tryGetProduct(ns,d.name,p,city)).filter(Boolean);
-        if(!settling&&(!hqRecovery||products.length===0||corp.getOffice(d.name,city).numEmployees>=6)&&corp.hasWarehouse(d.name,city)&&corp.getOffice(d.name,city).numEmployees>0&&products.length===d.products.length&&!products.some(p=>p.developmentProgress<100)){
+        if(!settling&&(!hqRecovery||products.length<2||corp.getOffice(d.name,city).numEmployees>=6)&&corp.hasWarehouse(d.name,city)&&corp.getOffice(d.name,city).numEmployees>0&&products.length===d.products.length&&!products.some(p=>p.developmentProgress<100)){
             const cash=corp.getCorporation().funds;
             const underfunded=myCorporation.public&&cash<10e9;
             // At low funds, fill empty slots with a modest investment. Product
