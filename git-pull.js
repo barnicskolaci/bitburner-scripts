@@ -8,7 +8,7 @@ const argsSchema = [
     ['subfolder', ''], // Can be set to download to a sub-folder that is not part of the remote repository structure
     ['extension', ['.js', '.ns', '.txt', '.script']], // Files to download by extension
     ['omit-folder', ['Temp/']], // Skip generated runtime folders in both remote and fallback listings.
-    ['status-file', ''], // Optional machine-readable result for restart.js
+    ['status-file', ''], // Optional machine-readable result for refresh.js
     ['strict-listing', false], // Never silently fall back to an incomplete local listing
     ['skip-cleanup', false], // Preserve live-reset state during an ordinary restart
     ['preserve-config', false],
@@ -39,7 +39,7 @@ export async function main(ns) {
     const listed=options.download.length>0?options.download:await repositoryListing(ns);
     // Fallback listing otherwise silently omits newly added workers.
     const required=options.github==="barnicskolaci"&&options.repository==="bitburner-scripts"&&options.download.length===0?
-        ["restart.js","harvest-launch.js","intelligence-harvest.js","soa-surplus.js","soa-policy.js","progression-investment-policy.js","victory-policy.js","benchmark-policy.js","infiltration-reward-policy.js","stock-influence-policy.js","stock-coordination.js"]:[];
+        ["refresh.js","harvest-launch.js","intelligence-harvest.js","soa-surplus.js","soa-policy.js","progression-investment-policy.js","victory-policy.js","benchmark-policy.js","infiltration-reward-policy.js","stock-influence-policy.js","stock-coordination.js"]:[];
     if(options['strict-listing']&&options.download.length===0&&(!Array.isArray(listed)||!listed.includes('autopilot.js')))throw Error('Incomplete repository listing');
     const filesToDownload=[...new Set([...options['new-file'],...listed,...required].map(trimSlash))].filter(p=>p&&!isOmittedPath(p)&&!(options['preserve-config']&&p.endsWith('.config.txt')&&ns.fileExists(pathJoin(options.subfolder,p))));
     const parallel=normalizeParallelism(options.parallel);
