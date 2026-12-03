@@ -279,6 +279,8 @@ async function mainLoop(ns) {
     numSleeves = infrastructureResult.numSleeves;
     sleeveInfo = infrastructureResult.sleeveInfo;
     let budget = Math.max(0, playerInfo.money - reserve - infrastructureResult.spent) * options['aug-budget'];
+    // Defer optional sleeve upgrades after the gang is established in BN3.
+    if(resetInfo.currentNode===3&&playerInGang)budget=0;
 
     // If not disabled, set the "follow player" sleeve to be the first sleeve with 0 shock
     followPlayerSleeve = options['disable-follow-player'] ? -1 : undefined;
@@ -294,7 +296,7 @@ async function mainLoop(ns) {
     for (let i = 0; i < numSleeves; i++) {
         let sleeve = sleeveInfo[i]; // For convenience, merge all sleeve stats/info into one object
         // Manage sleeve augmentations (if available)
-        if (sleeve.shock == 0) // No augs are available augs until shock is 0
+        if (sleeve.shock == 0 && budget > 0) // No augs are available until shock is 0
             budget -= await manageSleeveAugs(ns, i, budget);
 
         // Decide what we think the sleeve should be doing for the next little while
@@ -366,6 +368,21 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         (await calculateCrimeChance(ns, sleeve, "Homicide")) >= options['homicide-chance-threshold'])) {
         const crime = await bestKarmaCrime(ns, sleeve);
         return await crimeTask(ns, crime ?? "Homicide", i, sleeve, "gang karma is a priority; sleeve is ready");
+    }
+    // Give a recovered sleeve the player's live reputation target during infiltration.
+    if(resetInfo.currentNode===3&&playerInGang&&!options.crime&&i===followPlayerSleeve&&sleeve.shock===0){
+        let target=null;
+        try{target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");}catch{}
+        const now=Date.now();
+        if(target?.status==="active"&&target.lastAugReset===resetInfo.lastAugReset&&now>=target.updated&&
+            now-target.updated<300000&&target.remainingRep>0&&playerInfo.factions.includes(target.factionName)&&
+            target.factionName!=="Slum Snakes"&&playerWorkInfo.type!=="FACTION"){
+            const faction=target.factionName;
+            const work=works[workByFaction[faction]??2];
+            workByFaction[faction]??=2;
+            return ["work for faction '"+faction+"' ("+work+")","ns.sleeve.setToFactionWork(ns.args[0], ns.args[1], ns.args[2])",
+                [i,faction,work],"supporting active faction reputation target"];
+        }
     }
     // Train if our sleeve's physical stats aren't where we want them
     if (canTrain) {
