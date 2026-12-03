@@ -1,8 +1,8 @@
 
 *.txt
 .vscode/*.*
-*.ts
 saves/
 .tmp/
+node_modules/
 .playwright-cli/
 /Temp/

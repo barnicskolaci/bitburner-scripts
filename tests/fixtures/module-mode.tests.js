@@ -1,0 +1,4 @@
+import assert from "node:assert/strict";
+
+assert.equal(2 + 2, 4);
+console.log("ESM regression fixture passed");

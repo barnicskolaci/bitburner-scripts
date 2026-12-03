@@ -1,0 +1,64 @@
+# TypeScript migration status
+
+## Current state
+
+- Branch: `typescript-migration`
+- Starting commit: `41b153003b3a336c152f5d072438e08415527193` (`origin/main` when the worktree was created)
+- Target runtime: Bitburner 3.0.1, build `3162fd2`, Steam desktop
+- Phase 0: foundation implemented; final offline checks passed, independent review pending
+- Live Bitburner behavior: not yet retested during this migration. Current checks are offline Node/TypeScript checks, not live game validation.
+
+The checkout contains 137 tracked files, including 95 `main(ns)` entry points and 17 existing `*.tests.js` files. Sixteen test files are self-running; `darknet-worker.tests.js` exports test cases for the worker and is covered by the worker's separate `runSelfTest()` path. The existing `start` alias is `run autopilot.js`. `git-pull.js` fetches `.js`, `.ns`, `.txt`, and `.script` files, so `.ts` source files remain local while generated `.js` retains the deployed paths.
+
+The untouched JavaScript baseline passed all 16 runnable regression files and the separate Darknet worker self-test (26/26). Results include 33 benchmark policy checks, 4034 stock/core assertions, and the existing spending, reset, faction, infrastructure, UI, and progression checks. `tests/darknet-worker.tests.js` is a helper module, not a standalone suite.
+
+The development environment exposes Node.js 24 but not a standalone `npm` command. The npm 10 CLI was invoked through the available `pnpm dlx` shim to generate the lockfile and run `npm ci` and npm scripts. GitHub Actions uses the standard npm CLI.
+
+## Foundation decisions
+
+- TypeScript source lives in `.ts` sidecars next to the `.js` files it generates. This lets TypeScript resolve neighboring legacy JavaScript through the same relative import used by the game.
+- TypeScript compiles as ESM into ignored `.tmp/tsc`; the build copies only outputs with a matching `.ts` sidecar to their existing JavaScript paths.
+- Type-only Netscript API imports are erased. Runtime imports keep their `.js` specifiers; no bundling or runtime package is introduced.
+- Strict compiler settings are enabled for TypeScript, including `strict`, `noUncheckedIndexedAccess`, and `exactOptionalPropertyTypes`. `allowJs` lets TypeScript resolve unmigrated JavaScript imports; `checkJs` stays off until each module is migrated.
+- `types/NetscriptDefinitions.d.ts` is pinned to official game source commit `3162fd2590e221eadd0c0fbd46151913f7c4c41c`, SHA-256 `BFABB0F495CC89133BA042420F5D6D514C7F068502565E3BC5F90DA5E60242ED`.
+- Regression execution is offline and does not claim live Bitburner validation.
+
+## Completed modules
+
+| Module | Status | Evidence |
+| --- | --- | --- |
+| TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
+| Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, and left legacy JS unchanged |
+| JavaScript regression baseline | Complete | Final `npm test` passed all 16 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| GitHub Actions checks | Complete | Workflow YAML parsed; local clean install, typecheck, build, and regression commands passed |
+
+## Remaining modules
+
+| Phase | Modules |
+| --- | --- |
+| 1: shared policies and telemetry | `benchmark-policy.js`, `company-policy.js`, `company-reset-policy.js`, `daedalus-eligibility-policy.js`, `early-cycle-policy.js`, `favor-policy.js`, `infiltration-reward-policy.js`, `infrastructure-policy.js`, `neuroflux-policy.js`, `parallel-policy.js`, `progression-investment-policy.js`, `soa-policy.js`, `soa-surplus.js`, `stock-influence-policy.js`, `victory-policy.js`, `ui-idle.js`, and telemetry types |
+| 2: economic and infrastructure managers | Cloud servers, Hacknet, home RAM/CPU, stocks, and their utilities |
+| 3: UI and supporting automation | Overview/HUD, task popup, infiltration, Darknet helpers, and support scripts |
+| 4: progression managers | Factions/work, augmentation purchase/install, donations, companies, and resets |
+| 5: central orchestration | `autopilot.js`, `daemon.js`, launchers, and helpers |
+| 6: scheduler and remaining scripts | `hack.js`, remote workers, timing-sensitive and remaining active scripts |
+
+No gameplay module has been migrated yet. Each migrated module still needs output comparisons, its regression coverage, compilation, and review of generated paths and RAM implications.
+
+## How to continue
+
+1. Run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test` from the repository root.
+2. Work only on `typescript-migration`; do not merge into or deploy from `main` during this project.
+3. Before replacing a JavaScript module, add characterization tests against its current behavior. Prefer pure policies and telemetry first.
+4. Add the TypeScript source as a sidecar at the module's current path, type-check it without widening types, compile it, and compare its generated JavaScript and test outputs to the baseline.
+5. Preserve the deployed `.js` path, args, config/temp files, imports, dynamic Netscript API/RAM handling, and all progression/reset behavior.
+6. Run the complete checks, record outcomes and any blocker or behavioral difference here, then commit one independently reviewable migration unit.
+7. Verify live behavior against the installed v3.0.1 game before claiming runtime validation. Keep simulated and mocked results labeled as offline.
+
+## Known blockers and behavioral differences
+
+- None identified so far. Live in-game behavior remains unverified for this migration branch.
+
+## RAM implications
+
+- The compiler removes type-only declarations and does not bundle or add runtime dependencies. No game RAM comparison has been made yet; record live or game-source RAM evidence for each migrated module that changes runtime JavaScript structure.

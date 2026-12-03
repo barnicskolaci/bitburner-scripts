@@ -1,0 +1,12 @@
+{
+  "name": "bitburner-scripts",
+  "private": true,
+  "scripts": {
+    "build": "node build/compile.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node tests/run-regressions.mjs && node tests/build-foundation.tests.mjs && node tests/regression-runner.tests.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
