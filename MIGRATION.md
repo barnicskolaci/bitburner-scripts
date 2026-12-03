@@ -29,7 +29,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | --- | --- | --- |
 | TypeScript compiler and v3.0.1 API types | Complete | `npm run typecheck` passed; an invalid assignment correctly failed with TS2322 |
 | Sidecar ESM staging build | Complete | Two builds generated identical files, retained both legacy JS and TypeScript imports, left legacy JS unchanged, and rejected a missing deployment target without partial output changes |
-| JavaScript regression baseline | Complete | Current `npm test` passes all 84 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
+| JavaScript regression baseline | Complete | Current `npm test` passes all 85 self-running suites, build/runner checks, and Darknet worker self-test (26/26) |
 | GitHub Actions checks | Complete | Workflow YAML parsed; CI runs clean install, typecheck, build, generated-JavaScript drift check, and regression commands |
 | Independent Phase 0 review | Complete | Reviewer reproduced the protected source, deployment path, partial-write, generated-output drift, and test-cleanup cases in a temporary copy; no blockers remain |
 | `victory-policy.ts` | Complete | Strict typecheck/build passed; 70 characterization cases passed against both the original and generated JavaScript; full regression suite passed |
@@ -113,6 +113,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 | `casino.ts` | Complete | Strict typecheck/build passed; blackjack and roulette routing, roulette argument filtering, autocomplete, and unsupported-game output pass focused checks |
 | `direct-connection.ts` | Complete | Strict typecheck/build passed; graph path logging and terminal event handoff pass a DOM/network characterization check; live terminal UI remains unverified |
 | `kill-all-scripts.ts` | Complete | Strict typecheck/build passed; server traversal, remote cleanup, and self-last kill ordering checks pass against baseline and generated JavaScript |
+| `casino-lib.ts` | Complete | Strict typecheck/build passed; kicked-out/modal handling, travel/navigation fallbacks, save-button timing, and game-opening checks pass against baseline and generated JavaScript |
 
 ## Remaining modules
 
