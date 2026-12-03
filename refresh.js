@@ -10,18 +10,31 @@ const readJson=(ns,f)=>{try{return JSON.parse(ns.read(f)||"null");}catch{return 
 export function refreshArgs(explicit,running,saved){
     return explicit.length?[...explicit]:Array.isArray(running)?[...running]:Array.isArray(saved)?[...saved]:[];
 }
+// Do not treat stale discovered hostnames as failed downloads.
 function network(ns){
-    const seen=new Set(["home"]),queue=["home"];
+    const seen=new Set(["home"]),queue=["home"],darknet=new Set();
     for(let i=0;i<queue.length;i++)for(const host of ns.scan(queue[i]))
         if(!seen.has(host)){seen.add(host);queue.push(host);}
-    const passwords=readJson(ns,"/Temp/darknet-passwords.txt");
-    try{
-        for(const host of [...ns.dnet.probe(false),...ns.dnet.getStasisLinkedServers(false),...Object.keys(passwords||{})]){
-            if(typeof host!=="string"||seen.has(host))continue;
-            seen.add(host);
+    const passwords=readJson(ns,"/Temp/darknet-passwords.txt")||{};
+    if(ns.fileExists("DarkscapeNavigator.exe","home")){
+        for(const discover of [()=>ns.dnet.probe(false),()=>ns.dnet.getStasisLinkedServers(false)]){
+            try{for(const host of discover())darknet.add(host);}catch{}
         }
-    }catch{}
-    return [...seen];
+        for(const host of Object.keys(passwords))darknet.add(host);
+    }
+    return {hosts:[...new Set([...seen,...darknet])],darknet,passwords};
+}
+function remoteAccess(ns,host,net){
+    if(!ns.serverExists(host))return "offline-or-retired";
+    if(!net.darknet.has(host))return "ready";
+    try{
+        const detail=ns.dnet.getServerDetails(host);
+        if(!detail.isOnline)return "offline-or-not-reachable";
+        if(detail.hasSession)return "ready";
+        const password=host==="darkweb"?"":net.passwords[host];
+        if(typeof password==="string"&&ns.dnet.connectToSession(host,password).success)return "ready";
+        return "authentication-deferred";
+    }catch{return "not-reachable";}
 }
 
 export async function main(ns){
@@ -51,11 +64,16 @@ export async function main(ns){
         }
     }
     ns.killall("home",true);
-    const hosts=network(ns);
-    let inaccessible=0;
-    for(const host of hosts){
+    const net=network(ns),deferred=new Map(),failures=new Map();
+    const record=(map,host,reason)=>map.set(host,[...(map.get(host)||[]),reason]);
+    for(const host of net.hosts){
         if(host==="home")continue;
-        try{ns.killall(host,true);}catch{inaccessible++;}
+        try{
+            const access=remoteAccess(ns,host,net);
+            if(access!=="ready"){record(deferred,host,access);continue;}
+            if(ns.ps(host).length)ns.killall(host,true);
+            if(ns.ps(host).length)record(failures,host,"stop: processes remain");
+        }catch{record(net.darknet.has(host)?deferred:failures,host,"stop: access rejected");}
     }
     const solver=ns.fileExists("infiltrate.js","home")?ns.run("infiltrate.js",1,"--stop","--quiet","--internal-stop"):0;
     if(solver)while(ns.isRunning(solver))await ns.sleep(50);
@@ -72,14 +90,24 @@ export async function main(ns){
         ns.tprint("ERROR: Pull did not fully succeed. Automation remains stopped; retry refresh.");return;
     }
     const scripts=new Set(result.updated.filter(p=>p.endsWith(".js")).map(normalize));
-    for(const host of hosts){
-        if(host==="home")continue;
+    for(const host of net.hosts){
+        if(host==="home"||deferred.has(host))continue;
         try{
+            const access=remoteAccess(ns,host,net);
+            if(access!=="ready"){record(deferred,host,access);continue;}
             const copies=ns.ls(host,".js").filter(p=>scripts.has(normalize(p)));
-            if(copies.length&&!await ns.scp(copies,host,"home"))inaccessible++;
-        }catch{inaccessible++;}
+            if(copies.length&&!await ns.scp(copies,host,"home"))record(failures,host,"copy: rejected");
+        }catch{record(net.darknet.has(host)?deferred:failures,host,"copy: access rejected");}
     }
-    if(inaccessible)ns.tprint("WARNING: "+inaccessible+" remote stop/copy operations were inaccessible; reachable workers will be relaunched normally.");
+    // Persist only a successful source generation. The Darknet crawler propagates it
+    // along authenticated connections and replaces older managed workers on contact.
+    const generation=Math.max(Date.now(),(Number(ns.read("refresh-generation.txt"))||0)+1);
+    await ns.write("refresh-generation.txt",String(generation),"w");
+    if(deferred.size)ns.tprint("INFO: "+deferred.size+" unavailable remote hosts deferred: "+
+        [...deferred].map(([h,why])=>h+" ("+why.join("; ")+")").join(", ")+". Darknet workers will roll forward on reconnect.");
+    if(failures.size)ns.tprint("WARNING: "+failures.size+" remote hosts had actual stop/copy failures: "+
+        [...failures].map(([h,why])=>h+" ("+why.join("; ")+")").join(", "));
+    await ns.write("/Temp/refresh-remote-status.txt",JSON.stringify({generation,deferred:Object.fromEntries(deferred),failures:Object.fromEntries(failures)}),"w");
     ns.tprint("INFO: Refresh 3/3: starting updated autopilot.");
     ns.spawn("autopilot.js",{threads:1,spawnDelay:100},...args);
 }
