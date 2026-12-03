@@ -2081,17 +2081,29 @@ async function tryAdaptiveCombatInvestment(ns, reason, preferredCity, requiremen
     const work = await getCurrentWorkInfo(ns);
     if (await activeCompanyResetHold(ns, work)) return true;
     if (work.type === "GRAFTING" || await isValidInterruption(ns, work)) return false;
+    const prior=readBackgroundCombatPlan(ns);
+    // Keep an unfinished live training block instead of restarting it every run.
+    if(prior&&work.type==="CLASS"&&work.classType===prior.gymStat&&work.location===prior.gym&&
+        !backgroundCombatStopReason(prior,{skills:player.skills,work,now:Date.now(),augStart:currentLastAugReset})){
+        recordFocusStop(ns,"CLASS",prior.gymStat,"Adaptive combat "+prior.stat+" ≥ "+prior.target);
+        return true;
+    }
+    const targets=balancedCombatTargets(player.skills,requirement);
+    const trainingGoal=Math.max(requirement??0,...targets.map(c=>c.target),100);
     const gym = isCrossCityBackgroundTrainingEnabled() ?
-        chooseBackgroundTrainingGym(player, requirement??100, preferredCity, preferredCity) : bestGymByCity[player.city];
+        chooseBackgroundTrainingGym(player, trainingGoal, preferredCity, preferredCity) : bestGymByCity[player.city];
     if (!gym) {
         await enforceBackgroundCombatPlan(ns,player,true);
         if(work.type==="CLASS"&&Object.values(gymStatBySkill).includes(work.classType))
             await stopMatchingBackgroundGym(ns,work.classType,work.location);
         return false;
     }
-    const candidates = balancedCombatTargets(player.skills,requirement).map(c=>({...c,
-        etaMs:Math.max(1000,1.25*estimateGymStatTrainingMs(player,c.stat,c.target,gym))}));
-    const investment = chooseCombatInvestment({ skills: player.skills, candidates });
+    const candidates = targets.flatMap(c=>[...new Set([c.target,Math.min(c.target,player.skills[c.stat]+5),Math.min(c.target,player.skills[c.stat]+1)])]
+        .map(target=>({stat:c.stat,target,etaMs:Math.max(1000,1.25*estimateGymStatTrainingMs(player,c.stat,target,gym))})));
+    // If even one level is slow, a bounded 60s block still earns XP in parallel.
+    const investment = chooseCombatInvestment({ skills: player.skills, candidates }) ??
+        (requirement===null?candidates.filter(c=>Number.isFinite(c.etaMs)&&c.target===player.skills[c.stat]+1)
+            .sort((a,b)=>player.skills[a.stat]-player.skills[b.stat]||a.etaMs-b.etaMs)[0]:null);
     if (!investment) {
         await enforceBackgroundCombatPlan(ns,player,true);
         // Recover an unbounded legacy gym job only in this optional training context.
@@ -2101,7 +2113,6 @@ async function tryAdaptiveCombatInvestment(ns, reason, preferredCity, requiremen
     }
     const stat = gymStatBySkill[investment.stat];
     const goal = "Adaptive combat " + investment.stat + " ≥ " + investment.target;
-    const prior=readBackgroundCombatPlan(ns);
     if(prior&&prior.stat===investment.stat&&prior.gym===gym&&work.type==="CLASS"&&work.classType===stat&&work.location===gym){
         recordFocusStop(ns,"CLASS",stat,"Adaptive combat "+prior.stat+" ≥ "+prior.target);
         return true; // Do not roll the deadline forward on every infiltration.
