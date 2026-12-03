@@ -77,3 +77,25 @@ export function allowSpareXp({xpOnly,hackOnly,failed,idleIterations,utilization,
 export function recoverSpareCeiling({current,requested,quietMs}){
     return quietMs>=60000?Math.min(requested,current+.02):current;
 }
+
+// A trusted manual stop is a request to inspect the game, not a progression failure.
+// Browser-local marker deliberately avoids Netscript calls in DOM handlers.
+export function inspectionPauseRemaining(now=Date.now()){
+    try{
+        const until=Number(eval("window").bbInspectionPauseUntil);
+        return Number.isFinite(until)?Math.max(0,until-now):0;
+    }catch{return 0;}
+}
+export function pauseForInspection(now=Date.now()){
+    try{eval("window").bbInspectionPauseUntil=now+300000;}catch{}
+}
+export function resumeAfterInspection(){
+    try{delete eval("window").bbInspectionPauseUntil;}catch{}
+}
+export function isManualInfiltrationCancel(event){
+    if(!event.isTrusted)return false;
+    const button=event.target?.closest?.("button");
+    const label=button?.textContent?.trim();
+    return label==="Cancel Infiltration"||(label==="Cancel"&&
+        !!button.closest(".MuiContainer-root")?.querySelector("h4")?.textContent?.startsWith("Infiltrating "));
+}
