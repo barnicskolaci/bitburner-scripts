@@ -11,7 +11,7 @@ import {
     getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
     formatDuration, getErrorInfo, devConsole
 } from './helpers.js'
-import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
@@ -377,11 +377,13 @@ export async function main(ns) {
         const cashRootPriorityEligible = bitNode == 3 && installedAugmentations.filter(a => a != strNF).length > 0;
         const cashRootOnlyMode = options['purchase-mode'] == "cashroot-only";
         const forceOnlyCashRoot = cashRootOnlyMode;
-        const willTakeAnyAug = !forceOnlyCashRoot && (
+        const lateBn3=bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement);
+        const willTakeAnyAug = !forceOnlyCashRoot && !lateBn3 && (
             (cashRootOwned && ownedAugmentations.length > 40) || // Once we have more than N augs, switch to buying up anything and everything
             (bitNode == 6 || bitNode == 7 || playerData.factions.includes("Bladeburners")) || // If doing bladeburners, combat augs matter too, so just get everything
             (cashRootOwned && (Date.now() - resetInfo.lastAugReset) < 20 * 60 * 1000)); // Early quick-install mode is only for the post-CashRoot path
         desiredStatsFilters = forceOnlyCashRoot ? [] :
+            lateBn3 ? ['hacking','faction_rep'] :
             willTakeAnyAug ? ['*'] : // Take any aug if one of the above criteria is met
             bitNode == 8 ? ['hacking_level', 'hacking_speed', 'hacking_grow', 'hacking_chance'] : // In BN8, money comes from stocks, so favor stats that improve stock manipulation throughput and target access.
                 ['hacking', 'faction_rep', 'company_rep', 'charisma', 'hacknet', 'crime_money']; // Otherwise get hacking + rep boosting, etc. for unlocking augs more quickly
@@ -1260,6 +1262,7 @@ async function launchAscendForManagedInstall(ns, status, summary, resetInfo, min
     ascendArgs.push("--sweep-exclusions",JSON.stringify({augs:exclusions,factions:options['ignore-faction'].map(f=>f.replaceAll("_"," "))}));
     if (usesDaedalusVictoryPriority(bitNode) && !["cashroot-only","soa-only"].includes(options['purchase-mode'])) {
         ascendArgs.push("--managed-reset-sweep");
+        if(bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&!ownedAugmentations.includes(augTRP))ascendArgs.push('--disable-reset-sweep');
         if(options['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
             ascendArgs.push("--disable-reset-sweep");
     }
@@ -1632,7 +1635,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const progressionForceDue = forcedInstallMin !== null;
     const adaptive=await evaluateCurrentReset(ns,resetInfo,status,factionWorkIdleStatus);
     if(adaptive.eligible)benchmarkPurchase(ns,"adaptive_reset_evaluation",adaptive);
-    const earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
+    let earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
         new Set(status.installed_augs).size + "/" + requiredCount + "); installing without normal batch delay."
         : earlyCycle.decision === "install"
         ? "[EARLY CYCLE] " + progressionPending.size + " unique augmentations ready; timed minimum " +
@@ -1698,6 +1701,16 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.installCountdown = 0;
     }
 
+    // Post-count BN3: override ordinary count shortcuts with a value/recovery gate.
+    const lateBn3=bn3VictoryPreparation(bitNode,new Set(status.installed_augs).size,requiredCount)&&!installTargetReady&&!countCrossing&&progressionOrdinary&&!['cashroot-only','soa-only'].includes(options['purchase-mode']);
+    if(lateBn3){
+        const names=[...progressionPending];
+        const gain=names.reduce((g,name)=>g*bn3ProgressionGain(augmentationData[name]?.stats),1);
+        const value=bn3ResetValue({gain,ageMs:Date.now()-resetInfo.lastAugReset,wealth:playerData.money+stockValue,cost:totalCost,hacking:playerData.skills.hacking,queued:status.awaiting_install_count_ex_nf});
+        benchmarkPurchase(ns,'bn3_reset_value',value);
+        if(!value.allow){state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);return {status:'[BN3 VICTORY] '+value.reason+'; weighted batch gain '+gain.toFixed(3)+'x.'};}
+        shouldReset=true;earlyInstallReason='[BN3 VICTORY] '+value.reason;installCountdown=0;
+    }
     // Repeatable-only installs have their own break-even decision.
     if (nfLeftoverOnly && !installTargetReady && summary.pendingAugCount === 0) shouldReset = false;
     if (!shouldReset && adaptive.eligible && summary.pendingAugCount === 0 && !options['neuroflux-disabled'] &&
