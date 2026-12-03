@@ -219,8 +219,14 @@ export function createCasinoDarknetBootstrap(ns,enabled=true){
             const file="/Temp/casino-darknet-bootstrap.js",out="/Temp/casino-darknet-result.txt";
             if(ns.read(file)!==casinoDarknetBootstrapSource)ns.write(file,casinoDarknetBootstrapSource,"w");
             if(ns.ps().some(p=>p.filename===file))return;
+            ns.write(out,"","w");
             const pid=ns.run(file,{threads:1,temporary:true},out);
-            if(pid)ns.print("INFO: Checking casino background Darknet admission.");
+            if(!pid){ns.print("INFO: Casino Darknet bootstrap waiting for RAM.");return;}
+            // Finish the optional program purchase before quoting the next wager.
+            for(let i=0;i<20&&ns.ps().some(p=>p.pid===pid);i++)await ns.sleep(25);
+            if(ns.ps().some(p=>p.pid===pid))ns.kill(pid);
+            try{const result=JSON.parse(ns.read(out)||"null");if(result?.pid)ns.print("SUCCESS: Casino background Darknet started (pid "+result.pid+").");
+                else if(result?.error)ns.print("INFO: Casino Darknet deferred: "+result.error);}catch{}
         }catch(error){ns.print("INFO: Optional casino Darknet deferred: "+String(error));}
     };
 }
