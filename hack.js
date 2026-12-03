@@ -940,6 +940,10 @@ export async function main(ns) {
                             const cores=Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores','/Temp/hack-home-core-count-v1.txt'));
                             if(Number.isInteger(cores)&&cores>=1)homeCoreCount=cores;
                         }catch{}
+                        const moneyTarget=hybridBudget?.moneyTarget>0?hybridBudget.moneyTarget:usage.networkRam;
+                        const moneyLanePressure=moneyTarget>0&&usage.productiveRam>=.8*moneyTarget&&
+                            usage.actualUsedRam>=.8*usage.networkRam&&
+                            (hybridBudget?.moneyTarget>0||failed.length>0||preppedButNotTargeting.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled);
                         const pressure=usage.productiveUtilization>=0.85&&
                             (failed.length>0||preppedButNotTargeting.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled);
                         const sample=observeInfrastructure(previousInfrastructureSample,{
@@ -947,7 +951,7 @@ export async function main(ns) {
                             augStart:benchmarkResetInfo?.lastAugReset,pid:ns.pid,mode,
                             ...usage,homeCores:homeCoreCount,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||
                                 hosts.some(x=>/^hacknet-(node|server)-/.test(x.name)&&x.used>0)).reduce((t,h)=>t+h.physical,0),
-                            availableRam:network.totalFreeRam,homeRam:ns.getServerMaxRam("home"),pressure,
+                            availableRam:network.totalFreeRam,homeRam:ns.getServerMaxRam("home"),pressure,moneyTarget,moneyLanePressure,
                             hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking??0,
                             hackingXp:ns.getPlayer().exp.hacking, xpPressure:usage.networkRam>0 && usage.xpRam/usage.networkRam>=0.85
                         });
