@@ -18,6 +18,12 @@ import {
     shouldDeferNetburners as shouldDeferNetburnersPolicy,
     shouldDeferSilhouette as shouldDeferSilhouettePolicy,
 } from './faction-invitation-policy.js';
+import {
+    assessMandatoryInvite as assessMandatoryInvitePolicy,
+    estimateInviteCrimeMs as estimateInviteCrimeMsPolicy,
+    getFactionInviteBudgetMs as getFactionInviteBudgetMsPolicy,
+    shouldDeferOptionalCombatTraining as shouldDeferOptionalCombatTrainingPolicy,
+} from './faction-invite-effort-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -1520,33 +1526,20 @@ function getCombatTrainingAssessment(player, requirement, preferredCity = null) 
 
 // Pure helpers kept beside the existing combat ETA model for regression testing.
 function getFactionInviteBudgetMs(node, configuredMinutes, explicitlyPrioritized) {
-    if (Number.isFinite(configuredMinutes) && configuredMinutes > 0) return configuredMinutes * 60000;
-    return node === 10 && !explicitlyPrioritized ? 60 * 60000 : maxCombatInviteTrainingEtaMs;
+    return getFactionInviteBudgetMsPolicy(node, configuredMinutes, explicitlyPrioritized, maxCombatInviteTrainingEtaMs);
 }
 
 function estimateInviteCrimeMs(kills, karma, stats, chance) {
-    if (!(kills > 0 || karma > 0)) return 0;
-    if (!(stats?.time > 0) || !Number.isFinite(chance)) return null;
-    if (chance <= 0) return Infinity;
-    const successes = Math.max(kills > 0 ? (stats.kills > 0 ? kills / stats.kills : Infinity) : 0,
-        karma > 0 ? (Math.abs(stats.karma) > 0 ? karma / Math.abs(stats.karma) : Infinity) : 0);
-    return Math.ceil(successes) * stats.time / Math.min(1, chance);
+    return estimateInviteCrimeMsPolicy(kills, karma, stats, chance);
 }
 
 function assessMandatoryInvite({combatMs, crimeMs, hackBlocked, crimeBlocked, budgetMs}) {
-    if (crimeBlocked) return {defer: true, reason: "required crime disabled"};
-    if (!Number.isFinite(combatMs) || combatMs > budgetMs) return {defer: true, reason: "combat training exceeds budget"};
-    if (hackBlocked) return {defer: true, reason: "hacking requirement currently impractical"};
-    if (crimeMs != null && (!Number.isFinite(crimeMs) || combatMs + crimeMs > budgetMs))
-        return {defer: true, reason: "estimated focus time exceeds budget"};
-    return {defer: false, reason: "within assessed focus budget"};
+    return assessMandatoryInvitePolicy({combatMs, crimeMs, hackBlocked, crimeBlocked, budgetMs});
 }
 
 function shouldDeferOptionalCombatTraining(factionName, trainingPlan) {
-    if (!reqHackingOrCombat.includes(factionName))
-        return false;
-    return !Number.isFinite(trainingPlan.sequentialEtaMs) ||
-        trainingPlan.sequentialEtaMs > maxOptionalCombatTrainingEtaMs;
+    return shouldDeferOptionalCombatTrainingPolicy(factionName, reqHackingOrCombat,
+        trainingPlan.sequentialEtaMs, maxOptionalCombatTrainingEtaMs);
 }
 
 function formatCombatTrainingPlan(plan) {
