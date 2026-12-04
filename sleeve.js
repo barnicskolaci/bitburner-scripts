@@ -80,7 +80,8 @@ export async function main(ns) {
     earnedSourceFiles = await getActiveSourceFiles(ns, false);
     if (!(10 in ownedSourceFiles))
         return ns.tprint("WARNING: You cannot run sleeve.js until you do BN10.");
-    bitNodeCrimeSuccess = (await tryGetBitNodeMultipliers(ns)).CrimeSuccessRate ?? 1;
+    gangNodeMults = await tryGetBitNodeMultipliers(ns);
+    bitNodeCrimeSuccess = gangNodeMults.CrimeSuccessRate ?? 1;
     // Start the main loop
     while (true) {
         try { await mainLoop(ns); }
@@ -293,7 +294,7 @@ async function mainLoop(ns) {
         lastSleeveBenchmark=Date.now();
         writeBenchmark(ns,{event:"sleeve_progress",sleeves:sleeveInfo.map((s,i)=>({i,shock:s.shock,sync:s.sync,skills:s.skills,task:task[i]}))},"sleeve",resetInfo);
     }
-    const shockPlan=await getGangShockPlan(ns,resetInfo,sleeveInfo);
+    const shockPlan=await getGangShockPlan(ns,resetInfo,sleeveInfo,playerInfo,trainingReserve);
     for (let i = 0; i < numSleeves; i++) {
         let sleeve = sleeveInfo[i]; // For convenience, merge all sleeve stats/info into one object
         // Manage sleeve augmentations (if available)
@@ -321,37 +322,132 @@ async function mainLoop(ns) {
     }
 }
 
-// Compare the XP lost during a recovery block with extra shock-scaled XP
-// earned over the remaining gang horizon. Rates are simulation-time estimates.
-// Keep at least half the cohort productive; actual karma progress can shorten the horizon.
-export function chooseGangShockRecovery({sleeves,karma,observedRate=0,readyChance=.5}){
-    const remaining=Math.max(0,54000+karma);
-    const potential=sleeves.reduce((n,s)=>n+Math.max(0,s.karmaRate||0),0);
-    // Anticipate skill improvement instead of assuming today's crime chances forever.
-    const rate=Math.max(observedRate,potential*1.5,.01);
-    const horizon=Math.min(43200,remaining/rate);
-    const block=Math.min(1800,horizon/4);
-    const candidates=[];
-    if(remaining>0&&block>=600){
-        for(const s of sleeves){
-            if(s.sync<100||s.shock<50||s.homicideChance>=readyChance)continue;
-            const passive=.000005*(1+.75*Math.pow(Math.max(0,s.intelligence||0),.8)/600);
-            const productive=(100-s.shock)/100;
-            // Integrated XP difference versus continuous passive recovery:
-            // D*(2*r*H - productive - 2.5*r*D), ignoring stat growth.
-            const gain=block*(2*passive*horizon-productive-2.5*passive*block);
-            if(gain>0)candidates.push({i:s.i,gain});
-        }
-    }
-    candidates.sort((a,b)=>b.gain-a.gain||a.i-b.i);
-    return {indices:candidates.slice(0,Math.floor(sleeves.length/2)).map(s=>s.i),horizon,block,rate};
+// Expected-value replay of v3.0.1 sleeve work. Offline processing uses the same
+// work functions, but stores elapsed cycles and consumes at most 15 per call.
+// Never mutate live sleeve state or pretend the game has an offline forecast API.
+const gangStats=["strength","defense","dexterity","agility"];
+const gangCrimes=["Homicide","Mug","Shoplift"];
+const gangCrimeBaseXp={Homicide:[2,2,2,2],Mug:[3,3,3,3],Shoplift:[0,0,2,2]};
+const gangWeights=[2,2,.5,.5];
+const gangBlock=1800,gangStep=60,gangHorizon=48*3600;
+const gangSkill=(xp,mult)=>Math.max(1,Math.floor(mult*(32*Math.log(Math.max(0,xp)+534.6)-200)));
+const gangInt=(intel,weight)=>1+weight*Math.pow(Math.max(0,intel),.8)/600;
+function gangCrimeRate(s,crime,stats,node){
+    const weighted=gangStats.reduce((v,k,j)=>v+(stats[k+"_success_weight"]||0)*s.levels[j],0)+
+        (stats.hacking_success_weight||0)*s.hacking+(stats.charisma_success_weight||0)*s.charisma+.025*s.intel;
+    const chance=Math.max(0,Math.min(1,weighted/975/stats.difficulty*s.crimeMult*(node.CrimeSuccessRate??1)*gangInt(s.intel,1)));
+    return {crime,chance,rate:1000*Math.abs(stats.karma)/stats.time*chance*s.sync};
 }
-let gangShockSample=null,gangShockPlan=null;
-async function getGangShockPlan(ns,reset,sleeves){
+function gangBestCrime(s,crimes,node){
+    return gangCrimes.map(c=>gangCrimeRate(s,c,crimes[c],node)).reduce((a,b)=>b.rate>a.rate?b:a);
+}
+/** Pure rolling-horizon planner. Compare initial training/recovery blocks followed
+ * by karma work, including expected failed-crime XP and doubly shock-scaled shared XP.
+ * Cohort actions stay fixed for each 30-minute block; the model advances in 60s steps. */
+export function chooseGangProgression({sleeves,karma,node={},crimes=fallbackCrimeStats,cashBudget=0,
+    maxShock=97,allowRecovery=true,allowTraining=true,externalRate=0}){
+    const remaining=Math.max(0,54000+karma);
+    const initial=sleeves.map((s,i)=>{
+        const mult=gangStats.map(k=>(s.mults[k]??1)*(node[k[0].toUpperCase()+k.slice(1)+"LevelMultiplier"]??1));
+        const exp=gangStats.map((k,j)=>Math.max(0,s.exp?.[k]??Math.exp((s.skills[k]/Math.max(mult[j],1e-9)+200)/32)-534.6));
+        const xpMult=gangStats.map(k=>s.mults[k+"_exp"]??1);
+        return {i,shock:s.shock,sync:s.sync/100,intel:s.skills.intelligence,hacking:s.skills.hacking,charisma:s.skills.charisma,
+            crimeMult:s.mults.crime_success??1,mult,exp,levels:gangStats.map(k=>s.skills[k]),xpMult,
+            gym:s.gymRates??xpMult.map(m=>10*m),gymCost:s.gymCost??2400,city:s.city};
+    });
+    if(!remaining||!initial.length)return {actions:[],etaSeconds:0,route:"complete",alternatives:[]};
+    const usable=initial.filter(s=>s.sync>=1).length;
+    // Reserve the full cost of the proposed training period, not just the next loop.
+    const trainable=allowTraining&&cashBudget>0&&usable>0;
+    const routes=[{recovery:0,training:0,portion:1}];
+    for(const duration of [1800,3600,7200,14400]){
+        if(allowRecovery)for(const portion of [.5,1])routes.push({recovery:duration,training:0,portion});
+        if(trainable)for(const portion of [.5,1])routes.push({recovery:0,training:duration,portion});
+    }
+    if(allowRecovery&&trainable)for(const recovery of [1800,7200,14400])
+        for(const training of [1800,7200])routes.push({recovery,training,portion:1});
+    function simulate(route){
+        const ss=initial.map(s=>({...s,exp:[...s.exp],levels:[...s.levels]}));
+        let earned=0,cash=cashBudget,actions=[],first=[],t=0;
+        for(;t<gangHorizon;t+=gangStep){
+            if(t%gangBlock===0){
+                actions=ss.map(s=>s.sync<1?"sync":s.shock>maxShock?"recover":"crime");
+                const eligible=ss.filter(s=>actions[s.i]==="crime");
+                const n=Math.ceil(eligible.length*route.portion);
+                if(t<route.recovery){
+                    for(const s of eligible.filter(s=>s.shock>0).sort((a,b)=>b.shock-a.shock).slice(0,n))actions[s.i]="recover";
+                }else if(t<route.recovery+route.training){
+                    // Assign complementary gym stats by marginal weighted skill improvement.
+                    // Include the other trainees' shared XP to avoid everyone choosing one stat.
+                    const added=[0,0,0,0];
+                    for(const s of eligible.sort((a,b)=>a.shock-b.shock).slice(0,n)){
+                        const travel=s.city==="Sector-12"?0:200000,price=s.gymCost*gangBlock+travel;
+                        if(cash<price)continue;
+                        let best=0,score=-Infinity;
+                        for(let j=0;j<4;j++){
+                            const xp=s.exp[j]+added[j]*(1-s.shock/100);
+                            const delta=s.gym[j]*(1-s.shock/100)*gangBlock;
+                            const value=gangWeights[j]*(gangSkill(xp+delta,s.mult[j])-gangSkill(xp,s.mult[j]));
+                            if(value>score){score=value;best=j;}
+                        }
+                        if(!(score>0))continue;
+                        actions[s.i]="gym:"+gangStats[best];
+                        added[best]+=s.gym[best]*(1-s.shock/100)*gangBlock*s.sync;
+                        cash-=price;s.city="Sector-12";
+                    }
+                }
+                if(t===0)first=actions.slice();
+            }
+            // A crime may change to a better karma-rate crime as levels rise.
+            const gains=ss.map(()=>[0,0,0,0]);
+            let rate=Math.max(0,externalRate);
+            for(const s of ss){
+                const a=actions[s.i],passive=.0005*gangInt(s.intel,.75);
+                const nextShock=Math.max(0,s.shock-passive*(a==="recover"?3:1)*gangStep);
+                const effectiveness=1-(s.shock+nextShock)/200;
+                s.shock=nextShock;
+                if(a==="sync")continue; // Uncertain sync ETA: conservative exclusion.
+                if(a==="recover")continue;
+                if(a.startsWith("gym:")){
+                    const j=gangStats.indexOf(a.slice(4));
+                    gains[s.i][j]=s.gym[j]*effectiveness*gangStep;
+                }else{
+                    const best=gangBestCrime(s,crimes,node);
+                    rate+=best.rate;
+                    const attempts=1000*gangStep/crimes[best.crime].time;
+                    const expected=.25+.75*best.chance;
+                    const base=gangCrimeBaseXp[best.crime];
+                    for(let j=0;j<4;j++)gains[s.i][j]=base[j]*s.xpMult[j]*(node.CrimeExpGain??1)*effectiveness*attempts*expected;
+                }
+            }
+            // Game applies source shock before sharing, and recipient shock again.
+            for(const s of ss)for(let j=0;j<4;j++){
+                let xp=gains[s.i][j];
+                for(const other of ss)if(other.i!==s.i)xp+=gains[other.i][j]*other.sync*(1-s.shock/100);
+                s.exp[j]+=xp;s.levels[j]=gangSkill(s.exp[j],s.mult[j]);
+            }
+            if(earned+rate*gangStep>=remaining&&rate>0)
+                return {...route,actions:first,etaSeconds:t+(remaining-earned)/rate,earned:remaining};
+            earned+=rate*gangStep;
+        }
+        return {...route,actions:first,etaSeconds:null,earned};
+    }
+    const alternatives=routes.map(simulate);
+    const baseline=alternatives[0];
+    alternatives.sort((a,b)=>(a.etaSeconds??Infinity)-(b.etaSeconds??Infinity)||b.earned-a.earned||
+        a.recovery+a.training-b.recovery-b.training);
+    // Keep the simple crime route unless the forecast shows a meaningful win.
+    let best=alternatives[0];
+    if(baseline.etaSeconds!==null&&(best.etaSeconds===null||baseline.etaSeconds-best.etaSeconds<Math.max(300,.03*baseline.etaSeconds)))best=baseline;
+    return {...best,route:best.recovery?"recover"+(best.training?"+gym":"")+"-then-crime":best.training?"gym-then-crime":"crime",
+        alternatives:alternatives.map(({recovery,training,portion,etaSeconds,earned})=>({recovery,training,portion,etaSeconds,earned}))};
+}
+let gangShockSample=null,gangShockPlan=null,gangNodeMults={};
+async function getGangShockPlan(ns,reset,sleeves,player,trainingReserve){
     if(reset.currentNode===2||playerInGang||!(2 in ownedSourceFiles)||options.crime||
-        options['disable-gang-homicide-priority']||options['shock-recovery']<=0||
-        ns.heart.break()<=-54000){gangShockSample=gangShockPlan=null;return null;}
-    // Do not delay the much shorter BN10 Syndicate invitation milestone.
+        options["disable-gang-homicide-priority"]||ns.heart.break()<=-54000){
+        gangShockSample=gangShockPlan=null;return null;
+    }
     if(reset.currentNode===10&&ns.heart.break()>-90)return null;
     const now=Date.now(),karma=ns.heart.break();
     if(gangShockSample?.nodeStart!==reset.lastNodeReset){gangShockSample=null;gangShockPlan=null;}
@@ -360,22 +456,32 @@ async function getGangShockPlan(ns,reset,sleeves){
         const rate=Math.max(0,1000*(gangShockSample.karma-karma)/(now-gangShockSample.at));
         gangShockSample={nodeStart:reset.lastNodeReset,at:now,karma,rate:gangShockSample.rate>0?.5*(gangShockSample.rate+rate):rate};
     }
-    // Interrupt a planned recovery if the observed farm is about to reach the gate.
-    if(gangShockSample.rate>0&&(54000+karma)/gangShockSample.rate<600)return null;
-    if(gangShockPlan&&now<gangShockPlan.until)return gangShockPlan;
-    const inputs=[];
-    for(let i=0;i<sleeves.length;i++){
-        const s=sleeves[i],homicideChance=await calculateCrimeChance(ns,s,"Homicide");
-        let karmaRate=0;
-        for(const crime of Object.keys(fallbackCrimeStats)){
-            const chance=await calculateCrimeChance(ns,s,crime),stats=cachedCrimeStats[crime];
-            karmaRate=Math.max(karmaRate,1000*Math.abs(stats.karma)*chance/stats.time*s.sync/100);
-        }
-        inputs.push({i,sync:s.sync,shock:s.shock,intelligence:s.skills.intelligence,homicideChance,karmaRate});
+    const close=gangShockSample.rate>0&&(54000+karma)/gangShockSample.rate<600;
+    if(gangShockPlan&&now<gangShockPlan.until&&!close&&gangShockPlan.actions.length===sleeves.length)return gangShockPlan;
+    if(close&&gangShockPlan?.route==="near-gate"&&now<gangShockPlan.until)return gangShockPlan;
+    if(close)return gangShockPlan={route:"near-gate",actions:sleeves.map(()=> "crime"),until:now+60000};
+    // Only these three crimes are needed for the early karma route. Use real
+    // game crime stats when available, including current BitNode multipliers.
+    for(const c of gangCrimes)await calculateCrimeChance(ns,sleeves[0],c);
+    const inputs=sleeves.map(s=>({...s}));
+    // Obtain current gym hash multipliers, prices and disabled-XP effects via
+    // Formulas.exe when available. Source fallback is Powerhouse's 10 XP/s.
+    if(ns.fileExists("Formulas.exe","home")&&!options["disable-training"]){
+        try{
+            const rates=await getNsDataThroughFile(ns,`ns.args.map(i=>{const s=ns.sleeve.getSleeve(i);
+                const g=["str","def","dex","agi"].map(k=>ns.formulas.work.gymGains(s,k,ns.enums.LocationName.Sector12PowerhouseGym));
+                return {gymRates:g.map((x,j)=>5*x[["strExp","defExp","dexExp","agiExp"][j]]),gymCost:Math.max(0,-5*g[0].money)};})`,
+                "/Temp/sleeve-gang-gym-rates.txt",inputs.map((_,i)=>i));
+            if(Array.isArray(rates))for(let i=0;i<inputs.length;i++)if(rates[i]?.gymRates?.every(Number.isFinite))Object.assign(inputs[i],rates[i]);
+        }catch{}
     }
-    const plan=chooseGangShockRecovery({sleeves:inputs,karma,observedRate:gangShockSample.rate,readyChance:options['homicide-chance-threshold']});
-    gangShockPlan={...plan,until:now+1000*(plan.indices.length?plan.block:60)};
-    try{writeBenchmark(ns,{event:"sleeve_gang_shock_plan",karma,observedRate:gangShockSample.rate,...gangShockPlan,sleeves:inputs},"sleeve",reset);}catch{}
+    const cashBudget=Math.max(0,player.money-trainingReserve);
+    const plan=chooseGangProgression({sleeves:inputs,karma,node:gangNodeMults,crimes:cachedCrimeStats,cashBudget,
+        maxShock:options["min-shock-recovery"],allowRecovery:options["shock-recovery"]>0,
+        allowTraining:!options["disable-training"]&&options["training-cap-seconds"]>0});
+    gangShockPlan={...plan,until:now+gangBlock*1000};
+    try{writeBenchmark(ns,{event:"sleeve_gang_progression_plan",karma,observedRate:gangShockSample.rate,...gangShockPlan,
+        sleeves:inputs.map(s=>({shock:s.shock,sync:s.sync,skills:s.skills,exp:s.exp,gymRates:s.gymRates}))},"sleeve",reset);}catch{}
     return gangShockPlan;
 }
 
@@ -399,8 +505,24 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         return shockRecoveryTask(sleeve,i,"BN3: permanent shock recovery before optional company work");
     if (sleeve.shock > options['min-shock-recovery'])
         return shockRecoveryTask(sleeve, i, `shock is above ${options['min-shock-recovery'].toFixed(0)}% (--min-shock-recovery)`);
-    if(shockPlan?.indices.includes(i)&&sleeve.shock>=50)
-        return shockRecoveryTask(sleeve,i,"staged gang recovery: improve future combat XP while other sleeves farm karma");
+    // The gang planner owns tasks until the karma gate is reached. Do not
+    // reapply the legacy training cap or random shock lottery to its decisions.
+    if(shockPlan?.actions?.[i]){
+        const a=shockPlan.actions[i];
+        if(a==="recover"&&sleeve.shock>0)return shockRecoveryTask(sleeve,i,"gang ETA planner: "+shockPlan.route);
+        if(a.startsWith("gym:")&&!options["disable-training"]){
+            const stat=a.slice(4),gym=ns.enums.LocationName.Sector12PowerhouseGym;
+            const travel=sleeve.city!==ns.enums.CityName.Sector12?cityTravelCost:0;
+            // Recheck the live reserve each loop, including simultaneous trainers.
+            if(canAffordSleeveSpend(playerInfo,trainingReserve,travel+12000*numSleeves)){
+                if(travel&&!await getNsDataThroughFile(ns,'ns.sleeve.travel(ns.args[0], ns.args[1])',null,[i,ns.enums.CityName.Sector12]))
+                    return await crimeTask(ns,await bestKarmaCrime(ns,sleeve)||"Homicide",i,sleeve,"gym travel unavailable");
+                return ["train "+stat+" ("+gym+")","ns.sleeve.setToGymWorkout(ns.args[0], ns.args[1], ns.args[2])",
+                    [i,gym,stat.slice(0,3)],"gang ETA planner: "+shockPlan.route];
+            }
+        }
+        return await crimeTask(ns,await bestKarmaCrime(ns,sleeve)||"Homicide",i,sleeve,"gang ETA planner: "+shockPlan.route);
+    }
     // To time-balance between being useful and recovering from shock more quickly - sleeves have a random chance to be put
     // on shock recovery. To avoid frequently interrupting tasks that take a while to complete, only re-roll every so often.
     if (sleeve.shock > 0 && options['shock-recovery'] > 0) {
