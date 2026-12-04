@@ -7,6 +7,7 @@ export async function main(ns: NS): Promise<void> {
     const options = ns.flags([
         ["origin", "home"],
         ["promotion-v2", false],
+        ["refresh-generation", 0],
         ["interval", 60000],
         ["promote-stock", ""],
         ["verbose-terminal", false],

@@ -238,6 +238,10 @@ export async function main(ns: NS): Promise<void> {
         if (ns.getPlayer().money < 1)
             return log(ns, "WARNING: Whoops, we have no money to bet! Kill whatever's spending it and try again later.", true, 'warning');
 
+        gym = createCasinoGymRotation(ns, !options['disable-gym-training']);
+        await gym.sync();
+        const darknet=createCasinoDarknetBootstrap(ns,!options['disable-darknet']);
+        await darknet();
         // Step 3: Save the game state now that this script is running, so that future reloads start this script back up immediately.
         await saveGame();
 
@@ -252,6 +256,8 @@ export async function main(ns: NS): Promise<void> {
                 const maxSafeBet = Math.floor(getCasinoEarningsRemaining() / BLACKJACK_MAX_PROFIT_PAYOUT);
                 if (maxSafeBet <= 0)
                     return await onCompletion(true);
+                await gym.sync();
+                await darknet();
                 const bet = Math.min(1E8, maxSafeBet, ns.getPlayer().money * 0.9 /* Avoid timing issues with other scripts spending money */);
                 if (bet < 0) return await reload(); // If somehow we have no money, we can't continue
                 await setText(inputWager, `${bet}`); // Set our bet amount
@@ -351,6 +357,7 @@ export async function main(ns: NS): Promise<void> {
                     case "tie": // Nothing gained or lost, we can immediately start a new game.
                         continue;
                     case "win": // We want to "lock in" our wins by saving the game after each one
+                        await gym.onWin();
                         netWinnings += bet;
                         // Keep tabs of our best winnings, and save the game each time we top it
                         if (netWinnings > peakWinnings) {
@@ -453,6 +460,7 @@ export async function main(ns: NS): Promise<void> {
      *  @param {boolean} kickedOutAfterPlaying (default: true) set to false if we detected having been kicked out before we even started.
      *  Run when we can no longer gamble at the casino (presumably because we've been kicked out) **/
     async function onCompletion(kickedOutAfterPlaying = true) {
+        await gym?.stop();
         if (hasReachedCasinoLimit())
             log(ns, "SUCCESS: Casino earnings limit reached. Stopping blackjack before exceeding $10.000b.", true);
         else if (kickedOutAfterPlaying)

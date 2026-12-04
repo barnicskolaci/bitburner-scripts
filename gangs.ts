@@ -205,7 +205,17 @@ const defaultMaxSpendPerTickPermanentEquipment = 0.2; // If the --augmentation-b
 
 // Territory-related variables
 const gangsByPower = ["Speakers for the Dead", "The Dark Army", "The Syndicate", "Tetrads", "Slum Snakes", /* Hack gangs don't scale as far */ "The Black Hand", /* "NiteSec" Been there, not fun. */]
-const territoryEngageThreshold = 0.60; // Minimum average win chance (of gangs with territory) before we engage other clans
+const territoryEngageThreshold = 0.98; // Minimum WORST opponent win chance, not average.
+let lastGangLoss=0;
+function safeGangWarfare({node,worstChance,members,now,lastLoss,finished}){
+    return !finished&&node!==3&&members.length>=6&&worstChance>=territoryEngageThreshold&&
+        now-lastLoss>=300000&&members.filter(m=>m.def>=1000).length>=3;
+}
+function safeWarfareAssignment(member,info,node){
+    // At zero clash chance, safely accumulate power. If clashes are possible,
+    // never expose BN3 members, or vulnerable members in other nodes.
+    return node!==3&&(info.territoryClashChance===0&&!info.territoryWarfareEngaged||member.def>=1000);
+}
 let territoryTickDetected = false;
 let territoryTickTime = 20000; // Est. milliseconds until territory *ticks*. Can vary if processing offline time
 let territoryTickWaitPadding = 200; // Start waiting this many milliseconds before we think territory will tick, in case it ticks early (increases automatically after misfires)
@@ -711,6 +721,16 @@ async function tryUpgradeMembers(ns: NS, dictMembers: Record<string, GangMemberI
             augBudget /= 100;
         }
     }
+    if(resetInfo.currentNode===3){
+        // Do not continually replace equipment lost on ascension.
+        budget=0;
+        // Both gang spending categories share a cumulative income-based ceiling.
+        let sources=null;
+        try{sources=await getNsDataThroughFile(ns,'ns.getMoneySources().sinceInstall','/Temp/gang-income-budget.txt',[],false,1,50,true);}catch{}
+        const remaining=bn3GangBudget(sources,Math.max(0,homeMoney));
+        augBudget=Math.min(augBudget,remaining);
+        budget=Math.min(budget,remaining*.25);
+    }
     // Find out what outstanding equipment can be bought within our budget
     for (const equip of equipments) {
         if (augBudget <= 0) break;
@@ -796,7 +816,12 @@ async function enableOrDisableWarfare(ns: NS, myGangInfo: GangGenInfo): Promise<
     }
     // Turn on territory warfare only if we have a better than <territoryEngageThreshold>% chance of beating our random opponent
     const averageWinChance = totalWinChance / totalActiveGangs;
-    const shouldEngage = !warfareFinished && territoryEngageThreshold <= averageWinChance;
+    const shouldEngage = totalActiveGangs>0&&safeGangWarfare({node:resetInfo.currentNode,worstChance:lowestWinChance,
+        members:Object.values(dictMembers),now:Date.now(),lastLoss:lastGangLoss,finished:warfareFinished});
+    writeBenchmark(ns,{event:"gang_progress",members:Object.values(dictMembers).map(m=>({name:m.name,task:m.task,def:m.def,earnedRespect:m.earnedRespect})),
+        respect:myGangInfo.respect,respectRate:myGangInfo.respectGainRate,moneyRate:myGangInfo.moneyGainRate,
+        territory:myGangInfo.territory,power:myGangInfo.power,worstChance:lowestWinChance,clashChance:myGangInfo.territoryClashChance,
+        engaged:myGangInfo.territoryWarfareEngaged,shouldEngage},"gangs",resetInfo);
     if (shouldEngage != myGangInfo.territoryWarfareEngaged) {
         log(ns, (warfareFinished ? 'SUCCESS' : 'INFO') + `: Toggling participation in territory warfare to ${shouldEngage}. Our power: ${formatNumberShort(myGangInfo.power)}. ` +
             (!warfareFinished ? `Lowest win chance is ${(100 * lowestWinChance).toFixed(2)}% with ${lowestWinChanceGang} (power ${formatNumberShort(otherGangs[lowestWinChanceGang]?.power)}). ` +

@@ -9,6 +9,7 @@ type GitPullOptions = {
     subfolder: string;
     extension: string[];
     'omit-folder': string[];
+    'strict-listing': boolean;
 };
 
 type ScriptArgument = string | number | boolean;
@@ -29,6 +30,7 @@ const argsSchema: [string, string | number | boolean | string[]][] = [
     ['subfolder', ''], // Can be set to download to a sub-folder that is not part of the remote repository structure
     ['extension', ['.js', '.ns', '.txt', '.script']], // Files to download by extension
     ['omit-folder', ['Temp/']], // Skip generated runtime folders in both remote and fallback listings.
+    ['strict-listing', false], // Never silently fall back to an incomplete local listing.
 ];
 
 export function autocomplete(data: AutocompleteInput, args: string[]): string[] {
@@ -132,7 +134,7 @@ async function repositoryListing(ns: NS, folder = ''): Promise<string[]> {
                 .map(f => `/${f}`)); // Game requires folders to have a leading slash
         return files;
     } catch (error) {
-        if (folder !== '') throw error; // Propagate the error if this was a recursive call.
+        if (folder !== '' || currentOptions()['strict-listing']) throw error; // Propagate the error if this was a recursive call.
         ns.tprint(`WARNING: Failed to get a repository listing (GitHub API request limit of 60 reached?): ${listUrl}` +
             `\nResponse Contents (if available): ${JSON.stringify(response ?? '(N/A)')}\nError: ${String(error)}`);
         // Fallback, assume the user already has a copy of all files in the repo, and use it as a directory listing

@@ -147,11 +147,14 @@ function parseOptions(args: readonly NS['args'][number][]): WorkerOptions {
         "disable-phishing": false,
         "dedicated-phishing": false,
         "resource-v1": false,
+        "promotion-relay-v1": false,
+        "refresh-generation": 0,
+        "karma-v1": false,
         "verbose-terminal": false,
         "self-test": false,
         help: false,
     };
-    const valueOptions = new Set(["origin", "interval", "max-attempts-per-host"]);
+    const valueOptions = new Set(["origin", "interval", "max-attempts-per-host", "refresh-generation"]);
     for (let i = 0; i < args.length; i++) {
         const rawArg = args[i];
         if (typeof rawArg !== "string" || !rawArg.startsWith("--")) continue;
@@ -201,7 +204,7 @@ async function crawlNeighbors(ns: NS, script: string, origin: string, interval: 
             if (writeKnownPasswords(ns, knownPasswords)) await syncKnownPasswords(ns, origin);
         }
 
-        await spreadToNeighbor(ns, script, target, password, interval, verboseTerminal, managedResources);
+        await spreadToNeighbor(ns, script, target, password, interval, verboseTerminal, managedResources, generation);
     }
 }
 
@@ -626,20 +629,20 @@ async function spreadToNeighbor(ns: NS, script: string, target: string, password
             }
             return;
         }
-        await ns.scp(script, target, ns.getHostname());
-        if (ns.fileExists(PHISHING_FILE, ns.getHostname())) await ns.scp(PHISHING_FILE, target, ns.getHostname());
-        if (ns.fileExists(STASIS_FILE, ns.getHostname())) await ns.scp(STASIS_FILE, target, ns.getHostname());
-        if(managedResources&&ns.fileExists(SHARE_FILE,ns.getHostname()))await ns.scp(SHARE_FILE,target,ns.getHostname());
-        if (ns.fileExists(STORM_FILE, ns.getHostname())) await ns.scp(STORM_FILE, target, ns.getHostname());
+        const files=[script,PHISHING_FILE,STASIS_FILE,STORM_FILE,...(managedResources?[SHARE_FILE]:[])]
+            .filter(f=>ns.fileExists(f,ns.getHostname()));
+        if(!await ns.scp(files,target,ns.getHostname()))return;
         if (ns.fileExists(STATE_FILE, ns.getHostname())) await ns.scp(STATE_FILE, target, ns.getHostname());
         if (ns.fileExists(TOPOLOGY_FILE, ns.getHostname())) await ns.scp(TOPOLOGY_FILE, target, ns.getHostname());
-        await launchStormHelperIfPossible(ns, target, verboseTerminal);
-        const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing"];
+        const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing", KARMA_VERSION,REFRESH_GENERATION,generation];
         if(managedResources)args.push(RESOURCE_VERSION);
         if (verboseTerminal) args.push("--verbose-terminal");
-        for(const process of existing)ns.kill(process.pid);
+        for(const process of reclaim)ns.kill(process.pid);
         const pid = ns.exec(script, target, { threads: 1, preventDuplicates: true }, ...args);
-        if (pid > 0) ns.print(`INFO: Spread ${script} to ${target} (pid ${pid}).`);
+        if (pid > 0) {
+            ns.print(`INFO: Spread ${script} to ${target} (pid ${pid}, generation ${generation}).`);
+            await launchStormHelperIfPossible(ns,target,verboseTerminal);
+        }
     } catch (error) {
         ns.print(`WARN: Could not spread to ${target}: ${formatError(error)}`);
     }

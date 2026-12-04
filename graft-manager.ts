@@ -228,7 +228,8 @@ async function getGraftingCandidates(ns: NS, options: GraftOptions, player: Graf
     const desiredStats = options["bn8-stock-mode"] || resetInfo.currentNode == 8 ? bn8DesiredStats : defaultDesiredStats;
     const availableCash = player.money - reserve;
     const maxSpend = Math.max(0, netWorth * (Number(options["max-spend-frac"]) || 0.20));
-    const maxTime = Number(options["max-time"]) || 90 * 60 * 1000;
+    const configuredMaxTime = Number(options["max-time"]) || 90 * 60 * 1000;
+    const maxTime = resetInfo.currentNode===10?Math.min(configuredMaxTime,20*60000):configuredMaxTime;
     const maxEntropy = Number(options["max-entropy"]) || 1;
 
     const rows = [];
@@ -254,6 +255,10 @@ async function getGraftingCandidates(ns: NS, options: GraftOptions, player: Graf
             score += 25;
             reasonParts.push("Daedalus installed-aug count");
         }
+        // Avoid spending an entire focus window on tiny gains in BN10.
+        // A count-gate graft is only exempt when it closes the actual invite count.
+        const closesCount=needDaedalusCount&&installed.length+1>=daedalusNeed;
+        if(resetInfo.currentNode===10&&!isCongruityImplant(name)&&!priorityAugs[name]&&!closesCount&&statScore<8)continue;
         if (score <= 0) continue;
         rows.push({
             name,

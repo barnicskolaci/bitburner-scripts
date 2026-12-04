@@ -41,12 +41,18 @@ export async function main(ns: NS): Promise<void> {
                     ns.exit();
                 }
                 if (hostname != 'home') {
-                    await ns.scp(scriptName, hostname);
-                    await ns.scp(scriptDependencies, hostname);
+                    if (!(await ns.scp([scriptName, ...scriptDependencies], hostname))) {
+                        ns.print("WARNING: Corporation file copy failed on " + hostname);
+                        continue;
+                    }
                 }
 				let pid = ns.exec(scriptName, hostname, 1, ...ns.args);
                 if (!pid) {
-                    ns.tprint(`ERROR: Failed to launch '${scriptName}' on '${hostname}' despite ${formatRam(freeRam)} free RAM.`);
+                    const reason = ns.getScriptLogs(ns.pid).slice(-8).join("\n");
+                    const liveRam = getFreeRam(ns, hostname);
+                    const existing = ns.ps(hostname).find(p => p.filename === scriptName);
+                    if (existing) return;
+                    ns.tprint(`WARNING: Corporation launch deferred on '${hostname}': required ${formatRam(scriptSize)}, live free ${formatRam(liveRam)}. Game log:\n${reason}`);
                     continue;
                 }
 				if (!options['no-tail-windows'])

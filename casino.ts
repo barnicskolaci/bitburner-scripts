@@ -37,6 +37,8 @@ function filterArgsForGame(game: string, rawArgs: (string | number | boolean)[])
         '--find-sleep-time',
         '--enable-logging',
         '--training-bet',
+        '--disable-gym-training',
+        '--disable-darknet',
         '--kill-all-scripts',
         '--no-deleting-remote-files',
         '--on-completion-script',

@@ -588,6 +588,8 @@ export async function main(ns: NS): Promise<void> {
 	const args = ns.flags([
 		["start", false],
 		["stop", false],
+		["internal-stop", false],
+		["resume", false],
 		["status", false],
 		["quiet", false],
 		["debug", false],

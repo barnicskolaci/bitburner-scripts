@@ -495,6 +495,10 @@ async function doManageCorporation(ns: NS) {
 
     // See if we can raise more money.
     await tryRaiseCapital(ns);
+    if(currentNode===3&&!options.mock&&Date.now()-lastBribeAt>=60000){
+        lastBribeAt=Date.now();
+        try{await tryVictoryBribe(ns);}catch(error){logOnce(ns,'INFO: Daedalus bribe deferred: '+String(error));}
+    }
 
     myCorporation = ns.corporation.getCorporation();
     let budget = myCorporation.funds - options['reserve-amount'] - extraReserve;

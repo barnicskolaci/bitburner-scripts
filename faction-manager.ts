@@ -1694,7 +1694,14 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
         const targetRate = target ? 1000 * Number(target.remainingRep) / Number(target.etaMs) : 0;
         const observedRate = favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000
             ? favorObservation.repRate : 0;
-        const repRate = Math.max(0, targetRate || 0, observedRate || 0);
+        // A short probe can capture multiple simulation ticks after a stall.
+        // Prefer sustained wall-clock throughput, not the optimistic probe maximum.
+        const observedFresh = Number.isFinite(favorObservation?.repRate) &&
+            favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000;
+        // Compare a reset with the best credible no-reset route, not just a slow active job.
+        // Discount estimated infiltration throughput for travel, claiming and solver overhead.
+        const alternateRate = target?.method==="direct-work" ? .85*Math.max(0,Number(target.alternativeInfiltrationRate)||0) : 0;
+        const repRate = Math.max(0, observedFresh ? observedRate : targetRate || 0, alternateRate);
         const rejoinMs = favorObservation?.joinedAt == null ? null :
             Math.max(60000, favorObservation.joinedAt - resetInfo.lastAugReset);
         const netMoneyRate = favorObservation?.netMoneyRate ?? null;
@@ -1755,7 +1762,7 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
     const cashRootPriorityEligible = bitNode == 3 && status.installed_count_ex_nf > 0;
     const cashRootReady = cashRootPriorityEligible && !installedAugmentations.includes(augCashRoot) &&
         (status.affordable_augs.includes(augCashRoot) || status.awaiting_install_augs.includes(augCashRoot));
-    const cashRootGateActive = !soaPriorityMode && cashRootPriorityEligible && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
+    const cashRootGateActive = options['purchase-mode']==='cashroot-only' && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
     const bn3FirstInstallNfFallback = bn3FirstInstall && status.affordable_count_ex_nf == 0 &&
         status.awaiting_install_count_ex_nf == 0 && (status.affordable_count_nf > 0 || status.awaiting_install_count_nf > 0);
 
@@ -1831,7 +1838,7 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
 
     if (countRoute) {
         const xpHold = evaluateDaedalusXpHold({ now: Date.now(), priorDeadline: state.daedalusXpHoldDeadline,
-            action: eligibility.action, pendingUnique: progressionPending.size });
+            action: bitNode===3&&progressionPending.size>0?"skills":eligibility.action, pendingUnique: progressionPending.size });
         if (xpHold.deadline !== state.daedalusXpHoldDeadline) {
             state.daedalusXpHoldDeadline = xpHold.deadline;
             writeInstallState(ns, state);
@@ -1851,7 +1858,7 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
     const intentMinimum = intent?.minimumNeuroFlux || 0;
     const backoff = intent ? Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1))) : 0;
     if(intent && !intentMinimum && numAugsAwaitingInstall===0)ns.rm("reset-intent.txt");
-    if(intent && numAugsAwaitingInstall>0 && status.awaiting_install_count_nf>=intentMinimum && ![3,8,9].includes(bitNode)){
+    if(intent && numAugsAwaitingInstall>0 && status.awaiting_install_count_nf>=intentMinimum && bitNode!==8 && !inFirstBn9Aug){
         const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>p.filename.split("/").pop()==="ascend.js")','/Temp/reset-intent-ascend-active.txt');
         if(active||Date.now()-intent.requestedAt<backoff)return {status:"Committed reset: waiting for ascend handoff/retry cooldown."};
         const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
@@ -1904,17 +1911,12 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
             : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
                 getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary) ||
                 (adaptive.install ? "[ADAPTIVE RESET] "+adaptive.reason : null);
-    if (earlyInstallReason && (!shouldReset || progressionForceDue)) {
+    if (earlyInstallReason && (!shouldReset || progressionForceDue || adaptive.install)) {
         shouldReset = true;
         installCountdown = 0;
         resetStatus = `${earlyInstallReason}\n${resetStatus}`;
     }
-    if (!shouldReset && !adaptive.eligible && factionWorkIdleStatus && summary.pendingAugCount > 0) {
-        shouldReset = true;
-        installCountdown = 0;
-        resetStatus = `Faction work made no progress recently (${factionWorkIdleStatus.reason}), so installing the currently available batch instead of waiting for ` +
-            `${augsNeeded} new augs.\n${resetStatus}`;
-    }
+    // Idle or interrupted faction work alone is not a reason to reset.
     if (bn3FirstInstall) {
         resetStatus = (bn3FirstInstallNfFallback ?
             `BN3 first-install mode: no non-NeuroFlux augmentation is ready; installing maximum affordable NeuroFlux Governor levels instead.` :
@@ -2012,7 +2014,7 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
                 ` (\`run faction-manager.js --purchase-mode no-neuroflux\` for details)`
         };
     }
-    if(adaptive.waitNear && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall){
+    if(adaptive.waitNear && !earlyInstallReason && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall){
         state.reservedPurchase=Math.max(0,totalCost);
         state.installCountdown=0;
         writeInstallState(ns,state);
@@ -2104,14 +2106,14 @@ async function manageAutomatedAugmentations(ns: NS, resetInfo: ResetSnapshot, ow
         state.reservedPurchase = finalTotalCost;
         writeInstallState(ns, state);
     }
-    if (!progressionForceDue && state.installCountdown > Date.now()) {
+    if (!progressionForceDue && !adaptive.install && state.installCountdown > Date.now()) {
         resetStatus += `\n  Waiting for ${formatDuration(installCountdown)} (--install-countdown) ` +
             `to elapse before we install, in case we're close to being able to purchase more augmentations...`;
         ns.toast(`Heads up: faction-manager plans to reset in ${formatDuration(state.installCountdown - Date.now())}`, 'info');
         writeInstallState(ns, state);
         return { status: resetStatus, install_countdown: state.installCountdown };
     }
-    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0);
+    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0 || (lateBn3 && shouldReset));
     if (companyHoldReason) {
         // Keep the selected augmentation budget reserved, but keep all normal progression running.
         state.reservedPurchase = finalTotalCost;

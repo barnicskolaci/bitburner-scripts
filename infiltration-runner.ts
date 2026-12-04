@@ -1,6 +1,6 @@
 import type { NS } from '@ns';
 import { returnToTerminal, dismissSafeNotification } from './ui-idle.js';
-import { parseRewardQuote } from './infiltration-reward-policy.js';
+import { parseRewardQuote, inspectionPauseRemaining, pauseForInspection, isManualInfiltrationCancel } from './infiltration-reward-policy.js';
 
 type InfiltrationOptions = {
     company: string;
@@ -135,7 +135,12 @@ export async function main(ns: NS): Promise<boolean> {
     ns.disableLog('sleep');
     ns.write(options['result-file'], JSON.stringify({ success: false, reason: 'started' }), 'w');
     let finalResult: InfiltrationResult | undefined;
+    const doc = getDocument();
+    const manualCancel = (event: Event): void => { if (isManualInfiltrationCancel(event)) pauseForInspection(); };
+    doc.addEventListener('click', manualCancel, true);
+    ns.atExit(() => doc.removeEventListener('click', manualCancel, true));
     try {
+        if (inspectionPauseRemaining() > 0) finalResult = { success: false, reason: 'manual-inspection-pause' };
         if (!options.city || !options.company || (!options.cash && !options.faction))
             finalResult = { success: false, reason: 'missing-args' };
 
@@ -158,6 +163,7 @@ export async function main(ns: NS): Promise<boolean> {
     } catch (error) {
         finalResult = { success: false, reason: `exception: ${String(error)}` };
     } finally {
+        doc.removeEventListener('click',manualCancel,true);
         try { await ensureInfiltrationAutomationStopped(ns); }
         finally { clearInfiltrationActiveLock(ns); }
     }
@@ -227,6 +233,12 @@ async function runInfiltrationAttempt(ns: NS, options: InfiltrationOptions): Pro
             if (!await waitForInfiltrationIdle(ns, infiltrationTeardownTimeout))
                 log(ns, `WARNING: Infiltration UI did not fully clear after hospitalization at ${options.company}.`);
             return { success: false, reason: 'hospitalized', solverPerformance: readSolverPerformance() };
+        }
+        if(inspectionPauseRemaining()>0){
+            await ensureInfiltrationAutomationStopped(ns);
+            await cancelStalledInfiltration(ns,state);
+            clearInfiltrationActiveLock(ns);
+            return {success:false,reason:'manual-inspection-pause'};
         }
         const now = Date.now();
         const { level, maxLevel } = getClearanceProgress();
