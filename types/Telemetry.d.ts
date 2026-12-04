@@ -44,7 +44,7 @@ export interface BenchmarkRecord extends BenchmarkFields {
     previousWork?: string;
     action?: string;
     installed?: number;
-    required?: number;
+    required?: number | null;
     skillReady?: boolean;
     cashReady?: boolean;
     worthReady?: boolean;

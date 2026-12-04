@@ -49,4 +49,30 @@ assert.equal(flagDefaults['disable-opportunistic-soa'], false, 'opportunistic Sh
 assert.equal(flagDefaults['cross-city-background-training'], true, 'background training remains enabled by default');
 assert.deepEqual(invalid.calls.otherApi, [], 'invalid arguments stop before process inspection and child launches');
 
-console.log('Autopilot autocomplete, startup RAM override, and invalid-argument exit checks passed');
+const lowRam = createNs();
+let handoff;
+lowRam.args = [];
+lowRam.flags = (schema) => { lowRam.calls.flags.push(schema); return Object.fromEntries(schema); };
+lowRam.ps = () => [];
+lowRam.getServerMaxRam = () => 8;
+lowRam.getResetInfo = () => ({ currentNode: 1, lastAugReset: 100, lastNodeReset: 100, ownedAugs: new Map() });
+lowRam.getServerMoneyAvailable = () => 1000;
+lowRam.getMoneySources = () => ({ sinceInstall: { casino: 0 } });
+lowRam.run = (...args) => { handoff = args; return 47; };
+await main(lowRam);
+assert.deepEqual(handoff, [
+    'spawn-handoff.js',
+    { threads: 1, ramOverride: 3.6, temporary: true },
+    'infiltration-runner.js',
+    JSON.stringify([
+        '--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
+        '--result-file', '/Temp/autopilot-pre-casino-infiltration-result.txt',
+        '--on-completion-script', 'casino.js',
+        '--on-completion-script-args', JSON.stringify(['--game', 'roulette', '--kill-all-scripts', true, '--on-completion-script', 'autopilot.js']),
+    ]),
+], '8GB startup hands off to one direct cash infiltration before the larger startup RAM override');
+assert.equal(lowRam.files.get('/Temp/autopilot-pre-casino-infiltration.txt'), '100:Joe\'s Guns:cash');
+assert.equal(JSON.parse(lowRam.files.get('/Temp/autopilot-pre-casino-infiltration-result.txt')).reason, 'launching');
+assert.deepEqual(lowRam.calls.ramOverrides, [4.2], 'the low-RAM handoff occurs before the 6.4GB startup override');
+
+console.log('Autopilot autocomplete, startup RAM override, invalid-argument exit, and low-RAM casino handoff checks passed');
