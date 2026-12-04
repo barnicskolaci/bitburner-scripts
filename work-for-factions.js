@@ -24,7 +24,7 @@ import {
     getFactionInviteBudgetMs as getFactionInviteBudgetMsPolicy,
     shouldDeferOptionalCombatTraining as shouldDeferOptionalCombatTrainingPolicy,
 } from './faction-invite-effort-policy.js';
-import { calculateExpForSkill as calculateExpForSkillPolicy, estimateGymTrainingMs } from './combat-training-policy.js';
+import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, estimateGymTrainingMs } from './combat-training-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -1464,13 +1464,8 @@ function getCombatTrainingPlan(player, requirement, gymName) {
             gymStat: gymStatBySkill[stat],
             current: player.skills[stat] || 0,
             etaMs: estimateGymStatTrainingMs(player, stat, requirement, gymName),
-        }))
-        .sort((a, b) => b.etaMs - a.etaMs);
-    return {
-        stats,
-        sequentialEtaMs: stats.reduce((sum, plan) => sum + plan.etaMs, 0),
-        hypotheticalParallelEtaMs: Math.max(0, ...stats.map(plan => plan.etaMs)),
-    };
+        }));
+    return buildGymTrainingPlan(stats);
 }
 
 function chooseCombatTrainingGym(player, requirement, preferredCity = null) {

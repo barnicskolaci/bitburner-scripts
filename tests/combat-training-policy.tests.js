@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { calculateExpForSkill, estimateGymTrainingMs } from '../combat-training-policy.js';
+import { buildGymTrainingPlan, calculateExpForSkill, estimateGymTrainingMs } from '../combat-training-policy.js';
 
 const expFor = (skill, multiplier = 1) => Math.max(0, Math.exp((skill / multiplier + 200) / 32) - 534.6);
 const training = (overrides = {}) => estimateGymTrainingMs({
@@ -32,4 +32,19 @@ assert.equal(training({ expRatePerSecond: -1 }), Number.POSITIVE_INFINITY,
 assert.equal(training({ currentExp: Number.NaN }), Number.NaN,
     'explicit NaN experience remains observable through the original nullish fallback');
 
-console.log('11 combat training policy checks passed');
+const steps = [
+    { stat: 'strength', gymStat: 'str', current: 10, etaMs: 1000 },
+    { stat: 'defense', gymStat: 'def', current: 20, etaMs: 3000 },
+    { stat: 'agility', gymStat: 'agi', current: 30, etaMs: 2000 },
+];
+assert.deepEqual(buildGymTrainingPlan(steps), {
+    stats: [steps[1], steps[2], steps[0]],
+    sequentialEtaMs: 6000,
+    hypotheticalParallelEtaMs: 3000,
+}, 'training steps are ordered longest-first and both ETA summaries are retained');
+assert.deepEqual(steps.map(step => step.stat), ['strength', 'defense', 'agility'],
+    'planning leaves the input sequence unchanged');
+assert.deepEqual(buildGymTrainingPlan([]), { stats: [], sequentialEtaMs: 0, hypotheticalParallelEtaMs: 0 },
+    'empty plans report zero for both estimates');
+
+console.log('14 combat training policy checks passed');

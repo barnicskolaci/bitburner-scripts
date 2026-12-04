@@ -10,3 +10,11 @@ export function estimateGymTrainingMs({ currentSkill, requirement, skillMultipli
     const expGap = Math.max(0, requiredExp - estimatedCurrentExp);
     return expRatePerSecond > 0 ? expGap / expRatePerSecond * 1000 : Number.POSITIVE_INFINITY;
 }
+export function buildGymTrainingPlan(stats) {
+    const orderedStats = [...stats].sort((a, b) => b.etaMs - a.etaMs);
+    return {
+        stats: orderedStats,
+        sequentialEtaMs: orderedStats.reduce((sum, plan) => sum + plan.etaMs, 0),
+        hypotheticalParallelEtaMs: Math.max(0, ...orderedStats.map((plan) => plan.etaMs)),
+    };
+}
