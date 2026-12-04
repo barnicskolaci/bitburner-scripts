@@ -503,7 +503,7 @@ export async function main(ns) {
                     // Poll the karma gate during the idle wait rather than leaving the crime running.
                     for(let i=0;i<6;i++){
                         await ns.sleep(5000);
-                        if(await releaseCompletedGangCrime(ns,await getResetInfoRd(ns)))break;
+                        if(ns.read(idleGangCrimeFile)&&await releaseCompletedGangCrime(ns,await getResetInfoRd(ns)))break;
                     }
                     continue;
                 }
@@ -1443,7 +1443,7 @@ export async function crimeForKillsKarmaStats(ns, reqKills, reqKarma, reqStats, 
             `Str: ${p.skills.strength}, Def: ${p.skills.defense}, Dex: ${p.skills.dexterity}, Agi: ${p.skills.agility})`);
         return requirements;
     };
-    let crime, lastCrime, crimeTime, lastStatusUpdateTime, needStats;
+    let crime, lastCrime, crimeTime, lastStatusUpdateTime, needStats, ownedCrime=null;
     while (forever || (needStats = anyStatsDeficient(player)) || player.numPeopleKilled < reqKills || -ns.heart.break() < reqKarma) {
         if (!forever && breakToMainLoop()) return ns.print('INFO: Interrupting crime to check on high-level priorities.');
         let crimeChances = await getNsDataThroughFile(ns, `Object.fromEntries(ns.args.map(c => [c, ns.singularity.getCrimeChance(c)]))`, '/Temp/crime-chances.txt', bestCrimesByDifficulty);
@@ -1462,7 +1462,8 @@ export async function crimeForKillsKarmaStats(ns, reqKills, reqKarma, reqStats, 
                 if (!options['no-tail-windows']) tail(ns); // Force a tail window open to help the user kill this script if they accidentally closed the tail window and don't want to keep doing crime
             }
             let focusArg = shouldFocus === undefined ? true : shouldFocus; // Only undefined if running as imported function
-            crimeTime = await getNsDataThroughFile(ns, 'ns.singularity.commitCrime(ns.args[0], ns.args[1])', null, [crime, focusArg])
+            crimeTime = await getNsDataThroughFile(ns, 'ns.singularity.commitCrime(ns.args[0], ns.args[1])', null, [crime, focusArg]);
+            ownedCrime=crimeTime>0?crime:null;
             if (shouldFocus && !options['no-tail-windows']) tail(ns); // Force a tail window open when auto-criming with focus so that the user can more easily kill this script
         }
         if (crimeTime > 0)
@@ -1487,6 +1488,9 @@ export async function crimeForKillsKarmaStats(ns, reqKills, reqKarma, reqStats, 
         crimeCount++;
         player = await getPlayerInfo(ns);
     }
+    // Crime work repeats indefinitely in v3.0.1, even after the target is met.
+    // Stop only the matching crime started by this bounded invocation.
+    if(ownedCrime)await getNsDataThroughFile(ns,`(()=>{const w=ns.singularity.getCurrentWork();return w?.type==="CRIME"&&w.crimeType===ns.args[0]&&ns.singularity.stopAction();})()`, "/Temp/completed-crime-stop.txt",[ownedCrime]);
     ns.print(`Done committing crimes. Reached ${getCompletedRequirements(player).join(', ')}`);
     return true;
 }
