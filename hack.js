@@ -9,6 +9,7 @@ import {
 } from './helpers.js'
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
+import { buildHackBatchTiming } from './hack-schedule-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -1490,35 +1491,11 @@ export async function main(ns) {
 
     // returns an object that contains all 4 timed events start and end times as dates
     function getScheduleTiming(fromDate, currentTarget) {
-        const delayInterval = cycleTimingDelay / 4; // spacing interval used to pace our script resolution
-        const hackTime = currentTarget.timeToHack(); // first to fire
-        const weakenTime = currentTarget.timeToWeaken(); // second to fire
-        const growTime = currentTarget.timeToGrow(); // third to fire
-        const slowestTool = Math.max(hackTime, weakenTime, growTime);
-        // Determine the times we want tasks to complete at, working backwards, and plan the execution start time accordingly
-        const t4_secondWeakenResolvesAt = new Date(fromDate.getTime() + slowestTool + delayInterval * 3); // step 4 - weaken after grow fires last
-        const t4_fireSecondWeakenAt = new Date(t4_secondWeakenResolvesAt.getTime() - weakenTime);
-        const t3_growResolvesAt = new Date(t4_secondWeakenResolvesAt.getTime() - delayInterval); // step 3 (grow back) should resolve "delay" before the final weaken
-        const t3_fireGrowAt = new Date(t3_growResolvesAt.getTime() - growTime);
-        const t2_firstWeakenResolvesAt = new Date(t3_growResolvesAt.getTime() - delayInterval); // step 2 (weaken after hack) should resolve "delay" before the grow.
-        const t2_fireFirstWeakenAt = new Date(t2_firstWeakenResolvesAt.getTime() - weakenTime);
-        const t1_hackResolvesAt = new Date(t2_firstWeakenResolvesAt.getTime() - delayInterval); // step 1 (steal a bunch of money) should resolve "delay" before its respective weaken.
-        const t1_fireHackAt = new Date(hackOnly ? fromDate.getTime() : t1_hackResolvesAt.getTime() - hackTime);
-        // Track when the last task would be start (we need to ensure this doesn't happen after a prior batch has begun completing tasks)
-        const lastThingThatFires = new Date(Math.max(t4_fireSecondWeakenAt.getTime(), t3_fireGrowAt.getTime(), t2_fireFirstWeakenAt.getTime(), t1_fireHackAt.getTime()));
-        let schedule = {
-            batchStart: fromDate,
-            lastFire: lastThingThatFires,
-            hackStart: t1_fireHackAt,
-            hackEnd: t1_hackResolvesAt,
-            firstWeakenStart: t2_fireFirstWeakenAt,
-            firstWeakenEnd: t2_firstWeakenResolvesAt,
-            growStart: t3_fireGrowAt,
-            growEnd: t3_growResolvesAt,
-            secondWeakenStart: t4_fireSecondWeakenAt,
-            secondWeakenEnd: t4_secondWeakenResolvesAt
-        };
-        return schedule;
+        return buildHackBatchTiming(fromDate, {
+            hackTime: currentTarget.timeToHack(),
+            weakenTime: currentTarget.timeToWeaken(),
+            growTime: currentTarget.timeToGrow(),
+        }, cycleTimingDelay, hackOnly);
     }
 
     function getScheduleObject(ns, batchTiming, currentTarget, batchNumber) {
