@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   formatDuration, formatMoney, formatNumber, formatNumberShort, formatRam,
-  getFilePath, jsonReplacer, jsonReviver, parseShortNumber, pathJoin, unEscapeArrayArgs,
+  getConfiguration, getFilePath, jsonReplacer, jsonReviver, parseShortNumber, pathJoin, unEscapeArrayArgs,
 } from '../helpers.js';
 
 assert.equal(formatMoney(1234), '$1.234k');
@@ -13,6 +13,28 @@ assert.equal(formatDuration(12345), '12.3s');
 assert.equal(pathJoin('', 'Temp/', '/state.txt'), 'Temp/state.txt');
 assert.equal(getFilePath('/Temp/state.txt'), '/Temp/state.txt');
 assert.deepEqual(unEscapeArrayArgs(['"one"', "'two'", 'three']), ['one', 'two', 'three']);
+
+function configurationNs(parsedOptions) {
+  return {
+    args: [],
+    print() {},
+    tprint() {},
+    getScriptName: () => 'daemon.js',
+    read: () => '',
+    flags: () => parsedOptions,
+  };
+}
+
+assert.deepEqual(
+  getConfiguration(configurationNs({ 'initial-max-targets': undefined }), [['initial-max-targets', undefined]]),
+  { 'initial-max-targets': undefined },
+  'an omitted optional numeric flag keeps its undefined default',
+);
+assert.deepEqual(
+  getConfiguration(configurationNs({ 'initial-max-targets': 3 }), [['initial-max-targets', undefined]]),
+  { 'initial-max-targets': 3 },
+  'an optional numeric flag accepts an explicit number',
+);
 
 const value = { positiveInfinity: Infinity, negativeInfinity: -Infinity, notANumber: NaN, big: 12n, map: new Map([['a', 1]]), set: new Set(['x']) };
 const roundTrip = JSON.parse(JSON.stringify(value, jsonReplacer), jsonReviver);

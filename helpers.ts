@@ -1,7 +1,7 @@
 import type { NS } from '@ns';
 
 type ScriptArgument = string | number | boolean;
-type ConfigurationValue = ScriptArgument | readonly string[] | null;
+type ConfigurationValue = ScriptArgument | readonly string[] | null | undefined;
 type ConfigurationEntry = readonly [string, ConfigurationValue] & { readonly typeHint?: 'number' | 'string' };
 type OptionalNumberEntry<TName extends string> = readonly [TName, number | null] & { readonly typeHint: 'number' };
 type OptionalStringEntry<TName extends string> = readonly [TName, string | null] & { readonly typeHint: 'string' };
@@ -12,6 +12,7 @@ type ValueForConfigurationEntry<TEntry> = TEntry extends { readonly typeHint: 'n
                 : Default extends string ? string
                     : Default extends number ? number
                         : Default extends boolean ? boolean
+                            : Default extends undefined ? number | undefined
                             : Default extends null ? ScriptArgument | null
                                 : never
             : never;
@@ -45,7 +46,7 @@ function isScriptArgument(value: unknown): value is ScriptArgument {
 }
 
 function isConfigurationValue(value: unknown): value is ConfigurationValue {
-    return value === null || isScriptArgument(value) || (Array.isArray(value) && value.every((entry: unknown) => typeof entry === "string"));
+    return value === undefined || value === null || isScriptArgument(value) || (Array.isArray(value) && value.every((entry: unknown) => typeof entry === "string"));
 }
 
 function isConfigurationFromSchema<TSchema extends readonly ConfigurationEntry[]>(
@@ -58,6 +59,7 @@ function isConfigurationFromSchema<TSchema extends readonly ConfigurationEntry[]
         const actual = value[key];
         if (entry.typeHint === 'number') return actual === null || typeof actual === 'number';
         if (entry.typeHint === 'string') return actual === null || typeof actual === 'string';
+        if (defaultValue === undefined) return actual === undefined || typeof actual === 'number';
         if (defaultValue === null) return actual === null || isScriptArgument(actual);
         if (Array.isArray(defaultValue)) return Array.isArray(actual) && actual.every((entry: unknown) => typeof entry === "string");
         return typeof actual === typeof defaultValue;

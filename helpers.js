@@ -17,7 +17,7 @@ function isScriptArgument(value) {
     return typeof value === "string" || typeof value === "number" || typeof value === "boolean";
 }
 function isConfigurationValue(value) {
-    return value === null || isScriptArgument(value) || (Array.isArray(value) && value.every((entry) => typeof entry === "string"));
+    return value === undefined || value === null || isScriptArgument(value) || (Array.isArray(value) && value.every((entry) => typeof entry === "string"));
 }
 function isConfigurationFromSchema(value, schema) {
     if (!isRecord(value))
@@ -31,6 +31,8 @@ function isConfigurationFromSchema(value, schema) {
             return actual === null || typeof actual === 'number';
         if (entry.typeHint === 'string')
             return actual === null || typeof actual === 'string';
+        if (defaultValue === undefined)
+            return actual === undefined || typeof actual === 'number';
         if (defaultValue === null)
             return actual === null || isScriptArgument(actual);
         if (Array.isArray(defaultValue))
