@@ -1,3 +1,18 @@
+export function observeInfiltrationRun(state, result) {
+    if (!result || !Number.isFinite(result.durationMs) || result.durationMs <= 0)
+        return null;
+    const updateReliability = result.success ||
+        ["hospitalized", "timeout", "reward-click-failed"].includes(result.reason ?? "");
+    if (!updateReliability)
+        return null;
+    const reliability = state.reliability * 0.75 + (result.success ? 0.25 : 0);
+    if (!result.success)
+        return { reliability, runtimeMs: state.runtimeMs, updateReliability: true, updateRuntime: false };
+    const runtimeMs = Number.isFinite(state.runtimeMs) && state.runtimeMs !== undefined && state.runtimeMs > 0
+        ? state.runtimeMs * 0.6 + result.durationMs * 0.4
+        : result.durationMs;
+    return { reliability, runtimeMs, updateReliability: true, updateRuntime: true };
+}
 export function estimateInfiltrationRunTimeMs(maxClearanceLevel, difficulty, observedMs) {
     if (typeof observedMs === "number" && Number.isFinite(observedMs) && observedMs > 0)
         return observedMs;

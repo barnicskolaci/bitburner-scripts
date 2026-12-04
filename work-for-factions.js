@@ -32,6 +32,7 @@ import {
     estimateBlendedTrainingInfiltrationEtaMs as estimateBlendedTrainingInfiltrationEtaPolicy,
     estimateRepInfiltrationEtaMs as estimateRepInfiltrationEtaPolicy,
     getRepInfiltrationTargetStats as getRepInfiltrationTargetStatsPolicy,
+    observeInfiltrationRun,
     rankInfiltrationTrainingCandidates,
 } from './infiltration-rep-policy.js';
 
@@ -2554,15 +2555,14 @@ function getInfiltrationLocationKey(infiltration) {
 }
 
 function recordObservedInfiltrationRunTime(infiltration, result) {
-    if(!result||!Number.isFinite(result.durationMs)||result.durationMs<=0)return;
     const key=getInfiltrationLocationKey(infiltration);
-    if(result.success||["hospitalized","timeout","reward-click-failed"].includes(result.reason))
-        observedInfiltrationReliability[key]=(observedInfiltrationReliability[key]??1)*.75+(result.success?.25:0);
-    if(!result.success)return;
-    const previousMs = observedInfiltrationRunTimeByLocation[key];
-    observedInfiltrationRunTimeByLocation[key] = Number.isFinite(previousMs) && previousMs > 0 ?
-        previousMs * 0.6 + result.durationMs * 0.4 :
-        result.durationMs;
+    const update = observeInfiltrationRun({
+        reliability: observedInfiltrationReliability[key] ?? 1,
+        runtimeMs: observedInfiltrationRunTimeByLocation[key],
+    }, result);
+    if (!update) return;
+    if (update.updateReliability) observedInfiltrationReliability[key] = update.reliability;
+    if (update.updateRuntime) observedInfiltrationRunTimeByLocation[key] = update.runtimeMs;
 }
 
 function shouldRetrySameInfiltrationTarget(reason) {

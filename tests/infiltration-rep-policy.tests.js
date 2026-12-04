@@ -7,6 +7,7 @@ import {
     estimateRepInfiltrationEtaMs,
     getRepInfiltrationTargetStats,
     rankInfiltrationTrainingCandidates,
+    observeInfiltrationRun,
 } from '../infiltration-rep-policy.js';
 
 const runtime = infiltration => infiltration.runMs;
@@ -83,4 +84,25 @@ assert.equal(canHandleRepInfiltrationDifficulty(10, 100, () => 1, 10), false,
 assert.equal(canHandleRepInfiltrationDifficulty(11, Number.POSITIVE_INFINITY, requiredStat, 10), false,
     'missing or invalid security data cannot qualify a high-difficulty target');
 
-console.log('18 infiltration reputation policy checks passed');
+const initialObservation = { reliability: 1, runtimeMs: undefined };
+assert.equal(observeInfiltrationRun(initialObservation, null), null, 'missing results are ignored');
+assert.equal(observeInfiltrationRun(initialObservation, { success: true, durationMs: 0 }), null,
+    'non-positive run durations are ignored');
+assert.equal(observeInfiltrationRun(initialObservation, { success: true, durationMs: Number.NaN }), null,
+    'non-finite run durations are ignored');
+assert.deepEqual(observeInfiltrationRun(initialObservation, { success: true, durationMs: 1000 }), {
+    reliability: 1, runtimeMs: 1000, updateReliability: true, updateRuntime: true,
+}, 'successful runs retain full reliability and seed the runtime');
+assert.deepEqual(observeInfiltrationRun({ reliability: 0.5, runtimeMs: 5000 }, { success: true, durationMs: 1000 }), {
+    reliability: 0.625, runtimeMs: 3400, updateReliability: true, updateRuntime: true,
+}, 'successful runs smooth runtime at the existing 60/40 weighting');
+assert.deepEqual(observeInfiltrationRun(initialObservation, { success: false, durationMs: 1000, reason: 'hospitalized' }), {
+    reliability: 0.75, runtimeMs: undefined, updateReliability: true, updateRuntime: false,
+}, 'hospitalization lowers reliability without changing runtime');
+assert.deepEqual(observeInfiltrationRun({ reliability: 0.8, runtimeMs: 5000 }, { success: false, durationMs: 1000, reason: 'timeout' }), {
+    reliability: 0.6000000000000001, runtimeMs: 5000, updateReliability: true, updateRuntime: false,
+}, 'timeout updates reliability while preserving the successful runtime estimate');
+assert.equal(observeInfiltrationRun(initialObservation, { success: false, durationMs: 1000, reason: 'unexpected' }), null,
+    'unclassified failures do not affect observations');
+
+console.log('26 infiltration reputation policy checks passed');
