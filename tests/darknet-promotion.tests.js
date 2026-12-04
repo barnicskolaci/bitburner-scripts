@@ -26,7 +26,7 @@ for(const [o,copy,reason] of [[{missing:true},true,"missing-home-file"],[{},fals
 }
 const old={filename:"darknet-stock.js",pid:2,args:[],threads:1};
 const f=fixture({old,free:1000});let v=await launchStockHelper(f.ns,options,"darkweb","darknet-stock.js",true,{});
-ok(f.killed()===1&&v.threads===8&&f.launched[0].includes("--promotion-v2"),"upgrade remote worker, cap threads");
+ok(f.killed()===1&&v.threads===1&&f.launched[0].includes("--promotion-v2"),"upgrade remote worker, single thread");
 const g=fixture({old:{...old,args:["--promotion-v2"]}});v=await launchStockHelper(g.ns,options,"darkweb","darknet-stock.js",true,{});
 ok(v.reason==="running"&&!g.killed()&&!g.launched.length,"retain current worker");
 const reserved=fixture({free:8,ram:4});

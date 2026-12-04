@@ -10,6 +10,7 @@ const prepare = runInNewContext(`${source.slice(start, end)}; prepareInfiltratio
     getNsDataThroughFile: runHelper,
     parallelProgressionEnabled: () => true,
     devConsoleLog: () => {},
+    inspectionPauseRemaining: () => 0,
 });
 
 const expected = { companyName: 'Bachman & Associates', job: 'Business Manager' };
@@ -52,6 +53,8 @@ const run = runInNewContext(`${source.slice(runnerStart, runnerEnd)}; runInfiltr
     infiltrationConsoleStatus: () => {},
     enforceBackgroundCombatPlan: () => {},
     shouldTreatGraftingAsBackground: () => false,
+    inspectionPauseRemaining: () => 0,
+    currentBitnode: 1,
 });
 
 async function verifyLaunch(nextWork, reason) {

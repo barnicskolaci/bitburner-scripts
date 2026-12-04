@@ -34,6 +34,8 @@ assert.equal(usesIncrementalFactionRepTargets(10, {}, 'Daedalus'), false, 'prese
 assert.equal(usesIncrementalFactionRepTargets(10, { 'crime-focus': true }, 'The Syndicate'), false);
 assert.equal(usesIncrementalFactionRepTargets(10, { 'get-invited-to-every-faction': true }, 'The Syndicate'), false);
 assert.equal(usesIncrementalFactionRepTargets(10, { 'prioritize-invites': true }, 'The Syndicate'), false);
-for (const node of [1, 2, 3, 6, 7, 8, 13])
+for (const node of [6, 7, 8])
     assert.equal(usesIncrementalFactionRepTargets(node, {}, 'The Syndicate'), false);
+for (const node of [1, 2, 3, 13])
+    assert.equal(usesIncrementalFactionRepTargets(node, {}, 'The Syndicate'), true, 'Daedalus victory nodes use incremental targets');
 console.log('Faction reputation stat filtering, milestones, and route checks passed');
