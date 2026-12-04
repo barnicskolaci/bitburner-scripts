@@ -39,3 +39,19 @@ export function compareRepInfiltrationTargets(a, b, remainingRep, currentCity, e
         aStats.runCount - bStats.runCount ||
         aStats.overshoot - bStats.overshoot;
 }
+export function estimateBlendedTrainingInfiltrationEtaMs(currentBestLocation, trainingCandidate, remainingRep, playerCity, estimateRunTime) {
+    const currentRunTimeMs = estimateRunTime(currentBestLocation);
+    const currentRepPerRun = Math.max(1, currentBestLocation.marketPlan?.nextReward ?? currentBestLocation.reward?.tradeRep ?? 0);
+    const runsDuringTraining = Math.max(0, Math.floor(trainingCandidate.trainingTimeMs / currentRunTimeMs));
+    const repEarnedDuringTraining = runsDuringTraining * currentRepPerRun;
+    const remainingAfterTraining = Math.max(0, remainingRep - repEarnedDuringTraining);
+    if (remainingAfterTraining <= 0)
+        return trainingCandidate.trainingTimeMs;
+    return trainingCandidate.trainingTimeMs + estimateRepInfiltrationEtaMs(trainingCandidate.location, remainingAfterTraining, trainingCandidate.location.location?.city != playerCity, estimateRunTime);
+}
+export function rankInfiltrationTrainingCandidates(candidates, currentBestEtaMs) {
+    return candidates.filter((candidate) => candidate.blendedEtaMs < currentBestEtaMs)
+        .sort((a, b) => a.blendedEtaMs - b.blendedEtaMs ||
+        b.location.reward.tradeRep - a.location.reward.tradeRep ||
+        a.requiredCombatStat - b.requiredCombatStat);
+}

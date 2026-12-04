@@ -2,7 +2,7 @@ export interface RepInfiltrationTarget {
   reward?: { tradeRep?: number | null } | null;
   difficulty?: number | null;
   location?: { city?: string | null } | null;
-  marketPlan?: { etaMs?: number | null } | null;
+  marketPlan?: { etaMs?: number | null; nextReward?: number | null } | null;
 }
 
 export interface RepInfiltrationTargetStats {
@@ -76,4 +76,44 @@ export function compareRepInfiltrationTargets(
     aStats.travelPenalty - bStats.travelPenalty ||
     aStats.runCount - bStats.runCount ||
     aStats.overshoot - bStats.overshoot;
+}
+
+export interface TrainingInfiltrationCandidate {
+  location: RepInfiltrationTarget & { reward: { tradeRep: number } };
+  requiredCombatStat: number;
+  trainingTimeMs: number;
+  totalEtaMs: number;
+  blendedEtaMs: number;
+}
+
+export function estimateBlendedTrainingInfiltrationEtaMs(
+  currentBestLocation: RepInfiltrationTarget,
+  trainingCandidate: { location: RepInfiltrationTarget; trainingTimeMs: number },
+  remainingRep: number,
+  playerCity: string,
+  estimateRunTime: (infiltration: RepInfiltrationTarget | null | undefined) => number,
+): number {
+  const currentRunTimeMs = estimateRunTime(currentBestLocation);
+  const currentRepPerRun = Math.max(1,
+    currentBestLocation.marketPlan?.nextReward ?? currentBestLocation.reward?.tradeRep ?? 0);
+  const runsDuringTraining = Math.max(0, Math.floor(trainingCandidate.trainingTimeMs / currentRunTimeMs));
+  const repEarnedDuringTraining = runsDuringTraining * currentRepPerRun;
+  const remainingAfterTraining = Math.max(0, remainingRep - repEarnedDuringTraining);
+  if (remainingAfterTraining <= 0) return trainingCandidate.trainingTimeMs;
+  return trainingCandidate.trainingTimeMs + estimateRepInfiltrationEtaMs(
+    trainingCandidate.location,
+    remainingAfterTraining,
+    trainingCandidate.location.location?.city != playerCity,
+    estimateRunTime,
+  );
+}
+
+export function rankInfiltrationTrainingCandidates<T extends TrainingInfiltrationCandidate>(
+  candidates: readonly T[],
+  currentBestEtaMs: number,
+): T[] {
+  return candidates.filter((candidate) => candidate.blendedEtaMs < currentBestEtaMs)
+    .sort((a, b) => a.blendedEtaMs - b.blendedEtaMs ||
+      b.location.reward.tradeRep - a.location.reward.tradeRep ||
+      a.requiredCombatStat - b.requiredCombatStat);
 }

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import {
     compareRepInfiltrationTargets,
     estimateInfiltrationRunTimeMs,
+    estimateBlendedTrainingInfiltrationEtaMs,
     estimateRepInfiltrationEtaMs,
     getRepInfiltrationTargetStats,
+    rankInfiltrationTrainingCandidates,
 } from '../infiltration-rep-policy.js';
 
 const runtime = infiltration => infiltration.runMs;
@@ -47,4 +49,25 @@ assert.ok(compareRepInfiltrationTargets(
     target({ tradeRep: 100, difficulty: 1, city: 'B' }), 80, 'A', runtime,
 ) < 0, 'travel is a tie-breaker after difficulty for single-run targets');
 
-console.log('11 infiltration reputation policy checks passed');
+const trainingTarget = target({ tradeRep: 30, city: 'B', runMs: 5000 });
+const currentBest = target({ tradeRep: 10, runMs: 10000, marketPlanEtaMs: undefined });
+currentBest.marketPlan = { nextReward: 20 };
+assert.equal(estimateBlendedTrainingInfiltrationEtaMs(currentBest,
+    { location: trainingTarget, trainingTimeMs: 25000 }, 100, 'A', runtime), 65000,
+    'blended ETA credits two current runs during training, then includes target travel and runs');
+assert.equal(estimateBlendedTrainingInfiltrationEtaMs(currentBest,
+    { location: trainingTarget, trainingTimeMs: 50000 }, 100, 'A', runtime), 50000,
+    'training alone completes the remaining reputation target');
+
+const trainingCandidates = [
+    { location: target({ tradeRep: 10 }), requiredCombatStat: 100, blendedEtaMs: 100, trainingTimeMs: 1, totalEtaMs: 2 },
+    { location: target({ tradeRep: 30 }), requiredCombatStat: 200, blendedEtaMs: 80, trainingTimeMs: 1, totalEtaMs: 2 },
+    { location: target({ tradeRep: 50 }), requiredCombatStat: 300, blendedEtaMs: 80, trainingTimeMs: 1, totalEtaMs: 2 },
+    { location: target({ tradeRep: 70 }), requiredCombatStat: 150, blendedEtaMs: 80, trainingTimeMs: 1, totalEtaMs: 2 },
+    { location: target({ tradeRep: 90 }), requiredCombatStat: 10, blendedEtaMs: 150, trainingTimeMs: 1, totalEtaMs: 2 },
+];
+assert.deepEqual(rankInfiltrationTrainingCandidates(trainingCandidates, 150),
+    [trainingCandidates[3], trainingCandidates[2], trainingCandidates[1], trainingCandidates[0]],
+    'training candidates beat the current ETA first, then rank by blended ETA, rep, and required stat');
+
+console.log('14 infiltration reputation policy checks passed');

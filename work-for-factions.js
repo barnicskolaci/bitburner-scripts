@@ -28,8 +28,10 @@ import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolic
 import {
     compareRepInfiltrationTargets as compareRepInfiltrationTargetsPolicy,
     estimateInfiltrationRunTimeMs as estimateInfiltrationRunTimePolicy,
+    estimateBlendedTrainingInfiltrationEtaMs as estimateBlendedTrainingInfiltrationEtaPolicy,
     estimateRepInfiltrationEtaMs as estimateRepInfiltrationEtaPolicy,
     getRepInfiltrationTargetStats as getRepInfiltrationTargetStatsPolicy,
+    rankInfiltrationTrainingCandidates,
 } from './infiltration-rep-policy.js';
 
 let options;
@@ -2613,15 +2615,8 @@ function estimateRepInfiltrationEtaMs(infiltration, remainingRep, travelNeeded, 
 }
 
 function estimateBlendedTrainingInfiltrationEtaMs(currentBestLocation, trainingCandidate, remainingRep, playerCity) {
-    const currentRunTimeMs = estimateInfiltrationRunTimeMs(currentBestLocation);
-    const currentRepPerRun = Math.max(1,currentBestLocation?.marketPlan?.nextReward??currentBestLocation?.reward?.tradeRep??0);
-    const runsDuringTraining = Math.max(0, Math.floor(trainingCandidate.trainingTimeMs / currentRunTimeMs));
-    const repEarnedDuringTraining = runsDuringTraining * currentRepPerRun;
-    const remainingAfterTraining = Math.max(0, remainingRep - repEarnedDuringTraining);
-    if (remainingAfterTraining <= 0)
-        return trainingCandidate.trainingTimeMs;
-    return trainingCandidate.trainingTimeMs +
-        estimateRepInfiltrationEtaMs(trainingCandidate.location, remainingAfterTraining, trainingCandidate.location.location?.city != playerCity);
+    return estimateBlendedTrainingInfiltrationEtaPolicy(currentBestLocation, trainingCandidate, remainingRep,
+        playerCity, estimateInfiltrationRunTimeMs);
 }
 
 async function pickInfiltrationTrainingTarget(ns, currentMoney, remainingRep, currentBestLocation) {
@@ -2648,11 +2643,7 @@ async function pickInfiltrationTrainingTarget(ns, currentMoney, remainingRep, cu
             const blendedEtaMs = estimateBlendedTrainingInfiltrationEtaMs(currentBestLocation, { ...candidate, trainingTimeMs }, remainingRep, player.city);
             return { ...candidate, trainingTimeMs, totalEtaMs, blendedEtaMs, currentBestEtaMs };
         });
-    const trainingCandidates = allTrainingCandidates
-        .filter(candidate => candidate.blendedEtaMs < currentBestEtaMs)
-        .sort((a, b) => a.blendedEtaMs - b.blendedEtaMs ||
-            b.location.reward.tradeRep - a.location.reward.tradeRep ||
-            a.requiredCombatStat - b.requiredCombatStat);
+    const trainingCandidates = rankInfiltrationTrainingCandidates(allTrainingCandidates, currentBestEtaMs);
     const selectedTrainingTarget = trainingCandidates[0] ?? null;
     if (selectedTrainingTarget)
         devConsoleLog(`Selected infiltration training target "${selectedTrainingTarget.location.location.name}" ` +
