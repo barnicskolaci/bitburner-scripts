@@ -1,0 +1,97 @@
+// auto-update.js: keeps in-game scripts in sync with a GitHub branch.
+// Every --interval minutes it asks GitHub for the branch head commit. When the commit changed it
+// runs git-pull.js, kills every other script on every server, and restarts autopilot.js with the
+// arguments it was running with. autopilot.js relaunches this script (see ensureAutoUpdater there),
+// so a new version of this file is picked up automatically, and aug installs don't stop the loop.
+//
+//   run auto-update.js                 enable with defaults (barnicskolaci/bitburner-scripts @ live, 20 min)
+//   run auto-update.js --now           also check immediately instead of waiting for the first interval
+//   run auto-update.js --disable       stop and keep autopilot from relaunching it
+const configFile = "auto-update.txt";
+const shaFile = "auto-update-sha.txt";
+const logFile = "auto-update-log.txt";
+const argsSchema = [
+    ["github", "barnicskolaci"],
+    ["repository", "bitburner-scripts"],
+    ["branch", "live"],
+    ["interval", 20],   // minutes between checks
+    ["now", false],
+    ["disable", false],
+];
+// Scripts that drive the UI or are mid-reset: never restart underneath them, retry a minute later.
+const busyPattern = /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|go|git-pull)\.js$/;
+
+export function autocomplete(data) { data.flags(argsSchema); return []; }
+
+/** @param {NS} ns */
+export async function main(ns) {
+    ns.disableLog("ALL");
+    const flags = ns.flags(argsSchema);
+    if (flags.disable) {
+        ns.write(configFile, JSON.stringify({ enabled: false }), "w");
+        for (const p of ns.ps("home")) if (p.filename === ns.getScriptName() && p.pid !== ns.pid) ns.kill(p.pid);
+        ns.tprint("auto-update disabled.");
+        return;
+    }
+    let cfg = {};
+    try { cfg = JSON.parse(ns.read(configFile) || "{}"); } catch { }
+    // Explicit flags win; otherwise keep what the saved config says (autopilot relaunches with no args).
+    const explicit = new Set(ns.args.filter(a => typeof a === "string" && a.startsWith("--")).map(a => a.slice(2)));
+    for (const key of ["github", "repository", "branch", "interval"])
+        if (explicit.has(key) || cfg[key] === undefined) cfg[key] = flags[key];
+    cfg.enabled = true;
+    ns.write(configFile, JSON.stringify(cfg), "w");
+    log(ns, `started: ${cfg.github}/${cfg.repository}@${cfg.branch}, every ${cfg.interval} min`);
+
+    let wait = flags.now ? 0 : cfg.interval * 60000;
+    while (true) {
+        await ns.sleep(wait);
+        wait = cfg.interval * 60000;
+        let sha;
+        try { sha = await headSha(cfg); }
+        catch (e) { log(ns, `WARN: could not read branch head: ${e}`); continue; }
+        if (sha === ns.read(shaFile).trim()) continue;
+        if (ns.ps("home").some(p => busyPattern.test(p.filename))) {
+            log(ns, `update ${sha.slice(0, 7)} waiting: UI/reset script busy`);
+            wait = 60000;
+            continue;
+        }
+        log(ns, `new commit ${sha.slice(0, 7)}; pulling`);
+        const pullPid = ns.run("git-pull.js", 1, "--github", cfg.github, "--repository", cfg.repository, "--branch", cfg.branch);
+        if (!pullPid) { log(ns, "WARN: could not start git-pull.js (RAM?), retrying in 1 min"); wait = 60000; continue; }
+        const deadline = Date.now() + 10 * 60000;
+        while (ns.isRunning(pullPid) && Date.now() < deadline) await ns.sleep(1000);
+        if (ns.isRunning(pullPid)) { ns.kill(pullPid); log(ns, "WARN: git-pull.js timed out"); continue; }
+        ns.write(shaFile, sha, "w");
+        restart(ns, sha);
+        return; // autopilot relaunches the freshly pulled auto-update.js
+    }
+}
+
+async function headSha(cfg) {
+    const url = `https://api.github.com/repos/${cfg.github}/${cfg.repository}/commits/${encodeURIComponent(cfg.branch)}`;
+    const response = await fetch(url, { headers: { Accept: "application/vnd.github.sha" }, cache: "no-store" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const sha = (await response.text()).trim();
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`unexpected response ${sha.slice(0, 60)}`);
+    return sha;
+}
+
+/** @param {NS} ns */
+function restart(ns, sha) {
+    const autopilot = ns.ps("home").find(p => p.filename === "autopilot.js");
+    const apArgs = autopilot ? autopilot.args : [];
+    const seen = new Set(["home"]), queue = ["home"];
+    while (queue.length) for (const next of ns.scan(queue.shift())) if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    for (const host of seen) ns.killall(host, true); // safetyGuard keeps this script alive on home
+    const pid = ns.run("autopilot.js", 1, ...apArgs);
+    log(ns, `deployed ${sha.slice(0, 7)}; restarted autopilot.js [${apArgs.join(" ")}] pid ${pid}`);
+}
+
+/** @param {NS} ns */
+function log(ns, message) {
+    const line = `${new Date().toISOString()} ${message}`;
+    ns.print(line);
+    const kept = (ns.read(logFile) + line + "\n").split("\n").filter(Boolean).slice(-300);
+    ns.write(logFile, kept.join("\n") + "\n", "w");
+}

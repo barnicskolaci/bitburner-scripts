@@ -533,6 +533,7 @@ export async function main(ns) {
             }
         } catch {}
         if (!options['no-tail-windows']) applyAutopilotTailLayout(ns);
+        ensureAutoUpdater(ns);
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
         if (handlePreCasinoBootstrap(ns, player)) {
@@ -1830,6 +1831,18 @@ export async function main(ns) {
         }
         // Otherwise, keep running
         return true;
+    }
+
+    /** Keep auto-update.js (GitHub branch sync) alive across resets once the user has enabled it.
+     * @param {NS} ns */
+    function ensureAutoUpdater(ns) {
+        try {
+            const cfg = JSON.parse(ns.read("auto-update.txt") || "{}");
+            // Stay out of the way of the 8GB/32GB bootstrap path, which budgets home RAM exactly.
+            if (!cfg.enabled || ns.getServerMaxRam("home") < 64) return;
+            if (ns.ps("home").some(p => p.filename === "auto-update.js")) return;
+            if (ns.run("auto-update.js", 1)) log(ns, "INFO: Relaunched auto-update.js");
+        } catch { }
     }
 
     /** Helper to launch a script and log whether if it succeeded or failed
