@@ -1,3 +1,6 @@
+export function getAugmentationPurchaseTotalCost(orderedAugmentations, augmentationCountMultiplier) {
+    return orderedAugmentations.reduce((total, aug, index) => total + aug.price * augmentationCountMultiplier ** index, 0);
+}
 export function getAffordablePrefixByPurchaseOrder(sortedAugs, budget, augmentationCountMultiplier) {
     const affordable = [];
     let total = 0;

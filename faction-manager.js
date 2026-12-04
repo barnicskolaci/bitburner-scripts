@@ -17,7 +17,7 @@ import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
 import { parseResetIntent } from './reset-intent-policy.js';
-import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy } from './augmentation-budget-policy.js';
+import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy, getAugmentationPurchaseTotalCost } from './augmentation-budget-policy.js';
 import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
 import { getAugmentationBudgetDropCandidate } from './augmentation-drop-policy.js';
 import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js';
@@ -2127,7 +2127,7 @@ async function joinFactions(ns, forceJoinFactions) {
 
 /** @param {AugmentationData[]} augPurchaseOrder The augmentations we wish to purchase in order of purchase.
  * @returns The total cost of purchasing all these augmentations in the specified order */
-let getTotalCost = (augPurchaseOrder) => augPurchaseOrder.reduce((total, aug, i) => total + aug.price * augCountMult ** i, 0);
+let getTotalCost = (augPurchaseOrder) => getAugmentationPurchaseTotalCost(augPurchaseOrder, augCountMult);
 
 /** Sort augmentations such that high-rep/high-price targets are first, except when there are prerequisites to worry about
  * @param {NS} ns

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { getAffordablePrefixByPurchaseOrder } from '../augmentation-budget-policy.js';
+import { getAffordablePrefixByPurchaseOrder, getAugmentationPurchaseTotalCost } from '../augmentation-budget-policy.js';
 
 const augs = [{ name: 'A', price: 100 }, { name: 'B', price: 100 }, { name: 'C', price: 50 }];
 const affordable = (budget, multiplier = 1.5, order = augs) =>
@@ -17,4 +17,13 @@ assert.deepEqual(affordable(0, 1, []), [], 'empty purchase orders stay empty');
 assert.deepEqual(affordable(Number.POSITIVE_INFINITY, 1, [{ name: 'Infinite', price: Number.POSITIVE_INFINITY }]),
     [{ name: 'Infinite', price: Number.POSITIVE_INFINITY }], 'infinite budgets retain the original comparison behavior');
 
-console.log('9 augmentation budget policy checks passed');
+assert.equal(getAugmentationPurchaseTotalCost([], 1.9), 0, 'an empty purchase order has zero total cost');
+assert.equal(getAugmentationPurchaseTotalCost([{ price: 100 }], 1.9), 100, 'the first augmentation uses its base price');
+assert.equal(getAugmentationPurchaseTotalCost([{ price: 100 }, { price: 100 }], 1.5), 250,
+    'purchase-order cost applies the multiplier by purchase position');
+assert.equal(getAugmentationPurchaseTotalCost([{ price: 100 }, { price: 100 }, { price: 50 }], 1.5), 362.5,
+    'purchase-order total compounds the multiplier for each later item');
+assert.equal(getAugmentationPurchaseTotalCost([{ price: 100 }, { price: 25 }], 1), 125,
+    'a unit multiplier leaves prices unscaled');
+
+console.log('14 augmentation budget policy checks passed');

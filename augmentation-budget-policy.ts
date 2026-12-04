@@ -2,6 +2,16 @@ export interface PricedAugmentation {
   price: number;
 }
 
+export function getAugmentationPurchaseTotalCost<T extends PricedAugmentation>(
+  orderedAugmentations: readonly T[],
+  augmentationCountMultiplier: number,
+): number {
+  return orderedAugmentations.reduce(
+    (total, aug, index) => total + aug.price * augmentationCountMultiplier ** index,
+    0,
+  );
+}
+
 export function getAffordablePrefixByPurchaseOrder<T extends PricedAugmentation>(
   sortedAugs: readonly T[],
   budget: number,
