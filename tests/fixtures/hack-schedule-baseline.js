@@ -28,3 +28,40 @@ export function getBaselineScheduleTiming(fromDate, currentTarget, cycleTimingDe
         secondWeakenEnd: t4_secondWeakenResolvesAt,
     };
 }
+
+export function getBaselineOptimalPacedCycles(
+    timeToWeaken, cycleTimingDelay, moneyFocus, moneyFocusMinBatches, moneyFocusCycleWindowMultiplier, maxBatches,
+) {
+    const conservativePacedCycles = Math.max(1, Math.floor((timeToWeaken / cycleTimingDelay).toPrecision(14)) - 1);
+    const moneyFocusPacedCycles = Math.max(moneyFocusMinBatches, Math.ceil(conservativePacedCycles * moneyFocusCycleWindowMultiplier));
+    return Math.min(maxBatches, moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
+}
+
+export function getBaselinePerformanceSnapshot(input) {
+    const weaken1Cost = input.weakenThreadsAfterTheft * input.weakenRamCost;
+    const weaken2Cost = input.weakenThreadsAfterGrowth * input.weakenRamCost;
+    const growCost = input.growThreadsAfterTheft * input.growRamCost;
+    const hackCost = input.hackThreads * input.hackRamCost;
+    const jobs = (input.hackOnly ? [hackCost] : [weaken1Cost, weaken2Cost, growCost, hackCost]).sort((a, b) => b - a);
+    const simulatedRemainingRam = input.listOfServersFreeRam.slice().sort((a, b) => b - a);
+    let maxScheduled = -1;
+    let canScheduleAnother = true;
+    while (canScheduleAnother && maxScheduled++ <= input.maxBatches) {
+        for (const job of jobs) {
+            const freeSlot = simulatedRemainingRam.findIndex(ram => ram >= job);
+            if (freeSlot === -1)
+                canScheduleAnother = false;
+            else
+                simulatedRemainingRam[freeSlot] -= job;
+        }
+    }
+    return {
+        percentageToSteal: input.percentageToSteal,
+        canBeScheduled: maxScheduled > 0,
+        optimalPacedCycles: getBaselineOptimalPacedCycles(
+            input.timeToWeaken, input.cycleTimingDelay, input.moneyFocus, input.moneyFocusMinBatches,
+            input.moneyFocusCycleWindowMultiplier, input.maxBatches,
+        ),
+        maxCompleteCycles: Math.max(maxScheduled - 1, 1),
+    };
+}

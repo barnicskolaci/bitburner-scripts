@@ -17,6 +17,82 @@ export interface HackBatchTiming {
   secondWeakenEnd: Date;
 }
 
+export interface HackPacingOptions {
+  timeToWeaken: number;
+  cycleTimingDelay: number;
+  moneyFocus: boolean;
+  moneyFocusMinBatches: number;
+  moneyFocusCycleWindowMultiplier: number;
+  maxBatches: number;
+}
+
+export interface HackPerformanceSnapshotInput extends HackPacingOptions {
+  weakenThreadsAfterTheft: number;
+  weakenThreadsAfterGrowth: number;
+  growThreadsAfterTheft: number;
+  hackThreads: number;
+  weakenRamCost: number;
+  growRamCost: number;
+  hackRamCost: number;
+  listOfServersFreeRam: readonly number[];
+  hackOnly: boolean;
+  percentageToSteal: () => number;
+}
+
+export interface HackPerformanceSnapshot {
+  percentageToSteal: number;
+  canBeScheduled: boolean;
+  optimalPacedCycles: number;
+  maxCompleteCycles: number;
+}
+
+export function getOptimalPacedCycles(options: HackPacingOptions): number {
+  const conservativePacedCycles = Math.max(
+    1,
+    Math.floor(Number((options.timeToWeaken / options.cycleTimingDelay).toPrecision(14))) - 1,
+  );
+  const moneyFocusPacedCycles = Math.max(
+    options.moneyFocusMinBatches,
+    Math.ceil(conservativePacedCycles * options.moneyFocusCycleWindowMultiplier),
+  );
+  return Math.min(options.maxBatches, options.moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
+}
+
+export function getHackPerformanceSnapshot(input: HackPerformanceSnapshotInput): HackPerformanceSnapshot {
+  const weaken1Cost = input.weakenThreadsAfterTheft * input.weakenRamCost;
+  const weaken2Cost = input.weakenThreadsAfterGrowth * input.weakenRamCost;
+  const growCost = input.growThreadsAfterTheft * input.growRamCost;
+  const hackCost = input.hackThreads * input.hackRamCost;
+  const jobs = (input.hackOnly ? [hackCost] : [weaken1Cost, weaken2Cost, growCost, hackCost]).sort((a, b) => b - a);
+  const simulatedRemainingRam = input.listOfServersFreeRam.slice().sort((a, b) => b - a);
+  let maxScheduled = -1;
+  let canScheduleAnother = true;
+  while (canScheduleAnother && maxScheduled++ <= input.maxBatches) {
+    for (const job of jobs) {
+      const freeSlot = simulatedRemainingRam.findIndex((ram) => ram >= job);
+      if (freeSlot === -1) canScheduleAnother = false;
+      else {
+        const freeRam = simulatedRemainingRam[freeSlot];
+        if (freeRam === undefined) canScheduleAnother = false;
+        else simulatedRemainingRam[freeSlot] = freeRam - job;
+      }
+    }
+  }
+  return {
+    percentageToSteal: input.percentageToSteal(),
+    canBeScheduled: maxScheduled > 0,
+    optimalPacedCycles: getOptimalPacedCycles({
+      timeToWeaken: input.timeToWeaken,
+      cycleTimingDelay: input.cycleTimingDelay,
+      moneyFocus: input.moneyFocus,
+      moneyFocusMinBatches: input.moneyFocusMinBatches,
+      moneyFocusCycleWindowMultiplier: input.moneyFocusCycleWindowMultiplier,
+      maxBatches: input.maxBatches,
+    }),
+    maxCompleteCycles: Math.max(maxScheduled - 1, 1),
+  };
+}
+
 export function buildHackBatchTiming(
   fromDate: Date,
   durations: HackBatchDurations,

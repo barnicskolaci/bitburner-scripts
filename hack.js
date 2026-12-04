@@ -9,7 +9,7 @@ import {
 } from './helpers.js'
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
-import { buildHackBatchTiming } from './hack-schedule-policy.js';
+import { buildHackBatchTiming, getHackPerformanceSnapshot } from './hack-schedule-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -1245,45 +1245,24 @@ export async function main(ns) {
      * @param {} currentTarget
      * @param {{ listOfServersFreeRam: number[]; totalMaxRam: number; totalFreeRam: number; totalUsedRam: number; }} networkStats */
     function getPerformanceSnapshot(currentTarget, networkStats) {
-        // The total RAM cost of running one weaken/hack/grow cycle to steal `currentTarget.percentageToSteal` of `currentTarget.money`
-        const weaken1Cost = currentTarget.getWeakenThreadsNeededAfterTheft() * getTool("weak").cost;
-        const weaken2Cost = currentTarget.getWeakenThreadsNeededAfterGrowth() * getTool("weak").cost;
-        const growCost = currentTarget.getGrowThreadsNeededAfterTheft() * getTool("grow").cost;
-        const hackCost = currentTarget.getHackThreadsNeeded() * getTool("hack").cost;
-        // Simulate how many times we could schedule this batch given current server ram availability
-        // (and hope that whatever executes the tasks in this batch is clever enough to slot them in as such (TODO: simulate using our actual executor logic?)
-        const jobs = (hackOnly ? [hackCost] : [weaken1Cost, weaken2Cost, growCost, hackCost]).sort((a, b) => b - a); // Sort jobs largest to smallest
-        const simulatedRemainingRam = networkStats.listOfServersFreeRam.slice()
-            // Scheduler would sort servers by largest to smallest before slotting jobs
-            // Technically, we should re-sort after each simulated job, but for performance (and because this is an estimate), don't bother.
-            .sort((a, b) => b - a);
-        let maxScheduled = -1;
-        let canScheduleAnother = true;
-        while (canScheduleAnother && maxScheduled++ <= maxBatches) {
-            for (const job of jobs) {
-                // Find a free slot for this job, starting with largest servers as the scheduler tends to do
-                const freeSlot = simulatedRemainingRam/*.sort((a, b) => b - a)*/.findIndex(ram => ram >= job);
-                if (freeSlot === -1)
-                    canScheduleAnother = false;
-                else
-                    simulatedRemainingRam[freeSlot] -= job;
-            }
-        }
-        return {
-            percentageToSteal: currentTarget.actualPercentageToSteal(),
-            canBeScheduled: maxScheduled > 0,
-            // Given our timing delay, **approximately** how many cycles can we initiate before the first batch's first task fires?
-            // TODO: Do a better job of calculating this *outside* of the performance snapshot, and only calculate it once.
-            optimalPacedCycles: getOptimalPacedCycles(currentTarget),
-            // Given RAM availability, how many cycles could we schedule across all hosts?
-            maxCompleteCycles: Math.max(maxScheduled - 1, 1) // Fudge factor. The executor isn't perfect
-        };
-    }
-
-    function getOptimalPacedCycles(currentTarget) {
-        const conservativePacedCycles = Math.max(1, Math.floor(((currentTarget.timeToWeaken()) / cycleTimingDelay).toPrecision(14)) - 1);
-        const moneyFocusPacedCycles = Math.max(moneyFocusMinBatches, Math.ceil(conservativePacedCycles * moneyFocusCycleWindowMultiplier));
-        return Math.min(maxBatches, moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
+        return getHackPerformanceSnapshot({
+            weakenThreadsAfterTheft: currentTarget.getWeakenThreadsNeededAfterTheft(),
+            weakenThreadsAfterGrowth: currentTarget.getWeakenThreadsNeededAfterGrowth(),
+            growThreadsAfterTheft: currentTarget.getGrowThreadsNeededAfterTheft(),
+            hackThreads: currentTarget.getHackThreadsNeeded(),
+            weakenRamCost: getTool("weak").cost,
+            growRamCost: getTool("grow").cost,
+            hackRamCost: getTool("hack").cost,
+            listOfServersFreeRam: networkStats.listOfServersFreeRam,
+            hackOnly,
+            maxBatches,
+            percentageToSteal: () => currentTarget.actualPercentageToSteal(),
+            timeToWeaken: currentTarget.timeToWeaken(),
+            cycleTimingDelay,
+            moneyFocus,
+            moneyFocusMinBatches,
+            moneyFocusCycleWindowMultiplier,
+        });
     }
 
     // Produce a summary string containing information about a hack batch for a given target configuration
