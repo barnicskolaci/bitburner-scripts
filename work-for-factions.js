@@ -12,6 +12,12 @@ import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
 import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks, selectCompanyJob } from './company-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
 import { chooseParallelRepTarget, prioritizeCompanyContinuity, parallelWorkCompatible } from './parallel-policy.js';
+import {
+    companyInviteHackRequirement,
+    shouldDeferCompanyFaction as shouldDeferCompanyFactionPolicy,
+    shouldDeferNetburners as shouldDeferNetburnersPolicy,
+    shouldDeferSilhouette as shouldDeferSilhouettePolicy,
+} from './faction-invitation-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -192,21 +198,11 @@ let loopHadPrioritizeInviteSkippedRep = false;
 let lastLoopHadDeferredInvite = false;
 
 function shouldDeferSilhouette(player) {
-    if (player.factions.includes("Silhouette"))
-        return false;
-    if (options['no-company-work'])
-        return true;
-    const maxCompanyStatModifier = Math.max(...companySpecificConfigs.map(c => c.statModifier || 0));
-    const requiredHack = Math.max(...jobs.flatMap(job => job.reqHck).filter(req => req > 0)) + maxCompanyStatModifier;
-    const requiredCha = Math.max(...jobs.flatMap(job => job.reqCha).filter(req => req > 0)) + maxCompanyStatModifier;
-    return player.skills.hacking < requiredHack - silhouetteStatDeferralMargin ||
-        player.skills.charisma < requiredCha - silhouetteStatDeferralMargin;
+    return shouldDeferSilhouettePolicy(player, options['no-company-work'], jobs, companySpecificConfigs, silhouetteStatDeferralMargin);
 }
 
 function shouldDeferNetburners(player) {
-    if (player.factions.includes("Netburners"))
-        return false;
-    return player.skills.hacking < (requiredHackByFaction["Netburners"] || 0);
+    return shouldDeferNetburnersPolicy(player, requiredHackByFaction["Netburners"] || 0);
 }
 
 function deferFactionInvite(ns, factionName, message, cooldownMs = 5 * 60 * 1000) {
@@ -339,19 +335,14 @@ function isCompanyInviteFaction(factionName) {
 }
 
 function getCompanyInviteHackRequirement(factionName) {
-    const itJob = jobs.find(j => j.name == "IT");
-    const companyConfig = companySpecificConfigs.find(c => c.name == factionName);
-    return (itJob?.reqHck?.[0] || 0) + (companyConfig?.statModifier || 0);
+    return companyInviteHackRequirement(factionName, jobs, companySpecificConfigs);
 }
 
 function shouldDeferCompanyFaction(player, factionName) {
     if (!isCompanyInviteFaction(factionName) || player.factions.includes(factionName))
         return false;
-    if (options['no-company-work'])
-        return true;
-    return player.skills.hacking < getCompanyInviteHackRequirement(factionName) ||
-        (usesDaedalusVictoryPriority(currentBitnode) && factionName === "Fulcrum Secret Technologies" &&
-            player.skills.hacking < fulcrumHackReq);
+    return shouldDeferCompanyFactionPolicy(player, factionName, getCompanyInviteHackRequirement(factionName),
+        options['no-company-work'], usesDaedalusVictoryPriority(currentBitnode), fulcrumHackReq);
 }
 
 function canPursueFaction(player, factionName) {
