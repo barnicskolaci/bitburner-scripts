@@ -56,6 +56,38 @@ export interface HackThreadAdjustmentInput {
   snapshotWithAdditionalHackThreads: (additionalHackThreads: number) => HackPerformanceSnapshot;
 }
 
+export interface XpFarmTargetSelectors<T> {
+  hasRootOrCanCrack: (server: T) => boolean;
+  canHack: (server: T) => boolean;
+  shouldHack: (server: T) => boolean;
+  expPerSecond: (server: T) => number;
+}
+
+export function getXpFarmTargetsByExp<T>(
+  servers: readonly T[],
+  selectors: XpFarmTargetSelectors<T>,
+): T[] {
+  return servers.filter((server) => selectors.hasRootOrCanCrack(server) && selectors.canHack(server) && selectors.shouldHack(server))
+    .sort((a, b) => selectors.expPerSecond(b) - selectors.expPerSecond(a));
+}
+
+export function getBestXpFarmTarget<T>(
+  servers: readonly T[],
+  selectors: XpFarmTargetSelectors<T>,
+): T | undefined {
+  return getXpFarmTargetsByExp(servers, selectors)[0];
+}
+
+export function isViableMoneyTarget<T>(
+  server: T,
+  moneyFocus: boolean,
+  maxStealPercentage: number,
+  shouldHack: (server: T) => boolean,
+  percentageStolenPerHackThread: (server: T) => number,
+): boolean {
+  return shouldHack(server) && (!moneyFocus || percentageStolenPerHackThread(server) <= maxStealPercentage);
+}
+
 function isPerformanceSnapshotOvershot(snapshot: HackPerformanceSnapshot): boolean {
   return !snapshot.canBeScheduled || snapshot.maxCompleteCycles < snapshot.optimalPacedCycles;
 }

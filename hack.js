@@ -9,7 +9,11 @@ import {
 } from './helpers.js'
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
-import { buildHackBatchTiming, getHackPerformanceSnapshot, getHackThreadAdjustment } from './hack-schedule-policy.js';
+import {
+    buildHackBatchTiming, getHackPerformanceSnapshot, getHackThreadAdjustment,
+    getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
+    isViableMoneyTarget as isViableMoneyTargetPolicy,
+} from './hack-schedule-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -1751,18 +1755,31 @@ export async function main(ns) {
 
     /** @returns {Server[]} All hackable servers, in order of best Hack Exp to worst */
     function getXPFarmTargetsByExp() {
-        return getAllServers().filter(server => (server.hasRoot() || server.canCrack()) && server.canHack() && server.shouldHack())
-            .sort((a, b) => b.getExpPerSecond() - a.getExpPerSecond());
+        const servers = getAllServers();
+        const selectors = {
+            hasRootOrCanCrack: server => server.hasRoot() || server.canCrack(),
+            canHack: server => server.canHack(),
+            shouldHack: server => server.shouldHack(),
+            expPerSecond: server => server.getExpPerSecond(),
+        };
+        return getXpFarmTargetsByExpPolicy(servers, selectors);
     }
 
     /** @returns {Server} The best server to target for Hack Exp */
     function getBestXPFarmTarget() {
-        return getXPFarmTargetsByExp()[0];
+        const servers = getAllServers();
+        return getBestXpFarmTargetPolicy(servers, {
+            hasRootOrCanCrack: server => server.hasRoot() || server.canCrack(),
+            canHack: server => server.canHack(),
+            shouldHack: server => server.shouldHack(),
+            expPerSecond: server => server.getExpPerSecond(),
+        });
     }
 
     /** A money batch must contain at least one hack thread without violating the configured steal cap. */
     function isViableMoneyTarget(server) {
-        return server.shouldHack() && (!moneyFocus || server.percentageStolenPerHackThread() <= maxStealPercentage);
+        return isViableMoneyTargetPolicy(server, moneyFocus, maxStealPercentage,
+            target => target.shouldHack(), target => target.percentageStolenPerHackThread());
     }
 
     /** Fill genuinely spare money-focus RAM with weaken-only XP without changing target money or security. */

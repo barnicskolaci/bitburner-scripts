@@ -82,3 +82,16 @@ export function getBaselineHackThreadAdjustment(input, snapshotWithHackThreads) 
     }
     return 0.00;
 }
+
+export function getBaselineXpFarmTargets(servers) {
+    return servers.filter(server => (server.hasRoot() || server.canCrack()) && server.canHack() && server.shouldHack())
+        .sort((a, b) => b.getExpPerSecond() - a.getExpPerSecond());
+}
+
+export function getBaselineBestXpFarmTarget(servers) {
+    return getBaselineXpFarmTargets(servers)[0];
+}
+
+export function getBaselineMoneyTargetViability(server, moneyFocus, maxStealPercentage) {
+    return server.shouldHack() && (!moneyFocus || server.percentageStolenPerHackThread() <= maxStealPercentage);
+}

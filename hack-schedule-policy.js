@@ -1,3 +1,13 @@
+export function getXpFarmTargetsByExp(servers, selectors) {
+    return servers.filter((server) => selectors.hasRootOrCanCrack(server) && selectors.canHack(server) && selectors.shouldHack(server))
+        .sort((a, b) => selectors.expPerSecond(b) - selectors.expPerSecond(a));
+}
+export function getBestXpFarmTarget(servers, selectors) {
+    return getXpFarmTargetsByExp(servers, selectors)[0];
+}
+export function isViableMoneyTarget(server, moneyFocus, maxStealPercentage, shouldHack, percentageStolenPerHackThread) {
+    return shouldHack(server) && (!moneyFocus || percentageStolenPerHackThread(server) <= maxStealPercentage);
+}
 function isPerformanceSnapshotOvershot(snapshot) {
     return !snapshot.canBeScheduled || snapshot.maxCompleteCycles < snapshot.optimalPacedCycles;
 }
