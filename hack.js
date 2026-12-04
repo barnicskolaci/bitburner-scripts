@@ -1,26 +1,9 @@
 import { allowSpareXp, recoverSpareCeiling } from './infiltration-reward-policy.js';
 import { writeBenchmark, benchmarkClock } from './benchmark-policy.js';
-import {
-    formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort,
-    hashCode, disableLogs, log, getFilePath, getConfiguration,
-    getNsDataThroughFile_Custom, runCommand_Custom, waitForProcessToComplete_Custom,
-    tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
-    getFnRunViaNsExec, tail, autoRetry, getErrorInfo
-} from './helpers.js'
+import { formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort, hashCode, disableLogs, log, getFilePath, getConfiguration, getNsDataThroughFile_Custom, runCommand_Custom, waitForProcessToComplete_Custom, tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom, getFnRunViaNsExec, tail, autoRetry, getErrorInfo } from './helpers.js';
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
-import {
-    buildHackBatchTiming, getDescendingThreadOrder, getFullStealGrowPlan, getGrowThreadsNeededAfterTheft,
-    getHackPerformanceSnapshot, getHackThreadAdjustment, getHackThreadsNeeded,
-    getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
-    getWeakenThreadsNeededAfterGrowth, getWeakenThreadsNeededAfterTheft,
-    isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads,
-} from './hack-schedule-policy.js';
-
-// Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
-// Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
-
-// These parameters are meant to let you tweak the script's behaviour from the command line (without altering source code)
+import { buildHackBatchTiming, getDescendingThreadOrder, getFullStealGrowPlan, getGrowThreadsNeededAfterTheft, getHackPerformanceSnapshot, getHackThreadAdjustment, getHackThreadsNeeded, getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy, getWeakenThreadsNeededAfterGrowth, getWeakenThreadsNeededAfterTheft, isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads, } from './hack-schedule-policy.js';
 let options;
 const argsSchema = [
     // Behaviour-changing flags
@@ -36,10 +19,8 @@ const argsSchema = [
     ['money-focus-spare-xp-utilization', 0.90], // Fill otherwise-idle RAM with harmless weaken XP after all money pipelines are healthy.
     ['disable-stock-influence', false],
     ['preserve-hacknet-servers', false], // Keep Hacknet server RAM unused to preserve hash production, even in --money-focus.
-
     ['reserved-ram', 32], // Keep this much home RAM free when scheduling hack/grow/weaken cycles on home.
     ['double-reserve-threshold', 512], // in GB of RAM. Double our home RAM reserve once there is this much home max RAM.
-
     // Batch script fine-tuning flags
     ['initial-max-targets', undefined], // Initial number of servers to target / prep (default is 2 + 1 for every 500 TB of RAM on the network)
     ['cycle-timing-delay', 4000], // (ms) Length of a hack cycle. The smaller this is, the more batches (HWGW) we can schedule before the first cycle fires, but the greater the chance of a misfire
@@ -51,12 +32,9 @@ const argsSchema = [
     ['money-focus-max-batches', 1200], // Higher default --max-batches for --money-focus when RAM is abundant and --max-batches was not explicitly set.
     ['max-steal-percentage', 0.75], // Don't steal more than this in case something goes wrong with timing or scheduling, it's hard to recover frome
     ['money-focus-max-steal-percentage', 0.98], // Higher default steal cap for --money-focus when --max-steal-percentage was not explicitly set.
-
     ['looping-mode', false], // Set to true to attempt to schedule perpetually-looping tasks.
-
     // Special-situation flags
     ['i', false], // Farm intelligence with manual hack.
-
     // Debugging flags
     ['silent-misfires', false], // Instruct remote scripts not to alert when they misfire
     ['no-tail-windows', false], // Set to true to prevent the default behaviour of opening a tail window for certain launched scripts. (Doesn't affect scripts that open their own tail windows)
@@ -64,15 +42,111 @@ const argsSchema = [
     ['verbose', false], // Detailed logs about batch scheduling / tuning
     ['run-once', false], // Good for debugging, run the main targeting loop once then stop, with some extra logs
 ];
-
-export function autocomplete(data, args) {
+export function autocomplete(data, _args) {
     data.flags(argsSchema);
     return [];
 }
-
 // script entry point
 /** @param {NS} ns **/
 export async function main(ns) {
+    const isObjectRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const hasNumericValues = (value) => isObjectRecord(value) && Object.values(value).every(entry => typeof entry === 'number' && Number.isFinite(entry));
+    const hasNumericKeys = (value, keys) => isObjectRecord(value) && keys.every(key => typeof value[key] === 'number' && Number.isFinite(value[key]));
+    const isPlayerSnapshot = (value) => {
+        if (!isObjectRecord(value) || !isObjectRecord(value['hp']) ||
+            !hasNumericKeys(value['hp'], ['current', 'max']) ||
+            !hasNumericValues(value['skills']) || !hasNumericKeys(value['skills'], ['hacking', 'strength', 'defense', 'dexterity', 'agility', 'charisma', 'intelligence']) ||
+            !hasNumericValues(value['exp']) || !hasNumericKeys(value['exp'], ['hacking', 'strength', 'defense', 'dexterity', 'agility', 'charisma', 'intelligence']) ||
+            !hasNumericValues(value['mults']) || !hasNumericKeys(value['mults'], ['hacking', 'hacking_grow', 'hacking_money']) ||
+            typeof value['city'] !== 'string' || typeof value['location'] !== 'string' ||
+            typeof value['money'] !== 'number' || typeof value['numPeopleKilled'] !== 'number' ||
+            typeof value['entropy'] !== 'number' || typeof value['totalPlaytime'] !== 'number' || typeof value['karma'] !== 'number' ||
+            !isObjectRecord(value['jobs']) || !Object.values(value['jobs']).every(job => typeof job === 'string') ||
+            !Array.isArray(value['factions']) || !value['factions'].every(faction => typeof faction === 'string'))
+            return false;
+        return true;
+    };
+    const parsePlayerSnapshot = (value) => {
+        if (!isPlayerSnapshot(value))
+            throw new Error('The dynamic player snapshot has an invalid shape.');
+        return value;
+    };
+    const parseResetSnapshot = (value) => {
+        if (!isObjectRecord(value) || typeof value['currentNode'] !== 'number' || typeof value['lastAugReset'] !== 'number' ||
+            (value['lastNodeReset'] !== undefined && typeof value['lastNodeReset'] !== 'number'))
+            throw new Error('The dynamic reset snapshot has an invalid shape.');
+        return {
+            currentNode: value['currentNode'],
+            lastAugReset: value['lastAugReset'],
+            ...(typeof value['lastNodeReset'] === 'number' ? { lastNodeReset: value['lastNodeReset'] } : {}),
+        };
+    };
+    const parseBooleanArray = (value) => {
+        if (!Array.isArray(value) || !value.every(entry => typeof entry === 'boolean'))
+            throw new Error('The dynamic file-existence snapshot has an invalid shape.');
+        return value;
+    };
+    const parseBoolean = (value) => {
+        if (typeof value !== 'boolean')
+            throw new Error('The dynamic boolean result has an invalid shape.');
+        return value;
+    };
+    const parseFiniteNumber = (value) => {
+        if (typeof value !== 'number' || !Number.isFinite(value))
+            throw new Error('The dynamic numeric result has an invalid shape.');
+        return value;
+    };
+    const isServerSnapshot = (value) => {
+        if (!isObjectRecord(value) || typeof value['hostname'] !== 'string' || typeof value['ip'] !== 'string' ||
+            typeof value['sshPortOpen'] !== 'boolean' || typeof value['ftpPortOpen'] !== 'boolean' ||
+            typeof value['smtpPortOpen'] !== 'boolean' || typeof value['httpPortOpen'] !== 'boolean' ||
+            typeof value['sqlPortOpen'] !== 'boolean' || typeof value['hasAdminRights'] !== 'boolean' ||
+            typeof value['cpuCores'] !== 'number' || typeof value['isConnectedTo'] !== 'boolean' ||
+            typeof value['ramUsed'] !== 'number' || typeof value['maxRam'] !== 'number' ||
+            typeof value['organizationName'] !== 'string' || typeof value['purchasedByPlayer'] !== 'boolean')
+            return false;
+        const optionalNumbers = ['baseDifficulty', 'hackDifficulty', 'minDifficulty', 'moneyAvailable', 'moneyMax',
+            'numOpenPortsRequired', 'openPortCount', 'requiredHackingSkill', 'serverGrowth'];
+        return optionalNumbers.every(key => value[key] === undefined || typeof value[key] === 'number');
+    };
+    const parseServerSnapshot = (value) => {
+        if (!isServerSnapshot(value))
+            throw new Error('The dynamic server snapshot has an invalid shape.');
+        return value;
+    };
+    const parseServerProfitInfo = (value) => {
+        if (!Array.isArray(value))
+            throw new Error('The analyze-hack result must be an array.');
+        const entries = value.map(entry => {
+            if (!isObjectRecord(entry) || typeof entry['hostname'] !== 'string' ||
+                typeof entry['gainRate'] !== 'number' || !Number.isFinite(entry['gainRate']) ||
+                typeof entry['expRate'] !== 'number' || !Number.isFinite(entry['expRate']))
+                throw new Error('The analyze-hack result contains an invalid server record.');
+            return [entry['hostname'], { gainRate: entry['gainRate'], expRate: entry['expRate'] }];
+        });
+        return Object.fromEntries(entries);
+    };
+    const parseString = (value) => {
+        if (typeof value !== 'string')
+            throw new Error('The dynamic string result has an invalid shape.');
+        return value;
+    };
+    const parseStringArray = (value) => {
+        if (!Array.isArray(value) || value.some(entry => typeof entry !== 'string'))
+            throw new Error('The dynamic string-array result has an invalid shape.');
+        return value;
+    };
+    const parseNumberRecord = (value) => {
+        if (!isObjectRecord(value))
+            throw new Error('The dynamic numeric map has an invalid shape.');
+        const result = {};
+        for (const [key, entry] of Object.entries(value)) {
+            if (typeof entry !== 'number' || !Number.isFinite(entry))
+                throw new Error('The dynamic numeric map has an invalid shape.');
+            result[key] = entry;
+        }
+        return result;
+    };
     // --- CONSTANTS ---
     // track how costly (in security) a growth/hacking thread is.
     const growthThreadHardening = 0.004;
@@ -85,10 +159,9 @@ export async function main(ns) {
     const maxGrowthRate = 1.0035;
     // The name given to purchased servers (should match what's in host-manager.js)
     const purchasedServersName = "daemon";
-    const isHacknetHostName = serverName => serverName.startsWith('hacknet-server-') || serverName.startsWith('hacknet-node-');
+    const isHacknetHostName = (serverName) => serverName.startsWith('hacknet-server-') || serverName.startsWith('hacknet-node-');
     // The name of the server to try running scripts on if home RAM is <= 16GB (early BN1)
     const backupServerName = 'harakiri-sushi'; // Somewhat arbitrarily chosen. It's one of several servers with 16GB which requires no open ports to crack.
-
     // The maximum current total RAM utilization before we stop attempting to schedule work for the next less profitable server. Can be used to reserve capacity.
     const maxUtilization = 0.95;
     const lowUtilizationThreshold = 0.80; // The counterpart - low utilization, which leads us to ramp up targets
@@ -96,12 +169,10 @@ export async function main(ns) {
     const maxUtilizationPreppingAboveHackLevel = 0.75;
     // Maximum number of milliseconds the main targeting loop should run before we take a break until the next loop
     const defaultMaxLoopTime = 1000; //ms
-
     // --- VARS ---
     // DISCLAIMER: Take any values you see assigned here with a grain of salt. Due to oddities in how Bitburner runs scripts,
     // global state can be shared between multiple instances of the same script. As such, many of these values must
     // be reset in the main method of this script (and if they aren't it's likely to manifest as a bug.)
-
     let loopInterval = 1000; //ms
     // the number of milliseconds to delay the grow execution after theft to ensure it doesn't trigger too early and have no effect.
     // For timing reasons the delay between each step should be *close* 1/4th of this number, but there is some imprecision
@@ -113,9 +184,10 @@ export async function main(ns) {
     let moneyFocusMinBatches = 1;
     let moneyFocusInitialBatches = 1;
     let moneyFocusMaxTopUpBatchesPerTarget = 1;
-    let stockPositions=[],homeCoreCount=1;
-    let stockBoosts=new Map(),stockDirections=new Map();
-    let influenceScheduled={grow:0,hack:0,byTarget:{}},homeWeakThreadsSaved=0;
+    let stockPositions = [], homeCoreCount = 1;
+    let stockBoosts = new Map(), stockDirections = new Map();
+    let influenceScheduled = { grow: 0, hack: 0, byTarget: {} };
+    let homeWeakThreadsSaved = 0;
     let moneyFocusSpareXpUtilization = 0;
     let moneyFocusSpareXpEffectiveUtilization = 0;
     let moneyFocusSpareXpSafeCeiling = 0;
@@ -123,15 +195,13 @@ export async function main(ns) {
     let maxPreppingAtMaxTargets = 3; // The max servers we can prep when we're at our current max targets and have spare RAM
     // Allows some home ram to be reserved for ad-hoc terminal script running and when home is explicitly set as the "preferred server" for starting a helper
     let homeReservedRam = 0; // (Set in command line args)
-
-    let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
-    let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
-    let homeServer = (/**@returns{Server}*/() => [])(); // Quick access to the home server object.
+    let allHostNames = []; // simple name array of servers that have been discovered
+    let _allServers = []; // Array of Server objects - our internal model of servers for hacking
+    let homeServer = null; // Quick access to the home server object.
     // Lists of tools (external scripts) run
-    let hackTools;
+    let hackTools = [];
     // Helper dict for remembering the names and costs of the scripts we use the most
-    let toolsByShortName = (/**@returns{{[id: string]: Tool;}}*/() => undefined)(); // Dictionary of tools keyed by tool short name
-
+    let toolsByShortName = {}; // Dictionary of tools keyed by tool short name
     // Command line Flags
     let hackOnly = false; // --hack-only command line arg - don't grow or shrink, just hack (a.k.a. scrapping mode)
     let xpOnly = false; // --xp-only command line arg - focus on a strategy that produces the most hack EXP rather than money
@@ -142,48 +212,51 @@ export async function main(ns) {
     let runOnce = false; // --run-once command line arg - Good for debugging, run the main targeting loop once then stop
     let loopingMode = false;
     let recoveryThreadPadding = 1; // How many multiples to increase the weaken/grow threads to recovery from misfires automatically (useful when RAM is abundant and timings are tight)
-
     let daemonHost = null; // the name of the host of this daemon, so we don't have to call the function more than once.
     let hasFormulas = true;
-    let currentTerminalServer = ""; // Periodically updated when intelligence farming, the current connected terminal server.
-    let dictSourceFiles = (/**@returns{{[bitNode: number]: number;}}*/() => undefined)(); // Available source files
-    let bitNodeMults = (/**@returns{BitNodeMultipliers}*/() => undefined)();
+    let currentTerminalServer = null; // Periodically updated when intelligence farming, the current connected terminal server.
+    let dictSourceFiles = {};
+    let bitNodeMults;
     let benchmarkResetInfo = null;
     let bitNodeN = 1; // The bitnode we're in
-    let _cachedPlayerInfo = (/**@returns{Player}*/() => undefined)(); // stores multipliers for player abilities and other player info
-
+    let _cachedPlayerInfo; // stores multipliers for player abilities and other player info
     // Property to avoid log churn if our status hasn't changed since the last loop
     let lastUpdate = "";
     let lastUpdateTime = Date.now();
     let lowUtilizationIterations = 0;
     let highUtilizationIterations = 0;
     let allTargetsPrepped = false;
-
     /** Ram-dodge getting updated player info.
      * @param {NS} ns
      * @returns {Promise<Player>} */
     async function getPlayerInfo(ns) {
         // return _cachedPlayerInfo = ns.getPlayer();
-        return _cachedPlayerInfo = await getNsDataThroughFile(ns, `ns.getPlayer()`);
+        return _cachedPlayerInfo = await getNsDataThroughFile(ns, `ns.getPlayer()`, null, null, null, null, null, null, parsePlayerSnapshot);
     }
-
-    function playerHackSkill() { return _cachedPlayerInfo.skills.hacking; }
-
-    function getPlayerHackingGrowMulti() { return _cachedPlayerInfo.mults.hacking_grow; };
-
+    function playerHackSkill() {
+        if (!_cachedPlayerInfo)
+            throw new Error('Player data is not available before scheduler startup.');
+        return _cachedPlayerInfo.skills.hacking;
+    }
+    function getPlayerHackingGrowMulti() {
+        if (!_cachedPlayerInfo)
+            throw new Error('Player data is not available before scheduler startup.');
+        return _cachedPlayerInfo.mults.hacking_grow;
+    }
+    ;
     /** @param {NS} ns
      * @returns {Promise<{ type: "COMPANY"|"FACTION"|"CLASS"|"CRIME", cyclesWorked: number, crimeType: string, classType: string, location: string, companyName: string, factionName: string, factionWorkType: string }>} */
     async function getCurrentWorkInfo(ns) {
-        return (await getNsDataThroughFile(ns, 'ns.singularity.getCurrentWork()')) ?? {};
+        const value = await getNsDataThroughFile(ns, 'ns.singularity.getCurrentWork()');
+        return value !== null && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : {};
     }
-
     /** Helper to check if a file exists.
      * A helper is used so that we have the option of exploring alternative implementations that cost less/no RAM.
      * @param {NS} ns
      * @returns {Promise<boolean>} */
     async function doesFileExist(ns, fileName, hostname = undefined) {
         // Fast (and free) - for local files, try to read the file and ensure it's not empty
-        hostname ??= daemonHost;
+        hostname ??= daemonHost ?? 'home';
         if (hostname === daemonHost && !fileName.endsWith('.exe'))
             return ns.read(fileName) != '';
         // return ns.fileExists(fileName, hostname);
@@ -193,18 +266,15 @@ export async function main(ns) {
             return await filesExist(ns, [fileName], hostname);
         return await targetServer.hasFile(fileName);
     }
-
     /** Helper to check which of a set of files exist on a remote server in a single batch ram-dodging request
      * @param {NS} ns
      * @param {string[]} fileNames
      * @returns {Promise<boolean[]>} */
     async function filesExist(ns, fileNames, hostname = undefined) {
-        return await getNsDataThroughFile(ns, `ns.args.slice(1).map(f => ns.fileExists(f, ns.args[0]))`,
-            '/Temp/files-exist.txt', [hostname ?? daemonHost, ...fileNames])
+        return await getNsDataThroughFile(ns, `ns.args.slice(1).map(f => ns.fileExists(f, ns.args[0]))`, '/Temp/files-exist.txt', [hostname ?? daemonHost ?? 'home', ...fileNames], null, null, null, null, parseBooleanArray);
     }
-
-    let psCache = (/**@returns{{[serverName: string]: ProcessInfo[];}}*/() => ({}))();
-    let nextMoneyFocusBatchStart = (/**@returns{{[serverName: string]: number;}}*/() => ({}))();
+    let psCache = {};
+    let nextMoneyFocusBatchStart = {};
     let nextMoneyFocusSpareXpEnd = 0;
     let moneyFocusSpareXpWorkersMayExist = true; // Also detect workers left behind by a previous hack.js instance.
     let moneyFocusSpareXpResumeAfter = 0;
@@ -217,7 +287,7 @@ export async function main(ns) {
      * @param {string} serverName
      * @returns {ProcessInfo[]} All processes running on this server. */
     function processList(ns, serverName, canUseCache = true) {
-        let psResult = null;
+        let psResult;
         if (canUseCache)
             psResult = psCache[serverName];
         // Note: We experimented with ram-dodging `ps`, but there's so much data involed that serializing/deserializing generates a lot of latency
@@ -225,33 +295,33 @@ export async function main(ns) {
         psResult ??= psCache[serverName] = ns.ps(serverName);
         return psResult;
     }
-
     /** Get the players own money
      * @param {NS} ns
      * @returns {number} */
     function getPlayerMoney(ns) {
         return ns.getServerMoneyAvailable("home");
     }
-
     /** @param {NS} ns **/
     async function startup(ns) {
         daemonHost = "home"; // ns.getHostname(); // get the name of this node (realistically, will always be home)
         const runOptions = getConfiguration(ns, argsSchema);
-        if (!runOptions) return;
-
+        if (!runOptions)
+            return;
         // Ensure no other copies of this script are running (they share memory)
         const scriptName = ns.getScriptName();
-        const competingDaemons = processList(ns, daemonHost, false /* Important! Don't use the (global shared) cache. */)
+        const competingDaemons = processList(ns, daemonHost ?? 'home', false /* Important! Don't use the (global shared) cache. */)
             .filter(s => s.filename == scriptName && s.pid != ns.pid);
         if (competingDaemons.length > 0) { // We expect only 1, due to this logic, but just in case, generalize the code below to support multiple.
+            const firstCompetingDaemon = competingDaemons[0];
+            if (!firstCompetingDaemon)
+                return;
             const daemonPids = competingDaemons.map(p => p.pid);
             log(ns, `Info: Killing another '${scriptName}' instance running on home (pid: ${daemonPids} args: ` +
-                `[${competingDaemons[0].args.join(", ")}]) with new args ([${ns.args.join(", ")}])...`, true)
+                `[${firstCompetingDaemon.args.join(", ")}]) with new args ([${ns.args.join(", ")}])...`, true);
             const killPid = await killProcessIds(ns, daemonPids);
             await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), killPid);
             await ns.sleep(loopInterval); // The game can be slow to kill scripts, give it an extra bit of time.
         }
-
         disableLogs(ns, ['getServerMaxRam', 'getServerUsedRam', 'getServerMoneyAvailable', 'getServerGrowth', 'getServerSecurityLevel', 'exec', 'scan', 'sleep']);
         // Reset global vars on startup since they persist in memory in certain situations (such as on Augmentation)
         // TODO: Can probably get rid of all of this now that the entire script is wrapped in the main function.
@@ -268,23 +338,22 @@ export async function main(ns) {
         lastObservedHackingIncomeTime = 0;
         // XpMode Related Caches
         singleServerLimit = 0, lastCycleTotalRam = 0; // Cache of total ram on the server to check whether we should attempt to lift the above restriction.
-        targetsByExp = [], jobHostMappings = {}, farmXpReentryLock = [], nextXpCycleEnd = [];
+        targetsByExp = [], jobHostMappings = {}, farmXpReentryLock = {}, nextXpCycleEnd = {};
         loopsHackThreadsByServer = {}, loopsByServer_Grow = {}, loopsByServer_Weaken = {};
         // Get information about the player's current stats (also populates a cache)
         const playerInfo = await getPlayerInfo(ns);
-
         // Try to get "resetInfo", with a fallback for a failed dynamic call (i.e. low-ram conditions)
         let resetInfo;
         try {
-            resetInfo = await getNsDataThroughFile(ns, `ns.getResetInfo()`);
-        } catch {
+            resetInfo = await getNsDataThroughFile(ns, `ns.getResetInfo()`, null, null, null, null, null, null, parseResetSnapshot);
+        }
+        catch {
             resetInfo = { currentNode: 1, lastAugReset: Date.now() };
         }
         benchmarkResetInfo = resetInfo;
         bitNodeN = resetInfo.currentNode;
         dictSourceFiles = await getActiveSourceFiles_Custom(ns, getNsDataThroughFile);
         log(ns, "The following source files are active: " + JSON.stringify(dictSourceFiles));
-
         // Process configuration
         options = runOptions;
         hackOnly = options['hack-only'];
@@ -319,12 +388,13 @@ export async function main(ns) {
         const maxStealPercentageExplicit = ns.args.some(arg => arg === '--max-steal-percentage');
         maxStealPercentage = moneyFocus && !maxStealPercentageExplicit && options['max-steal-percentage'] === 0.75 ?
             Math.min(0.98, Math.max(0.01, options['money-focus-max-steal-percentage'])) : options['max-steal-percentage'];
-        homeReservedRam = options['reserved-ram']
+        homeReservedRam = options['reserved-ram'];
         maxTargets = options['initial-max-targets'] ?? 0;
-
         // Log which flags are active
-        if (hackOnly) log(ns, '--hack-only - Hack-Only mode activated!');
-        if (moneyFocus) log(ns, '--money-focus - Money-focused hacking mode activated; startup study/XP helpers are disabled.');
+        if (hackOnly)
+            log(ns, '--hack-only - Hack-Only mode activated!');
+        if (moneyFocus)
+            log(ns, '--money-focus - Money-focused hacking mode activated; startup study/XP helpers are disabled.');
         if (moneyFocus && maxLoopTime !== defaultMaxLoopTime)
             log(ns, `INFO: money-focus loop scheduling budget is ${maxLoopTime}ms (override with --money-focus-max-loop-time).`);
         if (moneyFocus)
@@ -353,14 +423,18 @@ export async function main(ns) {
             log(ns, `INFO: money-focus max batches is ${maxBatches} (override with --money-focus-max-batches or an explicit --max-batches).`);
         if (moneyFocus && !maxStealPercentageExplicit && options['max-steal-percentage'] === 0.75)
             log(ns, `INFO: money-focus max steal is ${formatNumber(maxStealPercentage * 100)}% (override with --money-focus-max-steal-percentage or an explicit --max-steal-percentage).`);
-        if (xpOnly) log(ns, '--xp-only - Hack XP Grinding mode activated!');
-        if (verbose) log(ns, '--verbose - Verbose logging activated!');
-        if (runOnce) log(ns, '--run-once - Run-once mode activated!');
+        if (xpOnly)
+            log(ns, '--xp-only - Hack XP Grinding mode activated!');
+        if (verbose)
+            log(ns, '--verbose - Verbose logging activated!');
+        if (runOnce)
+            log(ns, '--run-once - Run-once mode activated!');
         if (loopingMode) {
             log(ns, '--looping-mode - scheduled remote tasks will loop themselves');
             // cycleTimingDelay = 0;
             // queueDelay = 0;
-            if (recoveryThreadPadding == 1) recoveryThreadPadding = 10; // Default if not specified (TODO: Improve timings so we don't need so much padding)
+            if (recoveryThreadPadding == 1)
+                recoveryThreadPadding = 10; // Default if not specified (TODO: Improve timings so we don't need so much padding)
         }
         // Remote hacking tools may open tails unless disabled.
         const openTailWindows = !options['no-tail-windows'];
@@ -368,48 +442,39 @@ export async function main(ns) {
             log(ns, 'Opening the hack.js coordinator tail window (run with --no-tail-windows to disable)');
             tail(ns);
         }
-
         await establishMultipliers(ns); // figure out the various bitNode and player multipliers
-
         // Helper to determine whether we meet a given home RAM requirement.
-        const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
+        const reqRam = (ram) => homeServer !== null && homeServer.totalRam(/*ignoreReservedRam:*/ true) >= ram;
         // HACK TOOLS (run with many threads)
-        hackTools = [
+        const hackToolConfigs = [
             { name: "/Remote/weak-target.js", shortName: "weak", threadSpreadingAllowed: true },
             { name: "/Remote/grow-target.js", shortName: "grow" }, // Don't want to split because of security hardening after each fire, reducing success chance of next chunk. Also, a minor reduction in gains due to loss of thread count in base money added before exponential growth.
             { name: "/Remote/hack-target.js", shortName: "hack" }, // Don't want to split because of security hardening, as above.
             { name: "/Remote/manualhack-target.js", shortName: "manualhack" },
         ];
-        hackTools.forEach(tool => tool.ignoreReservedRam = false);
-
-        await buildToolkit(ns, hackTools); // build hacking/prep toolkit
+        hackToolConfigs.forEach(tool => tool.ignoreReservedRam = false);
+        hackTools = await buildToolkit(ns, hackToolConfigs); // build hacking/prep toolkit
         await buildServerList(ns, false); // create the exhaustive server list
         await syncHackToolsToWorkerHosts(ns);
         await killExistingBatchWorkers(ns, 'startup');
-
         // If we ascended less than 10 minutes ago, start with some study and/or XP cycles to quickly restore hack XP
         const timeSinceLastAug = Date.now() - resetInfo.lastAugReset;
         const shouldKickstartHackXp = !moneyFocus && (playerHackSkill() < 500 && timeSinceLastAug < 600000 && reqRam(16)); // RamReq ensures we don't attempt this in BN1.1
-
         // Immediately crack all servers we can to maximize RAM available on the first loop
         for (const server of getAllServers())
             if (!server.hasRoot() && server.canCrack())
                 await doRoot(ns, server);
-
         if (shouldKickstartHackXp) {
             await kickstartHackXp(ns);
         }
-
         // Default the initial maximum number of targets of none was specified.
         if (maxTargets == 0) {
             const networkStats = getNetworkStats();
             maxTargets = 2 + Math.round(networkStats.totalMaxRam / (500 * 1024));
             log(ns, `Defaulting --initial-max-targets to ${maxTargets} since total ram available is ${formatRam(networkStats.totalMaxRam)}`);
         }
-
         await doTargetingLoop(ns);
     }
-
     /** @param {NS} ns
      * Gain a hack XP early after a new Augmentation by studying a bit, then doing a bit of XP grinding */
     async function kickstartHackXp(ns) {
@@ -422,8 +487,8 @@ export async function main(ns) {
                 try {
                     const studyTime = options['initial-study-time'];
                     log(ns, `INFO: Studying for ${studyTime} seconds to kickstart hack XP and speed up initial cycle times. (set --initial-study-time 0 to disable this step.)`);
-                    const money = getPlayerMoney(ns)
-                    const { CityName, LocationName, UniversityClassType } = ns.enums
+                    const money = getPlayerMoney(ns);
+                    const { CityName, LocationName, UniversityClassType } = ns.enums;
                     if (money >= 200000) { // If we can afford to travel, we're probably far enough along that it's worthwhile going to Volhaven where ZB university is.
                         log(ns, `INFO: Travelling to Volhaven for best study XP gain rate.`);
                         await getNsDataThroughFile(ns, `ns.singularity.travelToCity(ns.args[0])`, null, [CityName.Volhaven]);
@@ -437,13 +502,16 @@ export async function main(ns) {
                     else {
                         const course = playerInfo.city == CityName.Sector12 ? UniversityClassType.computerScience : UniversityClassType.algorithms; // Assume if we are still in Sector-12 we are poor and should only take the free course
                         log(ns, `INFO: Studying "${course}" at "${university}" because we are in city "${playerInfo.city}".`);
-                        startedStudying = await getNsDataThroughFile(ns, `ns.singularity.universityCourse(ns.args[0], ns.args[1], ns.args[2])`, null, [university, course, false]);
+                        startedStudying = await getNsDataThroughFile(ns, `ns.singularity.universityCourse(ns.args[0], ns.args[1], ns.args[2])`, null, [university, course, false], null, null, null, null, parseBoolean);
                         if (startedStudying)
                             await ns.sleep(studyTime * 1000); // Wait for studies to affect Hack XP. This will often greatly reduce time-to-hack/grow/weaken, and avoid a slow first cycle
                         else
                             log(ns, `WARNING: Failed to study to kickstart hack XP: ns.singularity.universityCourse("${university}", "${course}", false) returned "false".`, false, 'warning');
                     }
-                } catch (err) { log(ns, `WARNING: Caught error while trying to study to kickstart hack XP: ${getErrorInfo(err)}`, false, 'warning'); }
+                }
+                catch (err) {
+                    log(ns, `WARNING: Caught error while trying to study to kickstart hack XP: ${getErrorInfo(err)}`, false, 'warning');
+                }
             }
             // Immediately attempt to root initially-accessible targets before attempting any XP cycles
             for (const server of getAllServers().filter(s => !s.hasRoot() && s.canCrack()))
@@ -454,28 +522,38 @@ export async function main(ns) {
                 const maxXpTime = options['initial-hack-xp-time'];
                 const start = Date.now();
                 const xpTarget = getBestXPFarmTarget();
+                if (!xpTarget)
+                    throw new Error('No XP farming target is available.');
                 const minCycleTime = xpTarget.timeToWeaken();
-                if (minCycleTime > maxXpTime * 1000)
-                    return log(ns, `INFO: Skipping XP cycle because the best target (${xpTarget.name}) time to weaken (${formatDuration(minCycleTime)})` +
+                if (minCycleTime > maxXpTime * 1000) {
+                    log(ns, `INFO: Skipping XP cycle because the best target (${xpTarget.name}) time to weaken (${formatDuration(minCycleTime)})` +
                         ` is greater than the configured --initial-hack-xp-time of ${maxXpTime} seconds.`);
+                    return;
+                }
                 log(ns, `INFO: Running Hack XP-focused cycles for ${maxXpTime} seconds to further boost hack XP and speed up main hack cycle times. (set --initial-hack-xp-time 0 to disable this step.)`);
                 while (maxXpCycles-- > 0 && Date.now() - start < maxXpTime * 1000) {
                     let cycleTime = await farmHackXp(ns, 1, verbose, 1);
                     if (cycleTime)
-                        await ns.sleep(cycleTime);
-                    else
-                        return log(ns, 'WARNING: Failed to schedule an XP cycle', false, 'warning');
+                        await ns.sleep(typeof cycleTime === 'number' ? cycleTime : Number(cycleTime));
+                    else {
+                        log(ns, 'WARNING: Failed to schedule an XP cycle', false, 'warning');
+                        return;
+                    }
+                    if (typeof cycleTime !== 'number')
+                        throw new TypeError('cycleTime.toFixed is not a function');
                     log(ns, `INFO: Hacked ${xpTarget.name} for ${cycleTime.toFixed(1)}ms, (${Date.now() - start}ms total) of ${maxXpTime * 1000}ms`);
                 }
             }
-        } catch {
+        }
+        catch {
             log(ns, 'WARNING: Encountered an error while trying to kickstart hack XP (low RAM issues perhaps?)', false, 'warning');
-        } finally {
+        }
+        finally {
             // Ensure we stop studying in case no other running scripts steal focus.
-            if (startedStudying) await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
+            if (startedStudying)
+                await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
         }
     }
-
     /** Check running status of scripts on servers
      * @param {NS} ns
      * @param {string} scriptName
@@ -484,14 +562,13 @@ export async function main(ns) {
         for (const server of getAllServers()) {
             const psList = processList(ns, server.name, canUseCache);
             const matches = psList.filter(p => p.filename == scriptName);
-            if (matches.length >= 1)
-                return [server.name, matches[0].pid];
+            const firstMatch = matches[0];
+            if (firstMatch)
+                return [server.name, firstMatch.pid];
         }
         return [null, null];
     }
-
-    const scriptBaseName = script => String(script || "").split('/').pop();
-
+    const scriptBaseName = (script) => String(script || "").split('/').pop() ?? '';
     /** Wrapper for ns.exec which automatically retries if there is a failure.
      * @param {NS} ns
      * @param {string} script - Filename of script to execute.
@@ -503,6 +580,8 @@ export async function main(ns) {
     async function exec(ns, script, hostname = null, numThreadsOrOptions = null, ...args) {
         // Defaults
         hostname ??= daemonHost;
+        if (hostname === null)
+            throw new Error('The hacking scheduler has not selected an execution host yet.');
         numThreadsOrOptions ??= { threads: 1, temporary: true };
         let fnRunScript = () => ns.exec(script, hostname, numThreadsOrOptions, ...args);
         // Wrap the script execution in an auto-retry if it fails to start
@@ -515,71 +594,77 @@ export async function main(ns) {
             p = fnRunScript();
             return p;
         }, p => {
-            if (p == 0) log(ns, `WARNING: pid = ${p} after trying to exec ${script} on ${hostname}. Trying again...`, false, "warning");
+            if (p == 0)
+                log(ns, `WARNING: pid = ${p} after trying to exec ${script} on ${hostname}. Trying again...`, false, "warning");
             return p !== 0;
-        }, () => new Error(`Failed to exec ${script} on ${hostname}. ` +
-            `This is likely due to having insufficient RAM.\nArgs were: [${args}]`),
-            undefined, undefined, undefined, verbose, verbose);
+        }, () => `Failed to exec ${script} on ${hostname}. ` +
+            `This is likely due to having insufficient RAM.\nArgs were: [${args}]`, undefined, undefined, undefined, verbose, verbose);
         return pid; // Caller is responsible for handling errors if final pid returned is 0 (indicating failure)
     }
-
     /** @param {NS} ns
      * @param {Server} server
      * Execute an external script that roots a server, and wait for it to complete. **/
     async function doRoot(ns, server) {
-        if (verbose) log(ns, `Rooting Server ${server.name}`);
-        if (ns.getServerMaxRam(daemonHost) <= 8) {
+        if (verbose)
+            log(ns, `Rooting Server ${server.name}`);
+        const host = daemonHost ?? 'home';
+        if (ns.getServerMaxRam(host) <= 8) {
             if (verbose)
                 log(ns, `INFO: Deferring root of ${server.name}; 8GB home is reserved for the hack runner.`);
             return false;
         }
         const scriptName = getFilePath('/Tasks/crack-host.js');
-        const scriptRam = ns.getScriptRam(scriptName, daemonHost);
-        const freeHomeRam = ns.getServerMaxRam(daemonHost) - ns.getServerUsedRam(daemonHost);
+        const scriptRam = ns.getScriptRam(scriptName, host);
+        const freeHomeRam = ns.getServerMaxRam(host) - ns.getServerUsedRam(host);
         if (freeHomeRam < scriptRam) {
             if (verbose)
                 log(ns, `INFO: Deferring root of ${server.name}; ${scriptName} needs ${formatRam(scriptRam)}, ` +
                     `free home RAM is ${formatRam(freeHomeRam)}.`);
             return false;
         }
-        const pid = await exec(ns, scriptName, daemonHost, { temporary: true }, server.name);
-        if (!pid) return false;
+        const pid = await exec(ns, scriptName, host, { temporary: true }, server.name);
+        if (!pid)
+            return false;
         await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), pid);
         server.resetCaches(); // If rooted status was cached, we must now reset it
         return server.hasRoot();
     }
-
     // Main targeting loop
     /** @param {NS} ns **/
     async function doTargetingLoop(ns) {
-        if (verbose) log(ns, "doTargetingLoop");
+        if (verbose)
+            log(ns, "doTargetingLoop");
         let loops = -1;
         //let isHelperListLaunched = false; // Uncomment this and related code to keep trying to start helpers
         do {
             loops++;
-            if (loops > 0) await ns.sleep(loopInterval);
+            if (loops > 0)
+                await ns.sleep(loopInterval);
             try {
                 let start = Date.now();
                 psCache = {}; // Clear the cache of the process list we update once per loop
                 await buildServerList(ns, true); // Check if any new servers have been purchased by the external host_manager process
                 await updateCachedServerData(ns); // Update server data that only needs to be refreshed once per loop
                 await updatePortCrackers(ns); // Check if any new port crackers have been purchased
-                await getPlayerInfo(ns); // Force an update of _cachedPlayerInfo               
+                await getPlayerInfo(ns); // Force an update of _cachedPlayerInfo
                 // For early players, change behaviour slightly
+                if (homeServer === null)
+                    throw new Error('Home server data is not available after server discovery.');
                 const homeRam = homeServer.totalRam(true);
-                stockPositions=options['disable-stock-influence']||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
-                    []:parseStockPositions(ns.read(stockPositionFile));
-                stockBoosts=new Map();stockDirections=new Map();
-                for(const p of stockPositions){
-                    if(!p.server)continue;
-                    stockBoosts.set(p.server,stockTargetBoost(stockPositions,p.server));
-                    stockDirections.set(p.server,{grow:stockDirection(stockPositions,p.server,"grow"),hack:stockDirection(stockPositions,p.server,"hack")});
+                stockPositions = options['disable-stock-influence'] || xpOnly || Date.now() < Number(ns.read("/Temp/stockmaster-liquidation-pause.txt") || 0) ?
+                    [] : parseStockPositions(ns.read(stockPositionFile));
+                stockBoosts = new Map();
+                stockDirections = new Map();
+                for (const p of stockPositions) {
+                    if (typeof p.server !== 'string')
+                        continue;
+                    stockBoosts.set(p.server, stockTargetBoost(stockPositions, p.server));
+                    stockDirections.set(p.server, { grow: stockDirection(stockPositions, p.server, "grow"), hack: stockDirection(stockPositions, p.server, "hack") });
                 }
                 let targetingOrder = await getAllServersByTargetOrder(homeRam); // Sort the targets in the order we should prioritize spending RAM on them
-
                 if (!(4 in dictSourceFiles) && homeRam < 64) {
                     // Until the user buys the first home RAM upgrade, prioritize just one target, so that we see fast results.
-                    if (homeRam == 8) // Note: getAllServersByTargetOrder should be sorting by 
+                    if (homeRam == 8) // Note: getAllServersByTargetOrder should be sorting by
                         maxTargets = maxPreppingAtMaxTargets = 1;
                     // Periodically provide a hint to buy more home RAM asap
                     if (loops % 600 == 0)
@@ -587,46 +672,47 @@ export async function main(ns) {
                             `\n  Head to the "City", visit [alpha ent.] (or other Tech store), and purchase at least 64 GB as soon as possible!` +
                             `\n  Also be sure to purchase TOR and run "buy -a" from the terminal until you own all hack tools.`, true, 'info');
                 }
-
                 if (loops % 60 == 0) { // For more expensive updates, only do these every so often
                     // Pull additional data about servers that infrequently changes
                     await refreshDynamicServerData(ns);
                     // Occassionally print our current targetting order (todo, make this controllable with a flag or custom UI?)
                     if (verbose || loops % 600 == 0) {
-                        const targetsLog = 'Targetting Order: (* = prepped, ✓ = hackable)\n  ' + targetingOrder.filter(s => s.shouldHack()).map(s =>
-                            `${s.isPrepped() ? '*' : ' '} ${s.canHack() ? '✓' : 'X'}` +
+                        const targetsLog = 'Targetting Order: (* = prepped, ✓ = hackable)\n  ' + targetingOrder.filter(s => s.shouldHack()).map(s => `${s.isPrepped() ? '*' : ' '} ${s.canHack() ? '✓' : 'X'}` +
                             ` Money: ${formatMoney(s.getMoney(), 4)} of ${formatMoney(s.getMaxMoney(), 4)} ` +
                             // In Hack Exp mode, show estimated hack exp earned per second, otherwise show money per RAM-second.
                             (xpOnly ? `Exp: ${formatNumberShort(s.getExpPerSecond(), 4)}/sec` : `(${formatMoney(s.getMoneyPerRamSecond(), 4)}/ram.sec),`) +
                             ` Sec: ${formatNumber(s.getSecurity(), 3)} of ${formatNumber(s.getMinSecurity(), 3)},` +
                             ` TTW: ${formatDuration(s.timeToWeaken())}, Hack: ${s.requiredHackLevel} - ${s.name}`)
                             .join('\n  ');
-                        if (verbose) log(ns, targetsLog);
+                        if (verbose)
+                            log(ns, targetsLog);
                         ns.write("/Temp/targets.txt", targetsLog, "w");
                     }
                 }
                 // Processed servers will be split into various lists for generating a summary at the end
-                const n = (/**@returns{Server[]}*/() => []); // Trick to initialize new arrays with a strong type
-                const prepping = n(), preppedButNotTargeting = n(), targeting = n(), notRooted = n(), cantHack = n(),
-                    cantHackButPrepped = n(), cantHackButPrepping = n(), noMoney = n(), failed = n(), skipped = n();
+                const n = () => []; // Trick to initialize new arrays with a strong type
+                const prepping = n(), preppedButNotTargeting = n(), targeting = n(), notRooted = n(), cantHack = n(), cantHackButPrepped = n(), cantHackButPrepping = n(), noMoney = n(), failed = n(), skipped = n();
                 const inefficientMoneyTargets = n();
                 let moneyFocusTopUpRequested = 0, moneyFocusTopUpScheduled = 0, moneyFocusTopUpTargets = 0;
                 let lowestUnhackable = 99999;
                 let maxPossibleTargets = targetingOrder.filter(s => isViableMoneyTarget(s)).length;
-
                 // Hack: We can get stuck and never improve if we don't try to prep at least one server to improve our future targeting options.
                 // So get the first un-prepped server that is within our hacking level, and move it to the front of the list.
                 let firstUnpreppedServerIndex = -1;
                 for (let i = 0; i < targetingOrder.length; i++) {
                     const s = targetingOrder[i];
+                    if (!s)
+                        continue;
                     if (isViableMoneyTarget(s) && s.canHack() && !s.isPrepped() && !(await s.isTargeting())) {
                         firstUnpreppedServerIndex = i; // Note: Can't use array.findIndex due to await.
                         break;
                     }
                 }
-                if (firstUnpreppedServerIndex !== -1)
-                    targetingOrder.unshift(targetingOrder.splice(firstUnpreppedServerIndex, 1)[0]);
-
+                if (firstUnpreppedServerIndex !== -1) {
+                    const firstUnprepped = targetingOrder.splice(firstUnpreppedServerIndex, 1)[0];
+                    if (firstUnprepped)
+                        targetingOrder.unshift(firstUnprepped);
+                }
                 // If this gets set to true, the loop will continue (e.g. to gather information), but no more work will be scheduled
                 let workCapped = false;
                 // Function to assess whether we've hit some cap that should prevent us from scheduling any more work
@@ -634,7 +720,6 @@ export async function main(ns) {
                     || getTotalNetworkUtilization() >= maxUtilization // "hard cap" on ram utilization, can be used to reserve ram or reduce the rate of encountering the "soft cap"
                     || targeting.length >= maxTargets // variable cap on the number of simultaneous targets
                     || (targeting.length + prepping.length) >= (maxTargets + maxPreppingAtMaxTargets); // Only allow a couple servers to be prepped in advance when at max-targets
-
                 // check for servers that need to be rooted
                 // simultaneously compare our current target to potential targets
                 for (let i = 0; i < targetingOrder.length; i++) {
@@ -643,13 +728,13 @@ export async function main(ns) {
                         workCapped = true;
                         break;
                     }
-
                     const server = targetingOrder[i];
+                    if (!server)
+                        continue;
                     server.resetCaches(); // For each new loop, reset any cached properties
                     // Attempt to root any servers that are not yet rooted
                     if (!server.hasRoot() && server.canCrack())
                         await doRoot(ns, server);
-
                     // Spare XP is disposable. As soon as any hackable money target loses its pipeline,
                     // release that RAM before attempting prep or re-optimizing its batch size.
                     const viableMoneyTarget = isViableMoneyTarget(server);
@@ -657,17 +742,19 @@ export async function main(ns) {
                         await server.isTargeting() : false;
                     if (moneyFocus && viableMoneyTarget && server.hasRoot() && server.canHack() && !serverIsTargeting)
                         await stopMoneyFocusSpareXp(ns, `${server.name} needs its money pipeline restored`);
-
                     // Check whether we can / should attempt any actions on this server
                     if (!server.shouldHack()) { // Ignore servers we own (bought servers / home / no money)
                         noMoney.push(server);
-                    } else if (!viableMoneyTarget) {
+                    }
+                    else if (!viableMoneyTarget) {
                         // One hack thread already violates the configured steal cap. Hacking to zero and rebuilding
                         // is disproportionately RAM-heavy and contributes negligible money on these tiny targets.
                         inefficientMoneyTargets.push(server);
-                    } else if (!server.hasRoot()) { // Can't do anything to servers we have not yet cracked
+                    }
+                    else if (!server.hasRoot()) { // Can't do anything to servers we have not yet cracked
                         notRooted.push(server);
-                    } else if (!server.canHack()) { // Note servers above our Hack skill. We can prep them a little if we have spare RAM at the end.
+                    }
+                    else if (!server.canHack()) { // Note servers above our Hack skill. We can prep them a little if we have spare RAM at the end.
                         cantHack.push(server);
                         lowestUnhackable = Math.min(lowestUnhackable, server.requiredHackLevel);
                         // New logic allows for unhackable servers to be prepping. Keep tabs on how many we have of each
@@ -675,7 +762,8 @@ export async function main(ns) {
                             cantHackButPrepped.push(server);
                         else if (await server.isPrepping())
                             cantHackButPrepping.push(server);
-                    } else if (serverIsTargeting) { // Note servers already being targeted from a prior loop
+                    }
+                    else if (serverIsTargeting) { // Note servers already being targeted from a prior loop
                         if (moneyFocus) {
                             const topUpResult = await topUpMoneyFocusPipeline(ns, server);
                             moneyFocusTopUpRequested += topUpResult.requested;
@@ -683,37 +771,44 @@ export async function main(ns) {
                             moneyFocusTopUpTargets += topUpResult.requested > 0 ? 1 : 0;
                         }
                         targeting.push(server); // TODO: Switch to continuously queing batches in the seconds leading up instead of far in advance with large delays
-                    } else if (await server.isPrepping()) { // Note servers already being prepped from a prior loop
+                    }
+                    else if (await server.isPrepping()) { // Note servers already being prepped from a prior loop
                         prepping.push(server);
-                    } else if (isWorkCapped() || xpOnly) { // Various conditions for which we'll postpone any additional work on servers
+                    }
+                    else if (isWorkCapped() || xpOnly) { // Various conditions for which we'll postpone any additional work on servers
                         if (xpOnly && (((nextXpCycleEnd[server.name] || 0) > start - 10000) || (await server.isXpFarming())))
                             targeting.push(server); // A server counts as "targeting" if in XP mode and its due to be farmed or was in the past 10 seconds
                         else
                             skipped.push(server);
-                    } else if (!hackOnly && true == await prepServer(ns, server)) { // Returns true if prepping, false if prepping failed, null if prepped
+                    }
+                    else if (!hackOnly && true == await prepServer(ns, server)) { // Returns true if prepping, false if prepping failed, null if prepped
                         if (server.previouslyPrepped)
                             log(ns, `WARNING ${server.prepRegressions++}: Server was prepped, but now at security: ${formatNumber(server.getSecurity())} ` +
                                 `(min ${formatNumber(server.getMinSecurity())}) money: ${formatMoney(server.getMoney(), 3)} (max ${formatMoney(server.getMaxMoney(), 3)}). ` +
                                 `Prior cycle: ${server.previousCycle}. ETA now (Hack ${playerHackSkill()}) is ${formatDuration(server.timeToWeaken())}`, true, 'warning');
                         prepping.push(server); // Perform weakening and initial growth until the server is "perfected" (unless in hack-only mode)
-                    } else if (!hackOnly && !server.isPrepped()) { // If prepServer returned false or null. Check ourselves whether it is prepped
+                    }
+                    else if (!hackOnly && !server.isPrepped()) { // If prepServer returned false or null. Check ourselves whether it is prepped
                         log(ns, 'Prep failed for "' + server.name + '" (RAM Utilization: ' + (getTotalNetworkUtilization() * 100).toFixed(2) + '%)');
                         failed.push(server);
-                    } else if (targeting.length >= maxTargets) { // Hard cap on number of targets, changes with utilization
+                    }
+                    else if (targeting.length >= maxTargets) { // Hard cap on number of targets, changes with utilization
                         server.previouslyPrepped = true;
                         preppedButNotTargeting.push(server);
-                    } else { // Otherwise, server is prepped at min security & max money and ready to target
+                    }
+                    else { // Otherwise, server is prepped at min security & max money and ready to target
                         let performanceSnapshot = optimizePerformanceMetrics(ns, server); // Adjust the percentage to steal for optimal scheduling
                         if (server.actualPercentageToSteal() === 0) { // Not enough RAM for even one hack thread of this next-best target.
                             failed.push(server);
-                        } else if (true == await performScheduling(ns, server, performanceSnapshot)) { // once conditions are optimal, fire barrage after barrage of cycles in a schedule
+                        }
+                        else if (true == await performScheduling(ns, server, performanceSnapshot)) { // once conditions are optimal, fire barrage after barrage of cycles in a schedule
                             targeting.push(server);
-                        } else {
+                        }
+                        else {
                             log(ns, 'Targeting failed for "' + server.name + '" (RAM Utilization: ' + (getTotalNetworkUtilization() * 100).toFixed(2) + '%)');
                             failed.push(server);
                         }
                     }
-
                     // Hack: Quickly ramp up our max-targets without waiting for the next loop if we are far below the low-utilization threshold
                     if (lowUtilizationIterations >= 5 && targeting.length == maxTargets && maxTargets < maxPossibleTargets) {
                         let network = getNetworkStats();
@@ -726,7 +821,6 @@ export async function main(ns) {
                         }
                     }
                 }
-
                 // Mini-loop for servers that we can't hack yet, but might have access to soon, we can at least prep them.
                 if (!isWorkCapped() && cantHack.length > 0 && !hackOnly && !xpOnly) {
                     // Prep in order of soonest to become available to us
@@ -738,15 +832,20 @@ export async function main(ns) {
                     // TODO: Something was not working right here (might be working now that prep code is fixed) so we can probably start prepping more than 1 server again.
                     for (let j = 0; j < 1 /*cantHack.length*/; j++) {
                         const server = cantHack[j];
-                        if (isWorkCapped()) break;
+                        if (!server)
+                            break;
+                        if (isWorkCapped())
+                            break;
                         if (cantHackButPrepped.includes(server) || cantHackButPrepping.includes(server))
                             continue;
                         const prepResult = await prepServer(ns, server);
                         if (prepResult == true) {
                             cantHackButPrepping.push(server);
-                        } else if (prepResult == null) {
+                        }
+                        else if (prepResult == null) {
                             cantHackButPrepped.push(server);
-                        } else {
+                        }
+                        else {
                             log(ns, 'Pre-Prep failed for "' + server.name + '" with ' + server.requiredHackLevel +
                                 ' hack requirement (RAM Utilization: ' + (getTotalNetworkUtilization() * 100).toFixed(2) + '%)');
                             failed.push(server);
@@ -754,16 +853,14 @@ export async function main(ns) {
                         }
                     }
                 }
-
                 if (!moneyFocus && !xpOnly && failed.length > 0)
                     await stopMoneyFocusSpareXp(ns, "normal hacking needs scheduling RAM");
                 let network = getNetworkStats();
                 let utilizationPercent = network.totalUsedRam / network.totalMaxRam;
                 highUtilizationIterations = utilizationPercent >= maxUtilization ? highUtilizationIterations + 1 : 0;
                 lowUtilizationIterations = utilizationPercent <= lowUtilizationThreshold ? lowUtilizationIterations + 1 : 0;
-
                 // If we've been at low utilization for longer than the max hack cycle out of all our targets, we can add a target.
-                // 
+                //
                 // TODO: Make better use of RAM by prepping more targets. Try not scheduling batches way in advance with a sleep, but instead
                 //       witholding batches until they're closer to when they need to be kicked off.
                 //       We can add logic to kill lower priority tasks using RAM (such as scripts targetting low priority targets)
@@ -777,8 +874,9 @@ export async function main(ns) {
                     if (skipped.length > 0 && maxTargets < maxPossibleTargets) {
                         maxTargets++;
                         actionTaken = `Increased max targets to ${maxTargets}`;
-                    } else if (!moneyFocus && maxTargets >= maxPossibleTargets && recoveryThreadPadding < 10) {
-                        // If we're already targetting every host and we have RAM to spare, increase the recovery padding 
+                    }
+                    else if (!moneyFocus && maxTargets >= maxPossibleTargets && recoveryThreadPadding < 10) {
+                        // If we're already targetting every host and we have RAM to spare, increase the recovery padding
                         // to speed up our recovering from misfires (at the cost of "wasted" ram on every batch)
                         recoveryThreadPadding = Math.min(10, recoveryThreadPadding * 1.5);
                         actionTaken = `Increased recovery thread padding to ${formatNumber(recoveryThreadPadding, 2, 1)}`;
@@ -787,7 +885,8 @@ export async function main(ns) {
                         log(ns, `${actionTaken} since utilization (${formatNumber(utilizationPercent * 100, 3)}%) has been quite low for ${lowUtilizationIterations} iterations.`);
                         lowUtilizationIterations = 0; // Reset the counter of low-utilization iterations
                     }
-                } else if (highUtilizationIterations > 60) { // Decrease max-targets by 1 ram utilization is too high (prevents scheduling efficient cycles)
+                }
+                else if (highUtilizationIterations > 60) { // Decrease max-targets by 1 ram utilization is too high (prevents scheduling efficient cycles)
                     if (maxTargets > 1) {
                         maxTargets -= 1;
                         log(ns, `Decreased max targets to ${maxTargets} since utilization has been > ${formatNumber(maxUtilization * 100, 3)}% for 60 iterations and scheduling failed.`);
@@ -799,75 +898,82 @@ export async function main(ns) {
                     log(ns, `Increased max targets to ${maxTargets} since we had previous scripts targetting ${targeting.length} servers at startup.`);
                 }
                 allTargetsPrepped = prepping.length == 0;
-
                 // If there is still unspent utilization, we can use a chunk of it it to farm XP
                 if (xpOnly) { // If all we want to do is gain hack XP
                     let time = await farmHackXp(ns, 1.00, verbose);
-                    loopInterval = Math.min(1000, time || 1000); // Wake up earlier if we're almost done an XP cycle
+                    loopInterval = Math.min(1000, time ? Number(time) : 1000); // Wake up earlier if we're almost done an XP cycle
                     // Take note of any new exp targets for our summary, since these those targets aren't tracked in this main loop
-                    for (let server of Object.keys(nextXpCycleEnd).filter(n => nextXpCycleEnd[n] > start && skipped.some(s => s.name == n)).map(n => getServerByName(n))) {
+                    for (let server of Object.keys(nextXpCycleEnd).filter(n => (nextXpCycleEnd[n] ?? 0) > start && skipped.some(s => s.name == n)).map(n => getServerByName(n))) {
+                        if (!server)
+                            continue;
                         targeting.push(server);
                         skipped.splice(skipped.findIndex(s => s.name == server.name), 1);
                     }
-                } else if (moneyFocus && moneyFocusSpareXpUtilization > 0 && !isWorkCapped() &&
+                }
+                else if (moneyFocus && moneyFocusSpareXpUtilization > 0 && !isWorkCapped() &&
                     targeting.length === maxPossibleTargets && prepping.length === 0 && cantHackButPrepping.length === 0 &&
                     moneyFocusTopUpScheduled === moneyFocusTopUpRequested) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
-                } else if (!moneyFocus && !isWorkCapped() &&
-                    allowSpareXp({xpOnly,hackOnly,failed:failed.length,idleIterations:lowUtilizationIterations,
-                    utilization:utilizationPercent,ceiling:moneyFocusSpareXpEffectiveUtilization})) {
+                }
+                else if (!moneyFocus && !isWorkCapped() &&
+                    allowSpareXp({ xpOnly, hackOnly, failed: failed.length, idleIterations: lowUtilizationIterations,
+                        utilization: utilizationPercent, ceiling: moneyFocusSpareXpEffectiveUtilization })) {
                     await farmMoneyFocusSpareXp(ns, utilizationPercent);
                 }
                 // A ceiling reduced during a conflict must recover even when it is too low to launch another XP cycle.
-                if(failed.length>0 || workCapped)lastSpareCeilingRecovery=Date.now();
-                if(!moneyFocus&&!xpOnly&&!hackOnly&&!workCapped&&failed.length===0&&lowUtilizationIterations>=10){
-                    const now=Date.now();
-                    const quietMs=now-Math.max(lastSpareCeilingRecovery,moneyFocusSpareXpResumeAfter);
-                    const next=recoverSpareCeiling({current:moneyFocusSpareXpSafeCeiling,requested:moneyFocusSpareXpUtilization,quietMs});
-                    if(next>moneyFocusSpareXpSafeCeiling){
-                        moneyFocusSpareXpSafeCeiling=moneyFocusSpareXpEffectiveUtilization=next;
-                        lastSpareCeilingRecovery=now;
+                if (failed.length > 0 || workCapped)
+                    lastSpareCeilingRecovery = Date.now();
+                if (!moneyFocus && !xpOnly && !hackOnly && !workCapped && failed.length === 0 && lowUtilizationIterations >= 10) {
+                    const now = Date.now();
+                    const quietMs = now - Math.max(lastSpareCeilingRecovery, moneyFocusSpareXpResumeAfter);
+                    const next = recoverSpareCeiling({ current: moneyFocusSpareXpSafeCeiling, requested: moneyFocusSpareXpUtilization, quietMs });
+                    if (next > moneyFocusSpareXpSafeCeiling) {
+                        moneyFocusSpareXpSafeCeiling = moneyFocusSpareXpEffectiveUtilization = next;
+                        lastSpareCeilingRecovery = now;
                     }
                 }
-
                 // Refresh after XP scheduling only when sampling telemetry, not on every loop.
                 if (Date.now() - lastEconomyBenchmark >= 60000) {
-                    const collectionStart=benchmarkClock();
-                    network=getNetworkStats();
-                    utilizationPercent=network.totalMaxRam>0?network.totalUsedRam/network.totalMaxRam:0;
+                    const collectionStart = benchmarkClock();
+                    network = getNetworkStats();
+                    utilizationPercent = network.totalMaxRam > 0 ? network.totalUsedRam / network.totalMaxRam : 0;
                     lastEconomyBenchmark = Date.now();
                     try {
                         const mode = xpOnly ? "xp" : moneyFocus ? "money" : "normal";
                         // Sample only on the existing minute heartbeat. Ignore helper and XP RAM as investment demand.
-                        const hosts=getAllServers().filter(server=>server.hasRoot()).map(server=>{
-                            const used=server.usedRam();
-                            return {name:server.name,capacity:server.totalRam(),physical:server.totalRam(true),used,
-                                processes:used>0?processList(ns,server.name,false):[]};
+                        const hosts = getAllServers().filter(server => server.hasRoot()).map(server => {
+                            const used = server.usedRam();
+                            return { name: server.name, capacity: server.totalRam(), physical: server.totalRam(true), used,
+                                processes: used > 0 ? processList(ns, server.name, false) : [] };
                         });
-                        const costs=Object.fromEntries(["weak","grow","hack","manualhack"].map(k=>[k+"-target.js",getTool(k).cost]));
-                        const usage=measureInfrastructureUsage(hosts,costs);
-                        try{
-                            const cores=Number(await getNsDataThroughFile(ns,'ns.getServer("home").cpuCores','/Temp/hack-home-core-count-v1.txt'));
-                            if(Number.isInteger(cores)&&cores>=1)homeCoreCount=cores;
-                        }catch{}
-                        const pressure=usage.productiveUtilization>=0.85&&
-                            (failed.length>0||preppedButNotTargeting.length>0||moneyFocusTopUpRequested>moneyFocusTopUpScheduled);
-                        const sample=observeInfrastructure(previousInfrastructureSample,{
-                            ts:lastEconomyBenchmark,nodeStart:benchmarkResetInfo?.lastNodeReset,
-                            augStart:benchmarkResetInfo?.lastAugReset,pid:ns.pid,mode,
-                            ...usage,homeCores:homeCoreCount,physicalRam:hosts.filter(h=>!/^hacknet-(node|server)-/.test(h.name)||
-                                hosts.some(x=>/^hacknet-(node|server)-/.test(x.name)&&x.used>0)).reduce((t,h)=>t+h.physical,0),
-                            availableRam:network.totalFreeRam,homeRam:ns.getServerMaxRam("home"),pressure,
-                            hackingIncome:ns.getMoneySources()?.sinceInstall?.hacking??0,
-                            hackingXp:ns.getPlayer().exp.hacking, xpPressure:usage.networkRam>0 && usage.xpRam/usage.networkRam>=0.85
+                        const costs = Object.fromEntries(["weak", "grow", "hack", "manualhack"].map(k => [k + "-target.js", getTool(k).cost]));
+                        const usage = measureInfrastructureUsage(hosts, costs);
+                        try {
+                            const cores = Number(await getNsDataThroughFile(ns, 'ns.getServer("home").cpuCores', '/Temp/hack-home-core-count-v1.txt'));
+                            if (Number.isInteger(cores) && cores >= 1)
+                                homeCoreCount = cores;
+                        }
+                        catch { }
+                        const pressure = usage.productiveUtilization >= 0.85 &&
+                            (failed.length > 0 || preppedButNotTargeting.length > 0 || moneyFocusTopUpRequested > moneyFocusTopUpScheduled);
+                        const sample = observeInfrastructure(previousInfrastructureSample, {
+                            ts: lastEconomyBenchmark, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null,
+                            augStart: benchmarkResetInfo?.lastAugReset ?? null, pid: ns.pid, mode,
+                            ...usage, homeCores: homeCoreCount, physicalRam: hosts.filter(h => !/^hacknet-(node|server)-/.test(h.name) ||
+                                hosts.some(x => /^hacknet-(node|server)-/.test(x.name) && x.used > 0)).reduce((t, h) => t + h.physical, 0),
+                            homeRam: ns.getServerMaxRam("home"), pressure,
+                            hackingIncome: ns.getMoneySources()?.sinceInstall?.hacking ?? 0,
+                            hackingXp: ns.getPlayer().exp.hacking, xpPressure: usage.networkRam > 0 && usage.xpRam / usage.networkRam >= 0.85
                         });
                         previousInfrastructureSample = sample;
-                        await ns.write(infrastructureSnapshotFile,JSON.stringify(sample),"w");
-                        if (daemonHost !== "home") await ns.scp(infrastructureSnapshotFile,"home",daemonHost);
-                    } catch {}
-                    const infrastructureSampleMs=Math.max(0,benchmarkClock()-collectionStart);
+                        await ns.write(infrastructureSnapshotFile, JSON.stringify(sample), "w");
+                        if (daemonHost !== "home")
+                            await ns.scp(infrastructureSnapshotFile, "home", daemonHost ?? 'home');
+                    }
+                    catch { }
+                    const infrastructureSampleMs = Math.max(0, benchmarkClock() - collectionStart);
                     try {
-                        const sampleFields={
+                        const sampleFields = {
                             // BENCHMARK-V2: identify why spare capacity cannot be scheduled.
                             schema: 1, event: "hack_scheduler", ts: Date.now(),
                             node: bitNodeN, nodeStart: benchmarkResetInfo?.lastNodeReset ?? null,
@@ -880,9 +986,16 @@ export async function main(ns) {
                             queueDelay, loopInterval, maxStealPercentage, homeReservedRam,
                             availableRam: network.totalFreeRam,
                             infrastructure: previousInfrastructureSample,
-                            stockInfluence:{held:stockPositions.map(p=>({symbol:p.symbol,server:p.server,position:p.position,value:p.value,forecast:p.forecast})),
-                                submittedThreads:influenceScheduled,darknet:(()=>{try{const launch=JSON.parse(ns.read(darknetStockLauncherFile)||"null");
-                                     return launch&&Date.now()-launch.ts<=180000?freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid):null;}catch{return null;}})()},
+                            stockInfluence: { held: stockPositions.map(p => ({ symbol: p.symbol, server: p.server, position: p.position, value: p.value, forecast: p.forecast })),
+                                submittedThreads: influenceScheduled, darknet: (() => {
+                                    try {
+                                        const launch = JSON.parse(ns.read(darknetStockLauncherFile) || "null");
+                                        return launch && Date.now() - launch.ts <= 180000 ? freshPromotionStatus(ns.read(darknetStockStatusFile), launch.pid) : null;
+                                    }
+                                    catch {
+                                        return null;
+                                    }
+                                })() },
                             homeWeakThreadsSaved,
                             maxPossibleTargets, preppedButNotTargeting: preppedButNotTargeting.length,
                             cantHack: cantHack.length, prePrepping: cantHackButPrepping.length,
@@ -893,14 +1006,14 @@ export async function main(ns) {
                                 resumeAfter: moneyFocusSpareXpResumeAfter, expectedEnd: nextMoneyFocusSpareXpEnd },
                             topUp: { requested: moneyFocusTopUpRequested, scheduled: moneyFocusTopUpScheduled,
                                 targets: moneyFocusTopUpTargets },
-                            activeXpTargets: Object.keys(nextXpCycleEnd).filter(n => nextXpCycleEnd[n] > start),
+                            activeXpTargets: Object.keys(nextXpCycleEnd).filter(n => (nextXpCycleEnd[n] ?? 0) > start),
                             prepRegressions: targeting.reduce((total, t) => total + (t.prepRegressions || 0), 0)
                         };
-                        writeBenchmark(ns,{...sampleFields,infrastructureSampleMs,
-                            benchmarkCollectionMs:Math.max(0,benchmarkClock()-collectionStart-infrastructureSampleMs)},"hack");
-                    } catch {}
+                        writeBenchmark(ns, { ...sampleFields, infrastructureSampleMs,
+                            benchmarkCollectionMs: Math.max(0, benchmarkClock() - collectionStart - infrastructureSampleMs) }, "hack");
+                    }
+                    catch { }
                 }
-
                 // Log some status updates
                 let keyUpdates = `Of ${allHostNames.length} total servers:\n > ${noMoney.length} were ignored (owned or no money)`;
                 if (notRooted.length > 0 || ownedCracks.length < 5)
@@ -952,107 +1065,133 @@ export async function main(ns) {
                 }
                 //log(ns, 'Prepping: ' + prepping.map(s => s.name).join(', '))
                 //log(ns, 'targeting: ' + targeting.map(s => s.name).join(', '))
-            } catch (err) {
+            }
+            catch (err) {
                 // Sometimes a script is shut down by throwing an object containing internal game script info. Detect this and exit silently
-                if (err?.env?.stopFlag) return;
+                if (isObjectRecord(err) && isObjectRecord(err['env']) && err['env']['stopFlag'])
+                    return;
                 log(ns, `WARNING: daemon.js Caught an error in the targeting loop: ${getErrorInfo(err)}`, true, 'warning');
                 continue;
             }
         } while (!runOnce);
     }
-
     // How much a weaken thread is expected to reduce security by
     let actualWeakenPotency = () => bitNodeMults.ServerWeakenRate * weakenThreadPotency;
-
     // Get a dictionary from retrieving the same infromation for every server name
-    async function getServersDict(ns, command, serverNames = allHostNames) {
-        return await getNsDataThroughFile(ns, `Object.fromEntries(ns.args.map(server => [server, ns.${command}(server)]))`,
-            `/Temp/${command}-all.txt`, serverNames);
+    async function getServersDict(ns, command, serverNames, parseValue) {
+        const value = await getNsDataThroughFile(ns, `Object.fromEntries(ns.args.map(server => [server, ns.${command}(server)]))`, `/Temp/${command}-all.txt`, serverNames);
+        if (!isObjectRecord(value))
+            throw new Error(`The dynamic ${command} server map has an invalid shape.`);
+        return Object.fromEntries(Object.entries(value).map(([serverName, entry]) => [serverName, parseValue(entry)]));
     }
-
-    let dictInitialServerInfos = (/**@returns{{[serverName: string]: globalThis.Server;}}*/() => undefined)();
-    let dictServerRequiredHackinglevels = (/**@returns{{[serverName: string]: number;}}*/() => undefined)();
-    let dictServerNumPortsRequired = (/**@returns{{[serverName: string]: number;}}*/() => undefined)();
-    let dictServerMinSecurityLevels = (/**@returns{{[serverName: string]: number;}}*/() => undefined)();
-    let dictServerMaxMoney = (/**@returns{{[serverName: string]: number;}}*/() => undefined)();
-    let dictServerMaxRam = (/**@returns{{[serverName: string]: number;}}*/() => undefined)();
-    let dictServerProfitInfo = (/**@returns{{[serverName: string]: {gainRate: number, expRate: number}}}*/() => undefined)();
-    let dictServerGrowths = (/**@returns{{[serverName: string]: number;}}*/() => undefined)();
-
+    let dictInitialServerInfos = {};
+    let dictServerRequiredHackinglevels = {};
+    let dictServerNumPortsRequired = {};
+    let dictServerMinSecurityLevels = {};
+    let dictServerMaxMoney = {};
+    let dictServerMaxRam = {};
+    let dictServerProfitInfo = null;
+    let dictServerGrowths = {};
     /** Gathers up arrays of server data via external request to have the data written to disk.
      * This data should only need to be gathered once per run, as it never changes
      * @param {NS} ns */
     async function getStaticServerData(ns) {
-        if (verbose) log(ns, `getStaticServerData: ${allHostNames}`);
+        if (verbose)
+            log(ns, `getStaticServerData: ${allHostNames}`);
         const targetServerNames = allHostNames.filter(serverName => !isHacknetHostName(serverName));
-        dictServerRequiredHackinglevels = await getServersDict(ns, 'getServerRequiredHackingLevel', targetServerNames);
-        dictServerNumPortsRequired = await getServersDict(ns, 'getServerNumPortsRequired', targetServerNames);
-        dictServerGrowths = await getServersDict(ns, 'getServerGrowth', targetServerNames);
+        dictServerRequiredHackinglevels = await getServersDict(ns, 'getServerRequiredHackingLevel', targetServerNames, parseFiniteNumber);
+        dictServerNumPortsRequired = await getServersDict(ns, 'getServerNumPortsRequired', targetServerNames, parseFiniteNumber);
+        dictServerGrowths = await getServersDict(ns, 'getServerGrowth', targetServerNames, parseFiniteNumber);
         // The "GetServer" object result is used with the formulas API (due to type checking that the parameter is a valid "server" instance)
         // TODO: There is now a "ns.formulas.mockServer()" function that we can switch to
-        dictInitialServerInfos = await getServersDict(ns, 'getServer', targetServerNames);
-        homeCoreCount=Math.max(1,dictInitialServerInfos.home?.cpuCores??1);
+        dictInitialServerInfos = await getServersDict(ns, 'getServer', targetServerNames, parseServerSnapshot);
+        homeCoreCount = Math.max(1, dictInitialServerInfos['home']?.cpuCores ?? 1);
         // Also immediately retrieve the data which is occasionally updated
         await updateCachedServerData(ns);
         await refreshDynamicServerData(ns);
     }
-
     /** Refresh information about servers that should be updated once per loop, but doesn't need to be up-to-the-second.
      * @param {NS} ns */
     async function updateCachedServerData(ns) {
         //if (verbose) log(ns, `updateCachedServerData`);
-        dictServerMaxRam = await getServersDict(ns, 'getServerMaxRam');
+        dictServerMaxRam = await getServersDict(ns, 'getServerMaxRam', allHostNames, parseFiniteNumber);
     }
-
     /** Refresh data that might change rarely over time, but for which having precice up-to-the-minute information isn't critical.
      * @param {NS} ns */
     async function refreshDynamicServerData(ns) {
-        if (verbose) log(ns, `refreshDynamicServerData: ${allHostNames}`);
+        if (verbose)
+            log(ns, `refreshDynamicServerData: ${allHostNames}`);
         // Min Security / Max Money can be affected by Hashnet purchases, so we should update this occasionally
         const targetServerNames = allHostNames.filter(serverName => !isHacknetHostName(serverName));
-        dictServerMinSecurityLevels = await getServersDict(ns, 'getServerMinSecurityLevel', targetServerNames);
-        dictServerMaxMoney = await getServersDict(ns, 'getServerMaxMoney', targetServerNames);
+        dictServerMinSecurityLevels = await getServersDict(ns, 'getServerMinSecurityLevel', targetServerNames, parseFiniteNumber);
+        dictServerMaxMoney = await getServersDict(ns, 'getServerMaxMoney', targetServerNames, parseFiniteNumber);
         // Get the information about relative profitability. On 8GB fresh starts this can be too large, so fall back.
-        if (ns.getServerMaxRam(daemonHost) <= 8) {
+        if (ns.getServerMaxRam(daemonHost ?? 'home') <= 8) {
             dictServerProfitInfo = null;
             log(ns, "INFO: Skipping analyze-hack.js on 8GB home; using fallback server ordering.");
-        } else try {
-            const analyzeHackArgs = ['--all', '--silent'];
-            if (moneyFocus && !preserveHacknetServers)
-                analyzeHackArgs.push('--include-hacknet-ram');
-            const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, ...analyzeHackArgs);
-            await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), pid);
-            const analyzeHackResult = dictServerProfitInfo = ns.read('/Temp/analyze-hack.txt');
-            if (!analyzeHackResult)
-                log(ns, "WARNING: analyze-hack info unavailable. Will use fallback approach.");
-            else
-                dictServerProfitInfo = Object.fromEntries(JSON.parse(analyzeHackResult).map(s => [s.hostname, s]));
-        } catch (err) {
-            dictServerProfitInfo = null;
-            log(ns, `WARNING: Could not run analyze-hack.js; using fallback server ordering. ${getErrorInfo(err)}`, false, 'warning');
         }
+        else
+            try {
+                const analyzeHackArgs = ['--all', '--silent'];
+                if (moneyFocus && !preserveHacknetServers)
+                    analyzeHackArgs.push('--include-hacknet-ram');
+                const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, ...analyzeHackArgs);
+                await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), pid);
+                const analyzeHackResult = ns.read('/Temp/analyze-hack.txt');
+                if (!analyzeHackResult) {
+                    dictServerProfitInfo = null;
+                    log(ns, "WARNING: analyze-hack info unavailable. Will use fallback approach.");
+                }
+                else
+                    dictServerProfitInfo = parseServerProfitInfo(JSON.parse(analyzeHackResult));
+            }
+            catch (err) {
+                dictServerProfitInfo = null;
+                log(ns, `WARNING: Could not run analyze-hack.js; using fallback server ordering. ${getErrorInfo(err)}`, false, 'warning');
+            }
         // Double home reserved ram once we reach the configured threshold
         if (homeServer && homeServer.totalRam(true) >= options['double-reserve-threshold'])
             homeReservedRam = 2 * options['reserved-ram'];
-
         // If required, determine the current terminal server (used when intelligence farming)
         if (options.i)
-            currentTerminalServer = getServerByName(await getNsDataThroughFile(ns, 'ns.singularity.getCurrentServer()'));
+            currentTerminalServer = getServerByName(await getNsDataThroughFile(ns, 'ns.singularity.getCurrentServer()', null, null, null, null, null, null, parseString)) ?? null;
         // Check whether we've purchased access to the formulas API ("formulas.exe")
-        hasFormulas = await doesFileExist(ns, "Formulas.exe")
+        hasFormulas = Boolean(await doesFileExist(ns, "Formulas.exe"));
         // Update our cache of income / expenses by category
     }
-
     class Server {
+        ns;
+        name;
+        server;
+        requiredHackLevel;
+        portsRequired;
+        serverGrowth;
+        percentageToSteal;
+        previouslyPrepped;
+        prepRegressions;
+        previousCycle;
+        _isPrepped;
+        _isPrepping;
+        _isTargeting;
+        _isXpFarming;
+        _percentStolenPerHackThread;
+        _hasRootCached;
+        _files;
         /** @param {NS} ns
          * @param {string} node - a.k.a host / server **/
-        constructor(ns, node) {
+        constructor(ns, node, verbose = false) {
             this.ns = ns; // TODO: This might get us in trouble
             this.name = node;
-            this.server = dictInitialServerInfos[node];
-            this.requiredHackLevel = dictServerRequiredHackinglevels[node];
-            this.portsRequired = dictServerNumPortsRequired[node];
-            this.serverGrowth = dictServerGrowths[node];
+            const serverInfo = dictInitialServerInfos[node];
+            const requiredHackLevel = dictServerRequiredHackinglevels[node];
+            const portsRequired = dictServerNumPortsRequired[node];
+            const serverGrowth = dictServerGrowths[node];
+            if (!serverInfo || requiredHackLevel === undefined || portsRequired === undefined || serverGrowth === undefined)
+                throw new Error(`Static server data is incomplete for ${node}.`);
+            this.server = serverInfo;
+            this.requiredHackLevel = requiredHackLevel;
+            this.portsRequired = portsRequired;
+            this.serverGrowth = serverGrowth;
             this.percentageToSteal = 1.0 / 16.0; // This will get tweaked automatically based on RAM available and the relative value of this server
             this.previouslyPrepped = false;
             this.prepRegressions = 0;
@@ -1063,30 +1202,37 @@ export async function main(ns) {
             this._isXpFarming = null;
             this._percentStolenPerHackThread = null;
             this._hasRootCached = null; // Once we get root, we never lose it, so we can stop asking
-            this._files = (/**@returns{Set<string>}*/() => null)(); // Unfortunately, can't cache this forever because a "kill-all-scripts.js" or "cleanup.js" run will wipe them.
+            this._files = null; // Unfortunately, can't cache this forever because a "kill-all-scripts.js" or "cleanup.js" run will wipe them.
         }
         resetCaches() {
             // Reset any caches that can change over time
             this._isPrepped = this._isPrepping = this._isTargeting = this._isXpFarming =
                 this._percentStolenPerHackThread = this._files = null;
             // Once true - Does not need to be reset, because once rooted, this fact will never change
-            if (this._hasRootCached == false) this._hasRootCached = null;
+            if (this._hasRootCached == false)
+                this._hasRootCached = null;
         }
         getMinSecurity() { return dictServerMinSecurityLevels[this.name] ?? 0; } // Servers not in our dictionary were purchased, and so undefined is okay
         getMaxMoney() { return dictServerMaxMoney[this.name] ?? 0; }
         getMoneyPerRamSecond() { return dictServerProfitInfo ? dictServerProfitInfo[this.name]?.gainRate ?? 0 : (dictServerMaxMoney[this.name] ?? 0); }
-        getExpPerSecond() { return dictServerProfitInfo ? dictServerProfitInfo[this.name]?.expRate ?? 0 : (1 / dictServerMinSecurityLevels[this.name] ?? 0); }
+        getExpPerSecond() {
+            if (dictServerProfitInfo)
+                return dictServerProfitInfo[this.name]?.expRate ?? 0;
+            const minSecurity = dictServerMinSecurityLevels[this.name];
+            return minSecurity === undefined ? Number.NaN : 1 / minSecurity;
+        }
         getMoney() { return this.ns.getServerMoneyAvailable(this.name); }
         getSecurity() { return this.ns.getServerSecurityLevel(this.name); }
-        canCrack() { return ownedCracks.length >= this.portsRequired; }
-        canHack() { return this.requiredHackLevel <= playerHackSkill(); }
+        canCrack() { return this.portsRequired !== undefined && ownedCracks.length >= this.portsRequired; }
+        canHack() { return this.requiredHackLevel !== undefined && this.requiredHackLevel <= playerHackSkill(); }
         shouldHack() {
             return this.getMaxMoney() > 0 && this.name !== "home" && !isHacknetHostName(this.name) &&
                 !this.name.startsWith(purchasedServersName); // Hack, but beats wasting 1.05 GB on ns.cloud.getServerNames()
         }
         // "Prepped" means current security is at the minimum, and current money is at the maximum
         isPrepped() {
-            if (this._isPrepped != null) return this._isPrepped;
+            if (this._isPrepped != null)
+                return this._isPrepped;
             let currentSecurity = this.getSecurity();
             let currentMoney = this.getMoney();
             // Logic for whether we consider the server "prepped" (tolerate a 1% discrepancy)
@@ -1097,12 +1243,12 @@ export async function main(ns) {
         /** Does this server have a copy of this file on it last we checked?
          * @param {string} fileName */
         async hasFile(fileName) {
-            this._files ??= new Set(await getNsDataThroughFile(ns, 'ns.ls(ns.args[0])', null, [this.name]));
+            this._files ??= new Set(await getNsDataThroughFile(ns, 'ns.ls(ns.args[0])', null, [this.name], null, null, null, null, parseStringArray));
             // The game does not start folder names with a slash, we have to remove this before searching the ls result
-            if (fileName.startsWith('/')) fileName = fileName.substring(1);
+            if (fileName.startsWith('/'))
+                fileName = fileName.substring(1);
             return this._files.has(fileName);
         }
-        // Function to tell if the sever is running any tools, with optional filtering criteria on the tool being run
         async isSubjectOfRunningScript(filter, useCache = true, count = false) {
             let total = 0;
             for (const hostname of allHostNames) // For each server that could be running scripts (TODO: Maintain a smaller list of only servers with more than 1.6GB RAM)
@@ -1121,16 +1267,16 @@ export async function main(ns) {
             return this._isPrepping;
         }
         async isTargeting(useCache = true) {
-            this._isTargeting ??= await this.isSubjectOfRunningScript(process => process.args.length > 3 && process.args[3].startsWith('Batch'), useCache);
+            this._isTargeting ??= await this.isSubjectOfRunningScript(process => process.args.length > 3 && typeof process.args[3] === 'string' && process.args[3].startsWith('Batch'), useCache);
             return this._isTargeting;
         }
         async isXpFarming(useCache = true) {
             this._isXpFarming ??= await this.isSubjectOfRunningScript(process => process.args.length > 3 &&
-                (['FarmXP', 'weakenForXp', 'growForXp'].includes(process.args[3])), useCache);
+                (typeof process.args[3] === 'string' && ['FarmXP', 'weakenForXp', 'growForXp'].includes(process.args[3])), useCache);
             return this._isXpFarming;
         }
         serverGrowthPercentage() {
-            return this.serverGrowth * bitNodeMults.ServerGrowthRate * getPlayerHackingGrowMulti() / 100;
+            return (this.serverGrowth ?? Number.NaN) * bitNodeMults.ServerGrowthRate * getPlayerHackingGrowMulti() / 100;
         }
         adjustedGrowthRate() {
             return Math.min(maxGrowthRate, 1 + ((unadjustedGrowthRate - 1) / this.getMinSecurity()));
@@ -1154,19 +1300,27 @@ export async function main(ns) {
         }
         percentageStolenPerHackThread() {
             // Value is cached until the next call to resetCaches()
-            if (this._percentStolenPerHackThread !== null) return this._percentStolenPerHackThread;
+            if (this._percentStolenPerHackThread !== null)
+                return this._percentStolenPerHackThread;
             // All calculations assume the server will be weakened to minimum security
             const hackDifficulty = this.getMinSecurity();
-            if (hackDifficulty > 100) return 0; // Shouldn't happen, but cannot hack servers whose minimum security is over 100
+            if (hackDifficulty > 100)
+                return 0; // Shouldn't happen, but cannot hack servers whose minimum security is over 100
             // Use the formulas API if we have access, to ensure the answer is accurate
             if (hasFormulas) {
                 try {
                     // Mock the properties required to determine the hackPercent at minimum security
+                    if (!this.server)
+                        throw new Error('The server snapshot is unavailable for hacking formulas.');
                     this.server.hackDifficulty = hackDifficulty;
-                    this.server.requiredHackingSkill = this.requiredHackLevel;
+                    if (this.requiredHackLevel !== undefined)
+                        this.server.requiredHackingSkill = this.requiredHackLevel;
+                    if (!_cachedPlayerInfo)
+                        throw new Error('Player data is unavailable for hacking formulas.');
                     return this._percentStolenPerHackThread =
                         this.ns.formulas.hacking.hackPercent(this.server, _cachedPlayerInfo);
-                } catch {
+                }
+                catch {
                     hasFormulas = false;
                 }
             }
@@ -1174,7 +1328,10 @@ export async function main(ns) {
             const hackLevel = playerHackSkill();
             const difficultyMult = (100 - hackDifficulty) / 100;
             const skillMult = (hackLevel - (this.requiredHackLevel - 1)) / hackLevel;
-            const percentMoneyHacked = (difficultyMult * skillMult * _cachedPlayerInfo.mults.hacking_money * bitNodeMults.ScriptHackMoney) / 240;
+            const playerInfo = _cachedPlayerInfo;
+            if (!playerInfo)
+                throw new Error('Player data is unavailable for hack percentage calculation.');
+            const percentMoneyHacked = (difficultyMult * skillMult * playerInfo.mults.hacking_money * bitNodeMults.ScriptHackMoney) / 240;
             return this._percentStolenPerHackThread = Math.min(1, Math.max(0, percentMoneyHacked));
         }
         actualPercentageToSteal() {
@@ -1185,36 +1342,33 @@ export async function main(ns) {
             return getHackThreadsNeeded(this.percentageToSteal, this.percentageStolenPerHackThread());
         }
         getGrowThreadsNeeded() {
-            return Math.max(0, Math.ceil(Math.min(this.getMaxMoney(),
-                // TODO: Not true! Worst case is 1$ per thread and *then* it multiplies. We can return a much lower number here.
-                this.cyclesNeededForGrowthCoefficient() / this.serverGrowthPercentage()).toPrecision(14)));
+            // TODO: Not true! Worst case is 1$ per thread and *then* it multiplies. We can return a much lower number here.
+            return Math.max(0, Math.ceil(Math.min(this.getMaxMoney(), Number((this.cyclesNeededForGrowthCoefficient() / this.serverGrowthPercentage()).toPrecision(14)))));
         }
         getWeakenThreadsNeeded() {
-            return Math.max(0, Math.ceil(((this.getSecurity() - this.getMinSecurity()) / actualWeakenPotency()).toPrecision(14)));
+            return Math.max(0, Math.ceil(Number(((this.getSecurity() - this.getMinSecurity()) / actualWeakenPotency()).toPrecision(14))));
         }
         getGrowThreadsNeededAfterTheft() {
             // Note: If recovery thread padding > 1.0, require a minimum of 2 recovery threads, no matter how scaled stats are
-            return getGrowThreadsNeededAfterTheft(this.getMaxMoney(), this.cyclesNeededForGrowthCoefficientAfterTheft(),
-                this.serverGrowthPercentage(), recoveryThreadPadding);
+            return getGrowThreadsNeededAfterTheft(this.getMaxMoney(), this.cyclesNeededForGrowthCoefficientAfterTheft(), this.serverGrowthPercentage(), recoveryThreadPadding);
         }
         getWeakenThreadsNeededAfterTheft() {
             // Note: If recovery thread padding > 1.0, require a minimum of 2 recovery threads, no matter how scaled stats are
-            return getWeakenThreadsNeededAfterTheft(this.getHackThreadsNeeded(), hackThreadHardening,
-                actualWeakenPotency(), recoveryThreadPadding);
+            return getWeakenThreadsNeededAfterTheft(this.getHackThreadsNeeded(), hackThreadHardening, actualWeakenPotency(), recoveryThreadPadding);
         }
         getWeakenThreadsNeededAfterGrowth() {
             // Note: If recovery thread padding > 1.0, require a minimum of 2 recovery threads, no matter how scaled stats are
-            return getWeakenThreadsNeededAfterGrowth(this.getGrowThreadsNeededAfterTheft(), growthThreadHardening,
-                actualWeakenPotency(), recoveryThreadPadding);
+            return getWeakenThreadsNeededAfterGrowth(this.getGrowThreadsNeededAfterTheft(), growthThreadHardening, actualWeakenPotency(), recoveryThreadPadding);
         }
         hasRoot() { return this._hasRootCached ??= this.ns.hasRootAccess(this.name); }
         isHost() { return this.name == daemonHost; }
         totalRam(ignoreReservedRam = false) {
             let maxRam = dictServerMaxRam[this.name]; // Use a cached max ram amount to save time.
-            if (maxRam == null) throw new Error(`Dictionary of servers' max ram was missing information for ${this.name}`);
+            if (maxRam == null)
+                throw new Error(`Dictionary of servers' max ram was missing information for ${this.name}`);
             // Complete HACK: but for most planning purposes, we want to pretend home has less ram to leave room for temp scripts to run
             if (!ignoreReservedRam && (this.name == "home" ||
-                (this.name == backupServerName && dictServerMaxRam["home"] <= 16))) // Double-hack: When home RAM sucks (start of BN 1.1) reserve a server for helpers.
+                (this.name == backupServerName && (dictServerMaxRam["home"] ?? 0) <= 16))) // Double-hack: When home RAM sucks (start of BN 1.1) reserve a server for helpers.
                 maxRam = Math.max(0, maxRam - homeReservedRam);
             return maxRam;
         }
@@ -1226,7 +1380,6 @@ export async function main(ns) {
         timeToGrow() { return this.ns.getGrowTime(this.name); }
         timeToHack() { return this.ns.getHackTime(this.name); }
     }
-
     // Helpers to get slices of info / cumulative stats across all rooted servers
     function getNetworkStats() {
         const rootedServers = getAllServers().filter(server => server.hasRoot());
@@ -1247,7 +1400,6 @@ export async function main(ns) {
         const utilizationStats = getNetworkStats();
         return utilizationStats.totalUsedRam / utilizationStats.totalMaxRam;
     }
-
     /** return a "performance snapshot" (Ram required for the cycle) to compare against optimal, or another snapshot
      * TODO: Better gauge of performance might be money stolen per (RAM * time) cost
      * @param {} currentTarget
@@ -1272,15 +1424,12 @@ export async function main(ns) {
             moneyFocusCycleWindowMultiplier,
         });
     }
-
     // Produce a summary string containing information about a hack batch for a given target configuration
-    let getTargetSummary = currentTarget =>
-        `(H:${currentTarget.getHackThreadsNeeded()} W:${currentTarget.getWeakenThreadsNeededAfterTheft()} ` +
+    let getTargetSummary = (currentTarget) => `(H:${currentTarget.getHackThreadsNeeded()} W:${currentTarget.getWeakenThreadsNeededAfterTheft()} ` +
         `G:${currentTarget.getGrowThreadsNeededAfterTheft()} W²:${currentTarget.getWeakenThreadsNeededAfterGrowth()}) ` +
         `to steal ${formatNumber(currentTarget.actualPercentageToSteal() * 100)}% ` +
         `(${formatMoney(currentTarget.actualPercentageToSteal() * currentTarget.getMaxMoney(), 3, 1)}) ` +
         `ETA: ${formatDuration(currentTarget.timeToWeaken())} at Hack ${playerHackSkill()} (${currentTarget.name})`;
-
     // Adjusts the "percentage to steal" for a target based on its respective cost and the current network RAM available
     function optimizePerformanceMetrics(ns, currentTarget) {
         const maxAdjustments = 1000;
@@ -1293,16 +1442,14 @@ export async function main(ns) {
         }
         const oldHackThreads = currentTarget.getHackThreadsNeeded();
         const oldActualPercentageToSteal = currentTarget.percentageToSteal = currentTarget.actualPercentageToSteal();
-
         if (percentPerHackThread >= 1) {
             currentTarget.percentageToSteal = percentPerHackThread;
             currentTarget.percentageToSteal = 1;
             return getPerformanceSnapshot(currentTarget, networkStats);
         }
-
         let lastAdjustmentSign = 1;
         let attempts = 0;
-        let increment = Math.ceil((0.01 / percentPerHackThread).toPrecision(14)); // Initialize the adjustment increment to be the number of hack threads to steal roughly 1%
+        let increment = Math.ceil(Number((0.01 / percentPerHackThread).toPrecision(14))); // Initialize the adjustment increment to be the number of hack threads to steal roughly 1%
         let newHackThreads = oldHackThreads;
         let performanceSnapshot = null;
         currentTarget.percentageToSteal = Math.max(currentTarget.percentageToSteal, percentPerHackThread); // If the initial % to steal is below the minimum, raise it
@@ -1315,9 +1462,10 @@ export async function main(ns) {
             if (runOnce && verbose)
                 log(ns, `Adjustment ${attempts} (increment ${increment}): ${adjustment} to ${newHackThreads} hack threads ` +
                     `(from ${formatNumber(currentTarget.actualPercentageToSteal() * 100)}% or ${currentTarget.getHackThreadsNeeded()} hack threads)`);
-            if (adjustment === 0.00 && increment == 1) break; // We've zeroed in on the exact number of hack threads we want
+            if (adjustment === 0.00 && increment == 1)
+                break; // We've zeroed in on the exact number of hack threads we want
             if (adjustment === 0.00 || Math.sign(adjustment) != lastAdjustmentSign) { // Each time we change the direction of adjustments, slow the adjustment rate
-                increment = Math.max(1, Math.floor((increment / 2.0).toPrecision(14)));
+                increment = Math.max(1, Math.floor(Number((increment / 2.0).toPrecision(14))));
                 lastAdjustmentSign = adjustment === 0.00 ? lastAdjustmentSign : Math.sign(adjustment);
             }
             newHackThreads = Math.max(newHackThreads + adjustment, hackOnly ? 1 : 0); // Adjust the percentage to steal with pefect precision by actually adjusting the number of hack threads
@@ -1338,9 +1486,10 @@ export async function main(ns) {
             log(ns, `WARNING: Big difference between %ToSteal (${formatNumber(currentTarget.percentageToSteal * 100)}%) ` +
                 `and actual%ToSteal (${formatNumber(currentTarget.actualPercentageToSteal() * 100)}%) after ${attempts} attempts. ` +
                 `Min is: ${formatNumber(currentTarget.percentageStolenPerHackThread() * 100)}%`, false, 'warning');
+        if (performanceSnapshot === null)
+            throw new Error('Performance tuning finished without a snapshot.');
         return performanceSnapshot;
     }
-
     // Suggests an adjustment to the percentage to steal based on how much ram would be consumed if attempting the current percentage.
     function analyzeSnapshot(ns, snapshot, currentTarget, networkStats, incrementalHackThreads) {
         const lastP2steal = currentTarget.percentageToSteal;
@@ -1350,64 +1499,67 @@ export async function main(ns) {
         return getHackThreadAdjustment({
             snapshot,
             lastPercentageToSteal: lastP2steal,
-            percentPerHackThread,
+            percentPerHackThread: percentPerHackThread,
             maxStealPercentage,
             incrementalHackThreads,
             currentHackThreads: () => currentTarget.getHackThreadsNeeded(),
             snapshotWithAdditionalHackThreads: hackThreadsToAdd => {
-                // Test increasing by the increment, but if it causes us to go over maximum desired utilization, do not suggest it
-            currentTarget.percentageToSteal = (currentTarget.getHackThreadsNeeded() + hackThreadsToAdd) * percentPerHackThread;
-            const comparisonSnapshot = getPerformanceSnapshot(currentTarget, networkStats);
-            currentTarget.percentageToSteal = lastP2steal;
+                currentTarget.percentageToSteal = (currentTarget.getHackThreadsNeeded() + hackThreadsToAdd) * percentPerHackThread;
+                const comparisonSnapshot = getPerformanceSnapshot(currentTarget, networkStats);
+                currentTarget.percentageToSteal = lastP2steal;
                 return comparisonSnapshot;
             },
         });
     }
-
     /** @param {NS} ns **/
     async function performScheduling(ns, currentTarget, snapshot, requestedCycles = null, firstBatchStart = null) {
         const start = Date.now();
         const scheduledTasks = [];
-        if (!snapshot) return;
+        if (!snapshot)
+            return;
         let maxCycles = requestedCycles == null ? Math.min(snapshot.optimalPacedCycles, snapshot.maxCompleteCycles) :
             Math.min(requestedCycles, snapshot.maxCompleteCycles);
         if (moneyFocus && requestedCycles == null)
             maxCycles = Math.min(maxCycles, moneyFocusInitialBatches);
-        if (maxCycles === 0)
-            return log(ns, `WARNING: Attempt to schedule ${getTargetSummary(currentTarget)} returned 0 max cycles? ${JSON.stringify(snapshot)}`, false, 'warning');
-        if (currentTarget.getHackThreadsNeeded() === 0)
-            return log(ns, `WARNING: Attempted to schedule empty cycle ${maxCycles} x ${getTargetSummary(currentTarget)}? ${JSON.stringify(snapshot)}`, false, 'warning');
-        let firstEnding = null, lastStart = null, lastBatch = 0, cyclesScheduled = 0;
+        if (maxCycles === 0) {
+            log(ns, `WARNING: Attempt to schedule ${getTargetSummary(currentTarget)} returned 0 max cycles? ${JSON.stringify(snapshot)}`, false, 'warning');
+            return false;
+        }
+        if (currentTarget.getHackThreadsNeeded() === 0) {
+            log(ns, `WARNING: Attempted to schedule empty cycle ${maxCycles} x ${getTargetSummary(currentTarget)}? ${JSON.stringify(snapshot)}`, false, 'warning');
+            return false;
+        }
+        let firstEnding = null, lastStart = null, lastBatch = new Date(0), cyclesScheduled = 0;
         while (cyclesScheduled < maxCycles) {
             const newBatchStart = new Date((cyclesScheduled === 0) ? (firstBatchStart ?? Date.now() + queueDelay) : lastBatch.getTime() + cycleTimingDelay);
             lastBatch = new Date(newBatchStart.getTime());
             const batchTiming = getScheduleTiming(newBatchStart, currentTarget);
-            if (verbose && runOnce) logSchedule(ns, batchTiming, currentTarget); // Special log for troubleshooting batches
+            if (verbose && runOnce)
+                logSchedule(ns, batchTiming, currentTarget); // Special log for troubleshooting batches
             const newBatch = getScheduleObject(ns, batchTiming, currentTarget, scheduledTasks.length);
             if (firstEnding === null) { // Can't start anything after this first hack completes (until back at min security), or we risk throwing off timing
                 firstEnding = new Date(newBatch.hackEnd.valueOf());
             }
-            if (lastStart === null || lastStart < newBatch.firstFire) {
+            if (lastStart === null || lastStart < (newBatch.firstFire ?? newBatch.batchStart)) {
                 lastStart = new Date(newBatch.lastFire.valueOf());
             }
             if (!moneyFocus && cyclesScheduled > 0 && lastStart >= firstEnding) {
-                if (verbose) log(ns, `Had to stop scheduling at ${cyclesScheduled} of ${maxCycles} desired cycles (lastStart: ${lastStart} >= firstEnding: ${firstEnding}) ${JSON.stringify(snapshot)}`);
+                if (verbose)
+                    log(ns, `Had to stop scheduling at ${cyclesScheduled} of ${maxCycles} desired cycles (lastStart: ${lastStart} >= firstEnding: ${firstEnding}) ${JSON.stringify(snapshot)}`);
                 break;
             }
             scheduledTasks.push(newBatch);
             cyclesScheduled++;
         }
-
         for (const schedObj of scheduledTasks) {
             for (const schedItem of schedObj.scheduleItems) {
                 const discriminationArg = `Batch ${schedObj.batchNumber}-${schedItem.description}`;
                 // Args spec: [0: Target, 1: DesiredStartTime, 2: ExpectedEndTime, 3: Duration, 4: LegacyManipulationSlot, 5: DisableWarnings]
-                const args = [currentTarget.name, schedItem.start.getTime(), schedItem.end - schedItem.start, discriminationArg];
+                const args = [currentTarget.name, schedItem.start.getTime(), schedItem.end.getTime() - schedItem.start.getTime(), discriminationArg];
                 args.push(...getFlagsArgs(schedItem.toolShortName, currentTarget.name));
                 if (options.i && currentTerminalServer?.name == currentTarget.name && schedItem.toolShortName == "hack")
                     schedItem.toolShortName = "manualhack";
-                const result = await arbitraryExecution(ns, getTool(schedItem.toolShortName), schedItem.threadsNeeded, args,
-                    null, moneyFocus)
+                const result = await arbitraryExecution(ns, getTool(schedItem.toolShortName), schedItem.threadsNeeded, args, null, moneyFocus);
                 if (result == false) { // If execution fails, we have probably run out of ram.
                     log(ns, `WARNING: Scheduling failed for ${getTargetSummary(currentTarget)} ${discriminationArg} of ${cyclesScheduled} Took: ${Date.now() - start}ms`, false, 'warning');
                     currentTarget.previousCycle = `INCOMPLETE. Tried: ${cyclesScheduled} x ${getTargetSummary(currentTarget)}`;
@@ -1419,10 +1571,9 @@ export async function main(ns) {
             log(ns, `Scheduled ${cyclesScheduled} x ${getTargetSummary(currentTarget)} Took: ${Date.now() - start}ms`);
         if (moneyFocus && cyclesScheduled > 0)
             nextMoneyFocusBatchStart[currentTarget.name] = lastBatch.getTime() + cycleTimingDelay;
-        currentTarget.previousCycle = `${cyclesScheduled} x ${getTargetSummary(currentTarget)}`
+        currentTarget.previousCycle = `${cyclesScheduled} x ${getTargetSummary(currentTarget)}`;
         return true;
     }
-
     /** Keep a money-focus target's completion cadence continuous without waiting for its final worker to exit.
      * @param {NS} ns
      * @param {Server} currentTarget */
@@ -1453,28 +1604,26 @@ export async function main(ns) {
         const succeeded = await performScheduling(ns, currentTarget, snapshot, batchesToSchedule, Math.max(nextBatchStart, Date.now() + queueDelay));
         return { requested: batchesNeeded, scheduled: succeeded === true ? batchesToSchedule : 0 };
     }
-
     /** Produces a special log for troubleshooting cycle schedules */
-    let logSchedule = (ns, schedule, currentTarget) =>
+    let logSchedule = (ns, schedule, currentTarget) => {
         log(ns, `Current Time: ${formatDateTime(new Date())} Established a schedule for ${getTargetSummary(currentTarget)} from requested startTime ${formatDateTime(schedule.batchStart)}:` +
             `\n  Hack - End: ${formatDateTime(schedule.hackEnd)}  Start: ${formatDateTime(schedule.hackStart)}  Time: ${formatDuration(currentTarget.timeToHack())}` +
             `\n  Weak1- End: ${formatDateTime(schedule.firstWeakenEnd)}  Start: ${formatDateTime(schedule.firstWeakenStart)}  Time: ${formatDuration(currentTarget.timeToWeaken())}` +
             `\n  Grow - End: ${formatDateTime(schedule.growEnd)}  Start: ${formatDateTime(schedule.growStart)}  Time: ${formatDuration(currentTarget.timeToGrow())}` +
             `\n  Weak2- End: ${formatDateTime(schedule.secondWeakenEnd)}  Start: ${formatDateTime(schedule.secondWeakenStart)}  Time: ${formatDuration(currentTarget.timeToWeaken())}`);
-
+    };
     /** Produce additional args based on the hack tool name and command line flags set */
-    function getFlagsArgs(toolName, target, allowLooping = true, overrideSilentMisfires = undefined, influence=true) {
-        const args = []
+    function getFlagsArgs(toolName, target, allowLooping = true, overrideSilentMisfires = undefined, influence = true) {
+        const args = [];
         const silentMisfires = options['silent-misfires'] ||
             // Must disable misfire alerts in BNs where hack income is disabled because the money gained will always return 0
             (toolName == "hack" && (bitNodeMults.ScriptHackMoneyGain * bitNodeMults.ScriptHackMoney == 0));
         if (["hack", "grow"].includes(toolName))
-            args.push(influence&&!xpOnly&&!loopingMode&&stockDirections.get(target)?.[toolName]?1:0);
-        args.push(overrideSilentMisfires ?? (silentMisfires ? 1 : 0)); // Optional arg to disable toast warnings about e.g. a failed hack or early grow/weaken
+            args.push(influence && !xpOnly && !loopingMode && stockDirections.get(target)?.[toolName] ? 1 : 0);
+        args.push(overrideSilentMisfires === undefined ? (silentMisfires ? 1 : 0) : (overrideSilentMisfires ? 1 : 0)); // Optional arg to disable toast warnings about e.g. a failed hack or early grow/weaken
         args.push(allowLooping && loopingMode ? 1 : 0); // Argument to indicate whether the cycle should loop perpetually
         return args;
     }
-
     // returns an object that contains all 4 timed events start and end times as dates
     function getScheduleTiming(fromDate, currentTarget) {
         return buildHackBatchTiming(fromDate, {
@@ -1483,10 +1632,8 @@ export async function main(ns) {
             growTime: currentTarget.timeToGrow(),
         }, cycleTimingDelay, hackOnly);
     }
-
     function getScheduleObject(ns, batchTiming, currentTarget, batchNumber) {
-        let schedItems = [];
-
+        const schedItems = [];
         const schedHack = getScheduleItem("hack", "hack", batchTiming.hackStart, batchTiming.hackEnd, currentTarget.getHackThreadsNeeded());
         const schedWeak1 = getScheduleItem("weak1", "weak", batchTiming.firstWeakenStart, batchTiming.firstWeakenEnd, currentTarget.getWeakenThreadsNeededAfterTheft());
         // Special end-game case, if we have no choice but to hack a server to zero money, schedule back-to-back grows to restore money
@@ -1494,34 +1641,27 @@ export async function main(ns) {
         let schedGrow, schedWeak2;
         if (currentTarget.percentageStolenPerHackThread() >= 1) {
             // Use math and science to minimize total threads required to inject 1 dollar per threads, then grow that to max.
-            const growPlan = getFullStealGrowPlan(
-                () => currentTarget.getMaxMoney(),
-                () => currentTarget.adjustedGrowthRate(),
-                () => currentTarget.serverGrowthPercentage(),
-                growthThreadHardening,
-                () => actualWeakenPotency(),
-            );
-            schedItems.push(getScheduleItem("grow-from-zero", "grow", new Date(batchTiming.growStart.getTime() - (cycleTimingDelay / 8)),
-                new Date(batchTiming.growEnd.getTime() - (cycleTimingDelay / 8)), growPlan.injectThreads)); // Will put $injectThreads on the server
+            const growPlan = getFullStealGrowPlan(() => currentTarget.getMaxMoney(), () => currentTarget.adjustedGrowthRate(), () => currentTarget.serverGrowthPercentage(), growthThreadHardening, () => actualWeakenPotency());
+            schedItems.push(getScheduleItem("grow-from-zero", "grow", new Date(batchTiming.growStart.getTime() - (cycleTimingDelay / 8)), new Date(batchTiming.growEnd.getTime() - (cycleTimingDelay / 8)), growPlan.injectThreads)); // Will put $injectThreads on the server
             // This will then grow from whatever % $injectThreads is back to 100%
             schedGrow = getScheduleItem("grow", "grow", batchTiming.growStart, batchTiming.growEnd, growPlan.growThreads);
-            schedWeak2 = getScheduleItem("weak2", "weak", batchTiming.secondWeakenStart, batchTiming.secondWeakenEnd,
-                growPlan.weakenThreads);
-            if (verbose) log(ns, `INFO: Special grow strategy since percentage stolen per hack thread is 100%: G1: ${growPlan.injectThreads}, G1: ${growPlan.growThreads}, W2: ${schedWeak2.threadsNeeded} (${currentTarget.name})`);
-        } else {
+            schedWeak2 = getScheduleItem("weak2", "weak", batchTiming.secondWeakenStart, batchTiming.secondWeakenEnd, growPlan.weakenThreads);
+            if (verbose)
+                log(ns, `INFO: Special grow strategy since percentage stolen per hack thread is 100%: G1: ${growPlan.injectThreads}, G1: ${growPlan.growThreads}, W2: ${schedWeak2.threadsNeeded} (${currentTarget.name})`);
+        }
+        else {
             schedGrow = getScheduleItem("grow", "grow", batchTiming.growStart, batchTiming.growEnd, currentTarget.getGrowThreadsNeededAfterTheft());
             schedWeak2 = getScheduleItem("weak2", "weak", batchTiming.secondWeakenStart, batchTiming.secondWeakenEnd, currentTarget.getWeakenThreadsNeededAfterGrowth());
         }
-
         if (hackOnly) {
             schedItems.push(schedHack);
-        } else {
+        }
+        else {
             // Schedule hack/grow first, because they cannot be split, and start with whichever requires the biggest chunk of free RAM
             schedItems.push(...getDescendingThreadOrder(schedHack, schedHack.threadsNeeded, schedGrow, schedGrow.threadsNeeded));
             // Scheduler should ensure there's room for both, but splitting threads is annoying, so schedule the biggest first again to avoid fragmentation
             schedItems.push(...getDescendingThreadOrder(schedWeak1, schedWeak1.threadsNeeded, schedWeak2, schedWeak2.threadsNeeded));
         }
-
         const scheduleObject = {
             batchNumber: batchNumber,
             batchStart: batchTiming.batchStart,
@@ -1532,7 +1672,6 @@ export async function main(ns) {
         };
         return scheduleObject;
     }
-
     // initialize a new incomplete schedule item
     function getScheduleItem(description, toolShortName, start, end, threadsNeeded) {
         const schedItem = {
@@ -1544,7 +1683,6 @@ export async function main(ns) {
         };
         return schedItem;
     }
-
     // Intended as a high-powered "figure this out for me" run command.
     // If it can't run all the threads at once, it runs as many as it can across the spectrum of daemons available.
     /** @param {NS} ns
@@ -1556,22 +1694,21 @@ export async function main(ns) {
         // Normal scheduling prefers large hosts; money-focus balances jobs by each host's current utilization percentage.
         let preferredServerOrder = getAllServersByMaxRam().filter(server => server.hasRoot() && server.totalRam(igRes) > 1.6);
         if (balanceAcrossServers) {
-            const utilizationByServer = new Map(preferredServerOrder.map(server =>
-                [server.name, server.usedRam() / server.totalRam(igRes)]));
-            const freeRamByServer = new Map(preferredServerOrder.map(server =>
-                [server.name, server.ramAvailable(igRes)]));
+            const utilizationByServer = new Map(preferredServerOrder.map(server => [server.name, server.usedRam() / server.totalRam(igRes)]));
+            const freeRamByServer = new Map(preferredServerOrder.map(server => [server.name, server.ramAvailable(igRes)]));
             preferredServerOrder.sort((a, b) => {
-                const utilizationDiff = utilizationByServer.get(a.name) - utilizationByServer.get(b.name);
-                return utilizationDiff != 0 ? utilizationDiff : freeRamByServer.get(b.name) - freeRamByServer.get(a.name);
+                const utilizationDiff = (utilizationByServer.get(a.name) ?? 0) - (utilizationByServer.get(b.name) ?? 0);
+                return utilizationDiff != 0 ? utilizationDiff : (freeRamByServer.get(b.name) ?? 0) - (freeRamByServer.get(a.name) ?? 0);
             });
         }
-
         // IDEA: "home" is more effective at grow() and weaken() than other nodes (has multiple cores) (TODO: By how much?)
         //       so if this is one of those tools, put it at the front of the list of preferred candidates, otherwise keep home ram free if possible
         //       TODO: This effort is wasted unless we also scale down the number of threads "needed" when running on home. We will overshoot grow/weaken
         const homeIndex = preferredServerOrder.findIndex(i => i.name == "home");
         if (!balanceAcrossServers && homeIndex > -1) { // Home server might not be in the server list at all if it has insufficient RAM
             const home = preferredServerOrder.splice(homeIndex, 1)[0];
+            if (!home)
+                return false;
             if (tool.shortName == "grow" || tool.shortName == "weak" || preferredServerName == "home")
                 preferredServerOrder.unshift(home); // Send to front
             else
@@ -1585,52 +1722,64 @@ export async function main(ns) {
                 anyHacknetNodes.push(...preferredServerOrder.splice(hnNodeIndex, 1));
             preferredServerOrder.push(...anyHacknetNodes.sort((a, b) => b.totalRam(igRes) != a.totalRam(igRes) ? b.totalRam(igRes) - a.totalRam(igRes) : a.name.localeCompare(b.name)));
         }
-
         // Allow for an overriding "preferred" server to be used in the arguments, and slot it to the front regardless of the above
-        if (preferredServerName && preferredServerName != "home" /*home is handled above*/ && preferredServerOrder[0].name != preferredServerName) {
+        if (preferredServerName && preferredServerName != "home" /*home is handled above*/ && preferredServerOrder[0]?.name != preferredServerName) {
             const preferredServerIndex = preferredServerOrder.findIndex(i => i.name == preferredServerName);
-            if (preferredServerIndex != -1)
-                preferredServerOrder.unshift(preferredServerOrder.splice(preferredServerIndex, 1)[0]);
+            if (preferredServerIndex != -1) {
+                const preferred = preferredServerOrder.splice(preferredServerIndex, 1)[0];
+                if (preferred)
+                    preferredServerOrder.unshift(preferred);
+            }
             else
                 log(ns, `ERROR: Configured preferred server "${preferredServerName}" for ${tool.name} is not a valid server name`, true, 'error');
         }
-        if (verbose) log(ns, `Preferred Server ${preferredServerName ?? "(any)"} for ${threads} threads of ${tool.name} (balanced=` + `${balanceAcrossServers})` +
-            ` resulted in preferred order:${preferredServerOrder.map(s => ` ${s.name} (${formatRam(s.ramAvailable(igRes))})`)}`);
-
+        if (verbose)
+            log(ns, `Preferred Server ${preferredServerName ?? "(any)"} for ${threads} threads of ${tool.name} (balanced=` + `${balanceAcrossServers})` +
+                ` resulted in preferred order:${preferredServerOrder.map(s => ` ${s.name} (${formatRam(s.ramAvailable(igRes))})`)}`);
         // Helper function to compute the most threads a server can run
-        let computeMaxThreads = /** @param {Server} server */ function (server) {
-            if (tool.cost == 0) return 1;
+        let computeMaxThreads = (server) => {
+            if (tool.cost == 0)
+                return 1;
             let ramAvailable = server.ramAvailable(igRes);
             // Note: To be conservative, we allow double imprecision to cause this floor() to return one less than should be possible,
             //       because the game likely doesn't account for this imprecision (e.g. let 1.9999999999999998 return 1 rather than 2)
-            return Math.floor((ramAvailable / tool.cost)/*.toPrecision(14)*/);
+            return Math.floor((ramAvailable / tool.cost) /*.toPrecision(14)*/);
         };
-
-        let targetServer = null;
+        let targetServer;
         let remainingThreads = threads;
         let splitThreads = false;
         // Only scale a whole, finite money/prep weaken job on home. XP uses real threads,
         // and grow's additive money term prevents a naive core division.
-        const tag=String(args?.[3]??"");
-        const canScale=tool.shortName==="weak"&&!preferredServerName&&Number.isSafeInteger(threads)&&threads>0&&
-            (tag==="prep"||tag.startsWith("Batch "));
-        const scaled=canScale?homeWeakThreads(threads,homeCoreCount):threads;
-        const homeCandidate=rootedServersByFreeRam.find(s=>s.name==="home");
-        if(scaled<threads&&homeCandidate&&computeMaxThreads(homeCandidate)>=scaled){
-            let pid=0;
-            try{pid=await exec(ns,tool.name,"home",{threads:scaled,temporary:(tool.runOptions.temporary??true)},...(args||[]));}catch{}
-            if(pid){homeWeakThreadsSaved+=threads-scaled;return true;}
+        const tag = String(args?.[3] ?? "");
+        const canScale = tool.shortName === "weak" && !preferredServerName && Number.isSafeInteger(threads) && threads > 0 &&
+            (tag === "prep" || tag.startsWith("Batch "));
+        const scaled = canScale ? homeWeakThreads(threads, homeCoreCount) : threads;
+        const homeCandidate = rootedServersByFreeRam.find(s => s.name === "home");
+        if (scaled < threads && homeCandidate && computeMaxThreads(homeCandidate) >= scaled) {
+            let pid = 0;
+            try {
+                pid = await exec(ns, tool.name, "home", { threads: scaled, temporary: (tool.runOptions.temporary ?? true) }, ...(args || []));
+            }
+            catch { }
+            if (pid) {
+                homeWeakThreadsSaved += threads - scaled;
+                return true;
+            }
         }
         for (let i = 0; i < rootedServersByFreeRam.length && remainingThreads > 0; i++) {
-            targetServer = rootedServersByFreeRam[i];
+            const initialTargetServer = rootedServersByFreeRam[i];
+            if (!initialTargetServer)
+                continue;
+            let targetServer = initialTargetServer;
             const maxThreadsHere = Math.min(remainingThreads, computeMaxThreads(targetServer));
             if (maxThreadsHere <= 0)
                 continue; //break; HACK: We don't break here because there are cases when sort order can change (e.g. we've reserved home RAM)
-
             // If this server can handle all required threads, see if a more preferred server also has room.
             if (maxThreadsHere == remainingThreads) {
                 for (let j = 0; j < preferredServerOrder.length; j++) {
                     const nextMostPreferredServer = preferredServerOrder[j];
+                    if (!nextMostPreferredServer)
+                        continue;
                     // If the next largest server is also the current server with the most capacity, then it's the best one to pack
                     if (nextMostPreferredServer == targetServer)
                         break;
@@ -1642,18 +1791,17 @@ export async function main(ns) {
                     }
                 }
             }
-
             // If running on a non-daemon host, do a script copy check before running
             if (targetServer.name != daemonHost && !(await tool.existsOnHost(targetServer))) {
                 let missing_scripts = [tool.name];
                 if (!(await doesFileExist(ns, getFilePath('helpers.js'), targetServer.name)))
                     missing_scripts.push(getFilePath('helpers.js')); // Some tools require helpers.js. Best to copy it around.
                 if (tool.name.includes("/Tasks/contractor.js")) // HACK: When home RAM is low and we're running this tool on another sever, copy its dependencies
-                    missing_scripts.push(getFilePath('/Tasks/contractor.js.solver.js'), getFilePath('/Tasks/run-with-delay.js'))
+                    missing_scripts.push(getFilePath('/Tasks/contractor.js.solver.js'), getFilePath('/Tasks/run-with-delay.js'));
                 if (verbose)
                     log(ns, `Copying ${tool.name} and ${missing_scripts.length - 1} dependencies from ${daemonHost} to ${targetServer.name} so that it can be executed remotely.`);
-                await getNsDataThroughFile(ns, `ns.scp(ns.args.slice(2), ns.args[0], ns.args[1])`, '/Temp/copy-scripts.txt', [targetServer.name, daemonHost, ...missing_scripts])
-                missing_scripts.forEach(s => targetServer._files[s] = true); // Make note that these files now exist on the target server
+                await getNsDataThroughFile(ns, `ns.scp(ns.args.slice(2), ns.args[0], ns.args[1])`, '/Temp/copy-scripts.txt', [targetServer.name, daemonHost ?? 'home', ...missing_scripts]);
+                missing_scripts.forEach(s => targetServer._files?.add(s)); // Make note that these files now exist on the target server
                 //await ns.sleep(5); // Workaround for Bitburner bug https://github.com/danielyxie/bitburner/issues/1714 - newly created/copied files sometimes need a bit more time, even if awaited
             }
             // By default, tools executed in this way will be marked as "temporary" (not to be included in the save file or recent scripts history)
@@ -1662,51 +1810,56 @@ export async function main(ns) {
                 log(ns, `ERROR: Failed to exec ${tool.name} on server ${targetServer.name} with ${maxThreadsHere} threads`, false, 'error');
                 return false;
             }
-            if((tool.shortName==="hack"||tool.shortName==="grow")&&args?.[4]){
-                influenceScheduled[tool.shortName]+=maxThreadsHere;
-                const target=String(args[0]),row=influenceScheduled.byTarget[target]??={grow:0,hack:0};
-                row[tool.shortName]+=maxThreadsHere;
+            if ((tool.shortName === "hack" || tool.shortName === "grow") && args?.[4]) {
+                const influenceType = tool.shortName === 'hack' ? 'hack' : 'grow';
+                influenceScheduled[influenceType] += maxThreadsHere;
+                const target = String(args[0]), row = influenceScheduled.byTarget[target] ??= { grow: 0, hack: 0 };
+                row[influenceType] += maxThreadsHere;
             }
             // Decrement the threads that have been successfully scheduled
             remainingThreads -= maxThreadsHere;
             if (remainingThreads > 0) {
-                if (!(allowThreadSplitting || tool.isThreadSpreadingAllowed)) break;
-                if (verbose) log(ns, `INFO: Had to split ${threads} ${tool.name} threads across multiple servers. ${maxThreadsHere} on ${targetServer.name}`);
+                if (!(allowThreadSplitting || tool.isThreadSpreadingAllowed))
+                    break;
+                if (verbose)
+                    log(ns, `INFO: Had to split ${threads} ${tool.name} threads across multiple servers. ${maxThreadsHere} on ${targetServer.name}`);
                 splitThreads = true;
             }
         }
         // The run failed if there were threads left to schedule after we exhausted our pool of servers
         if (remainingThreads > 0 && threads < Number.MAX_SAFE_INTEGER) {
-            const keepItQuiet = options['silent-misfires'] || homeServer.ramAvailable(true) <= 16; // Don't confuse new users with transient errors when first getting going
+            const keepItQuiet = options['silent-misfires'] || (homeServer?.ramAvailable(true) ?? 0) <= 16; // Don't confuse new users with transient errors when first getting going
             log(ns, `${keepItQuiet ? 'WARN' : 'ERROR'}: Ran out of RAM to run ${tool.name} on ${splitThreads ? 'all servers (split)' : `${targetServer?.name} `}- ` +
                 `${threads - remainingThreads} of ${threads} threads were spawned.`, false, keepItQuiet ? undefined : 'error');
         }
         // if (splitThreads && !tool.isThreadSpreadingAllowed) return false; // TODO: Don't think this is needed anymore. We allow overriding with "allowThreadSplitting" in some cases, doesn't mean this is an error
         return remainingThreads == 0;
     }
-
     /** Brings the server to minimum security and maximum money to prepare for cycling scheduler activity
      * @param {NS} ns
      * @param {Server} currentTarget */
     async function prepServer(ns, currentTarget) {
         // Check if already prepped or in targeting mode, in which case presume prep server is to be skipped.
-        if (currentTarget.isPrepped() || (await currentTarget.isTargeting())) return null;
+        if (currentTarget.isPrepped() || (await currentTarget.isTargeting()))
+            return null;
         let start = Date.now();
         let now = new Date(start.valueOf());
         let weakenTool = getTool("weak"), growTool = getTool("grow");
         // Note: We must prioritize weakening before growing, or hardened security will make everything take longer
         let weakenThreadsAllowable = weakenTool.getMaxThreads(); // Note: Max is based on total ram across all servers (since thread spreading is allowed)
         let weakenThreadsNeeded = currentTarget.getWeakenThreadsNeeded();
-        if (verbose) log(ns, `INFO: Need ${weakenThreadsNeeded} threads to weaken from ${currentTarget.getSecurity()} to ${currentTarget.getMinSecurity()}. There is room for ${weakenThreadsAllowable} threads (${currentTarget.name})`);
+        if (verbose)
+            log(ns, `INFO: Need ${weakenThreadsNeeded} threads to weaken from ${currentTarget.getSecurity()} to ${currentTarget.getMinSecurity()}. There is room for ${weakenThreadsAllowable} threads (${currentTarget.name})`);
         // Plan grow if needed, but don't bother if we didn't have enough ram to schedule all weaken threads to reach min security
         let growThreadsAllowable, growThreadsNeeded, growThreadsScheduled = 0;
         if (weakenThreadsNeeded < weakenThreadsAllowable && (growThreadsNeeded = currentTarget.getGrowThreadsNeeded())) {
             // During the prep-phase only, we allow grow threads to be split, despite the risks of added security hardening, because in practice is speeds the prep phase along more than waiting for separate batches.
             growThreadsAllowable = growTool.getMaxThreads(/*^*/ true /*^*/) - weakenThreadsNeeded; // Take into account RAM that will be consumed by weaken threads scheduled
             growThreadsScheduled = Math.min(growThreadsNeeded, growThreadsAllowable - 1); // Cap at threads-1 because we assume we will need at least one of these threads for additional weaken recovery
-            if (verbose) log(ns, `INFO: Need ${growThreadsNeeded} threads to grow from ${currentTarget.getMoney()} to ${currentTarget.getMaxMoney()}. There is room for ${growThreadsAllowable} threads (${currentTarget.name})`);
+            if (verbose)
+                log(ns, `INFO: Need ${growThreadsNeeded} threads to grow from ${currentTarget.getMoney()} to ${currentTarget.getMaxMoney()}. There is room for ${growThreadsAllowable} threads (${currentTarget.name})`);
             // Calculate additional weaken threads which should be fired after the grow completes.
-            let weakenForGrowthThreadsNeeded = Math.ceil((growThreadsScheduled * growthThreadHardening / actualWeakenPotency()).toPrecision(14));
+            let weakenForGrowthThreadsNeeded = Math.ceil(Number((growThreadsScheduled * growthThreadHardening / actualWeakenPotency()).toPrecision(14)));
             // If we don't have enough room for the new weaken threads, release grow threads to make room
             const growRecoveryPlan = scalePrepGrowAndWeakenThreads(growThreadsScheduled, weakenForGrowthThreadsNeeded, growThreadsAllowable);
             if (growRecoveryPlan.scaleFactor !== undefined) { // Scale down threads to schedule until we are no longer over-subscribed
@@ -1718,7 +1871,6 @@ export async function main(ns) {
             weakenThreadsNeeded += weakenForGrowthThreadsNeeded;
             growThreadsAllowable -= weakenForGrowthThreadsNeeded; // For purposes of logging this below if we fail to schedule all grow threads
         }
-
         // Schedule weaken first, in case ram conditions change, it's more important (security affects speed of future tools)
         let prepSucceeding = true;
         let weakenThreadsScheduled = Math.min(weakenThreadsAllowable, weakenThreadsNeeded);
@@ -1727,21 +1879,18 @@ export async function main(ns) {
                 log(ns, `INFO: At this time, we only have enough RAM to schedule ${weakenThreadsScheduled} of the ${weakenThreadsNeeded} ` +
                     `prep weaken threads needed to lower the target from current security (${formatNumber(currentTarget.getSecurity())}) ` +
                     `to min security (${formatNumber(currentTarget.getMinSecurity())}) (${currentTarget.name})`);
-            prepSucceeding = await arbitraryExecution(ns, weakenTool, weakenThreadsScheduled,
-                // Note: Because we are scheduling prep tasks to fire ASAP, we should override the "silent misfires" (last arg) to true
-                [currentTarget.name, now.getTime(), currentTarget.timeToWeaken(), "prep", ...getFlagsArgs("weak", currentTarget.name, false, true)]);
+            // Because prep tasks fire ASAP, override the "silent misfires" argument to true.
+            const prepWeakenArgs = [currentTarget.name, now.getTime(), currentTarget.timeToWeaken(), "prep", ...getFlagsArgs("weak", currentTarget.name, false, true)];
+            prepSucceeding = await arbitraryExecution(ns, weakenTool, weakenThreadsScheduled, prepWeakenArgs);
             if (prepSucceeding == false)
                 log(ns, `WARN: Failed to schedule ${weakenThreadsScheduled} prep weaken threads despite there ostensibly being room for ${weakenThreadsAllowable} (${currentTarget.name})`);
         }
         // Schedule any prep grow threads next
         if (prepSucceeding && growThreadsScheduled > 0) {
-            prepSucceeding = await arbitraryExecution(ns, growTool, growThreadsScheduled,
-                [currentTarget.name, now.getTime(), currentTarget.timeToGrow(), "prep", ...getFlagsArgs("grow", currentTarget.name, false, true)],
-                undefined, undefined, /*allowThreadSplitting*/ true); // Special case: for prep we allow grow threads to be split
+            prepSucceeding = await arbitraryExecution(ns, growTool, growThreadsScheduled, [currentTarget.name, now.getTime(), currentTarget.timeToGrow(), "prep", ...getFlagsArgs("grow", currentTarget.name, false, true)], undefined, undefined, /*allowThreadSplitting*/ true); // Special case: for prep we allow grow threads to be split
             if (prepSucceeding == false)
                 log(ns, `WARN: Failed to schedule ${growThreadsScheduled} prep grow threads despite there ostensibly being room for ${growThreadsAllowable} (${currentTarget.name})`);
         }
-
         // Log a summary of what we did here today
         if (verbose && prepSucceeding && (weakenThreadsScheduled > 0 || growThreadsScheduled > 0))
             log(ns, `Prepping with ${weakenThreadsScheduled} weaken, ${growThreadsScheduled} grow threads (${weakenThreadsNeeded || 0} / ${growThreadsNeeded || 0} needed)` +
@@ -1749,36 +1898,28 @@ export async function main(ns) {
                 ' Took: ' + (Date.now() - start) + 'ms');
         return prepSucceeding;
     }
-
     /** @returns {Server[]} All hackable servers, in order of best Hack Exp to worst */
     function getXPFarmTargetsByExp() {
-        const servers = getAllServers();
-        const selectors = {
-            hasRootOrCanCrack: server => server.hasRoot() || server.canCrack(),
-            canHack: server => server.canHack(),
-            shouldHack: server => server.shouldHack(),
-            expPerSecond: server => server.getExpPerSecond(),
-        };
-        return getXpFarmTargetsByExpPolicy(servers, selectors);
-    }
-
-    /** @returns {Server} The best server to target for Hack Exp */
-    function getBestXPFarmTarget() {
-        const servers = getAllServers();
-        return getBestXpFarmTargetPolicy(servers, {
+        return getXpFarmTargetsByExpPolicy(getAllServers(), {
             hasRootOrCanCrack: server => server.hasRoot() || server.canCrack(),
             canHack: server => server.canHack(),
             shouldHack: server => server.shouldHack(),
             expPerSecond: server => server.getExpPerSecond(),
         });
     }
-
+    /** @returns {Server} The best server to target for Hack Exp */
+    function getBestXPFarmTarget() {
+        return getBestXpFarmTargetPolicy(getAllServers(), {
+            hasRootOrCanCrack: server => server.hasRoot() || server.canCrack(),
+            canHack: server => server.canHack(),
+            shouldHack: server => server.shouldHack(),
+            expPerSecond: server => server.getExpPerSecond(),
+        });
+    }
     /** A money batch must contain at least one hack thread without violating the configured steal cap. */
     function isViableMoneyTarget(server) {
-        return isViableMoneyTargetPolicy(server, moneyFocus, maxStealPercentage,
-            target => target.shouldHack(), target => target.percentageStolenPerHackThread());
+        return isViableMoneyTargetPolicy(server, moneyFocus, maxStealPercentage, target => target.shouldHack(), target => target.percentageStolenPerHackThread());
     }
-
     /** Fill genuinely spare money-focus RAM with weaken-only XP without changing target money or security. */
     async function farmMoneyFocusSpareXp(ns, currentUtilization) {
         const now = Date.now();
@@ -1789,19 +1930,15 @@ export async function main(ns) {
         if (!target || await target.isXpFarming(false))
             return;
         if (nextMoneyFocusSpareXpEnd > 0 && now >= nextMoneyFocusSpareXpEnd - 1000)
-            moneyFocusSpareXpEffectiveUtilization = Math.min(moneyFocusSpareXpUtilization, moneyFocusSpareXpSafeCeiling,
-                moneyFocusSpareXpEffectiveUtilization + 0.005);
-        const fractionOfFreeRam = Math.min(1, Math.max(0,
-            (moneyFocusSpareXpEffectiveUtilization - currentUtilization) / Math.max(0.000001, 1 - currentUtilization)));
+            moneyFocusSpareXpEffectiveUtilization = Math.min(moneyFocusSpareXpUtilization, moneyFocusSpareXpSafeCeiling, moneyFocusSpareXpEffectiveUtilization + 0.005);
+        const fractionOfFreeRam = Math.min(1, Math.max(0, (moneyFocusSpareXpEffectiveUtilization - currentUtilization) / Math.max(0.000001, 1 - currentUtilization)));
         const weakTool = getTool('weak');
-        const threads = Math.floor((weakTool.getMaxThreads(true) * fractionOfFreeRam).toPrecision(14));
+        const threads = Math.floor(Number((weakTool.getMaxThreads(true) * fractionOfFreeRam).toPrecision(14)));
         if (threads <= 0)
             return;
         const startTime = Date.now() + queueDelay;
         const duration = target.timeToWeaken();
-        const success = await arbitraryExecution(ns, weakTool, threads,
-            [target.name, startTime, duration, 'weakenForXp', ...getFlagsArgs('weak', target.name, false, true)],
-            null, true, true);
+        const success = await arbitraryExecution(ns, weakTool, threads, [target.name, startTime, duration, 'weakenForXp', ...getFlagsArgs('weak', target.name, false, true)], null, true, true);
         if (success) {
             nextMoneyFocusSpareXpEnd = startTime + duration;
             moneyFocusSpareXpWorkersMayExist = true;
@@ -1811,7 +1948,6 @@ export async function main(ns) {
                     `(requested ${formatNumber(moneyFocusSpareXpUtilization * 100)}%), ETA ${formatDuration(queueDelay + duration)}.`);
         }
     }
-
     /** Stop disposable weaken-XP workers whenever money scheduling needs their RAM. */
     async function stopMoneyFocusSpareXp(ns, reason) {
         if (!moneyFocusSpareXpWorkersMayExist)
@@ -1832,36 +1968,41 @@ export async function main(ns) {
         nextMoneyFocusSpareXpEnd = 0;
         moneyFocusSpareXpWorkersMayExist = false;
         const utilizationAfterRelease = getTotalNetworkUtilization();
-        moneyFocusSpareXpSafeCeiling = Math.min(moneyFocusSpareXpSafeCeiling,
-            Math.max(utilizationAfterRelease + 0.02, moneyFocusSpareXpEffectiveUtilization - 0.02));
+        moneyFocusSpareXpSafeCeiling = Math.min(moneyFocusSpareXpSafeCeiling, Math.max(utilizationAfterRelease + 0.02, moneyFocusSpareXpEffectiveUtilization - 0.02));
         moneyFocusSpareXpEffectiveUtilization = moneyFocusSpareXpSafeCeiling;
         moneyFocusSpareXpResumeAfter = Date.now() + Math.max(10000, queueDelay * 2);
-        lastSpareCeilingRecovery=Date.now();
+        lastSpareCeilingRecovery = Date.now();
         log(ns, `INFO: Released ${processIds.length} spare weaken-XP worker(s): ${reason}. ` +
             `Backing off the safe XP RAM ceiling to ${formatNumber(moneyFocusSpareXpSafeCeiling * 100)}%.`);
         return true;
     }
-
     let singleServerLimit = 0; // If prior cycles failed to be scheduled, force one additional server into single-server mode until we aqcuire more RAM
     let lastCycleTotalRam = 0; // Cache of total ram on the server to check whether we should attempt to lift the above restriction.
-    let targetsByExp = (/**@returns{Server[]}*/() => [])(); // Cached list of targets in order of best exp earning. We don't keep updating this, because we don't want the allocated host to change
+    let targetsByExp = []; // Cached list of targets in order of best exp earning. We don't keep updating this, because we don't want the allocated host to change
     let jobHostMappings = {};
-
     /** @param {NS} ns
      * Grind hack XP by filling a bunch of RAM with hack() / grow() / weaken() against a relatively easy target */
     async function farmHackXp(ns, fractionOfFreeRamToConsume = 1, verbose = false, numTargets = undefined) {
         if (moneyFocus)
             return 0;
-        if (!xpOnly) // Only use basic single-target hacking unless we're in XP mode
-            return await scheduleHackExpCycle(ns, getBestXPFarmTarget(), fractionOfFreeRamToConsume, verbose, false); // Grind some XP from the single best target for farming XP
+        if (!xpOnly) { // Only use basic single-target hacking unless we're in XP mode
+            const target = getBestXPFarmTarget();
+            if (!target)
+                throw new Error('No XP farming target is available.');
+            return await scheduleHackExpCycle(ns, target, fractionOfFreeRamToConsume, verbose, false); // Grind some XP from the single best target for farming XP
+        }
         // Otherwise, target multiple servers until we can't schedule any more. Each next best host should get the next best (biggest) server
         getTool("grow").isThreadSpreadingAllowed = true; // Only true when in XP mode - where each grow thread is expected to give 1$. "weak" can always spread.
         const serversByMaxRam = getAllServersByMaxRam().filter(s => s.hasRoot());
         let jobHosts = serversByMaxRam.filter(s => s.totalRam() > 128); // Get the set of servers that can be reasonably expected to host decent-sized jobs
         if (jobHosts.length == 0) // Lower our standards if we're early-game and nothing qualifies
             jobHosts = serversByMaxRam.filter(s => s.totalRam() >= 16);
-        if (verbose) log(ns, `INFO: Potential Exp Job Hosts (${jobHosts.length}): ` + jobHosts.map(s => ` ${s.name}: ${s.totalRam()}`));
-        let homeRam = homeServer.totalRam(); // If total home ram is large enough, the XP contributed by additional targets is insignificant compared to the risk of increased lag/latency.
+        if (verbose)
+            log(ns, `INFO: Potential Exp Job Hosts (${jobHosts.length}): ` + jobHosts.map(s => ` ${s.name}: ${s.totalRam()}`));
+        const currentHomeServer = homeServer;
+        if (!currentHomeServer)
+            throw new Error('The home server was not present in the scheduler network.');
+        let homeRam = currentHomeServer.totalRam(); // If total home ram is large enough, the XP contributed by additional targets is insignificant compared to the risk of increased lag/latency.
         // Determine which servers to target for XP
         numTargets = Math.min(maxTargets, Math.floor(jobHosts.filter(s => s.totalRam() > 0.01 * homeRam).length)); // Limit targets (too many creates lag which worsens performance, and need a dedicated server for each)
         const newTargets = getXPFarmTargetsByExp();
@@ -1870,7 +2011,7 @@ export async function main(ns) {
         else if (loopingMode && targetsByExp.length < numTargets) { // In looping mode, we must keep the target-host mapping stable, we only revisit if we have capacity for new targets
             targetsByExp = targetsByExp.concat(...(newTargets
                 .filter(t => !targetsByExp.includes(t)) // Only take targets not already in the target list
-                .slice(0, numTargets - targetsByExp.length)));// Only take as many as we have are willing to target right now, allowing for the future target priority order to change
+                .slice(0, numTargets - targetsByExp.length))); // Only take as many as we have are willing to target right now, allowing for the future target priority order to change
             // Immediately map any new targets to the next largest available host.
             for (let target of targetsByExp)
                 if (!(target.name in jobHostMappings))
@@ -1883,6 +2024,8 @@ export async function main(ns) {
         //log(ns, `INFO: numTargets ${numTargets}, maxTargets ${maxTargets}, targetsByExp.length ${targetsByExp.length}, homeRam ${homeRam}, hosts>homeRam ${jobHosts.filter(s => s.totalRam() > 0.01 * homeRam).length}, `);
         numTargets = Math.min(numTargets, targetsByExp.length);
         if (options.i) { // To farm intelligence, use manual hack on only the current connected server
+            if (!currentTerminalServer)
+                throw new Error('The current terminal server was not found in the discovered network.');
             if (currentTerminalServer.name != "home") {
                 numTargets = 1;
                 targetsByExp = [currentTerminalServer];
@@ -1897,31 +2040,37 @@ export async function main(ns) {
         let tryAdvanceMode = bitNodeMults.ScriptHackMoney != 0; // We can't attempt hack-based XP if it's impossible to drain server money (XP will always be 1/4) Note: We can still gain full Exp if ScriptHackMoneyGain is 0)
         let singleServerMode = false; // Start off maximizing hack threads for best targets by spreading their weaken/grow threads to other servers
         for (let i = 0; i < numTargets; i++) {
-            let lastSchedulingResult;
             // By defaults we match the host with the highest ram to the target with the largest exp-potential
             // but in looping-mode, targets are "locked" to a host once started.
-            let selectedTarget = targetsByExp[i];
-            let selectedHost = loopingMode ? jobHostMappings[i] : jobHosts[i];
+            const selectedTarget = targetsByExp[i];
+            if (!selectedTarget)
+                continue;
+            const selectedHost = loopingMode ? jobHostMappings[String(i)] : jobHosts[i];
             // If we aren't already configured for singleServerMode, switch to single-server mode if running out of hosts with high ram
-            singleServerMode = singleServerMode || (i >= (jobHosts.length - 1 - singleServerLimit) || jobHosts[i + 1].totalRam() < 1000);
+            singleServerMode = singleServerMode || (i >= (jobHosts.length - 1 - singleServerLimit) || (jobHosts[i + 1]?.totalRam() ?? 0) < 1000);
             // We can disable singleServerMode if this is the last target, since we don't need to reserve room for other targets
-            if (i == numTargets - 1) singleServerMode = false;
-            etas.push(lastSchedulingResult = (await scheduleHackExpCycle(ns, selectedTarget, fractionOfFreeRamToConsume, verbose, tryAdvanceMode, selectedHost, singleServerMode)) || Number.MAX_SAFE_INTEGER);
-            if (lastSchedulingResult == Number.MAX_SAFE_INTEGER) break; // Stop scheduling targets if the last attempt failed
+            if (i == numTargets - 1)
+                singleServerMode = false;
+            const lastSchedulingResult = (await scheduleHackExpCycle(ns, selectedTarget, fractionOfFreeRamToConsume, verbose, tryAdvanceMode, selectedHost ?? null, singleServerMode)) || Number.MAX_SAFE_INTEGER;
+            etas.push(Number(lastSchedulingResult));
+            if (lastSchedulingResult == Number.MAX_SAFE_INTEGER)
+                break; // Stop scheduling targets if the last attempt failed
         }
-        if (verbose) log(ns, `INFO: farmHackXp has processed ${numTargets} targets.`);
+        if (verbose)
+            log(ns, `INFO: farmHackXp has processed ${numTargets} targets.`);
         // Wait for all job scheduling threads to return, and sleep for the smallest cycle time remaining
         return Math.max(0, Math.min(...etas));
     }
-
     // In case we've misfired a bit, this helper can wait a short while to see if we can start a new cycle right as the last one completes.
     async function waitForCycleEnd(ns, server, maxWaitTime = 200, waitInterval = 5) {
         const eta = nextXpCycleEnd[server.name];
-        if (verbose) return log(ns, `WARNING: ${server.name} FarmXP process is still in progress from a prior run. Completion time is unknown...`);
+        if (verbose)
+            return log(ns, `WARNING: ${server.name} FarmXP process is still in progress from a prior run. Completion time is unknown...`);
         const activeCycleTimeLeft = (eta || 0) - Date.now();
         let stillBusy;
-        if (verbose) log(ns, `Waiting for last ${server.name} FarmXP process to complete... (ETA ${eta ? formatDuration(activeCycleTimeLeft) : 'unknown'})`);
-        while (stillBusy = server.isXpFarming(false) && maxWaitTime > 0) {
+        if (verbose)
+            log(ns, `Waiting for last ${server.name} FarmXP process to complete... (ETA ${eta ? formatDuration(activeCycleTimeLeft) : 'unknown'})`);
+        while (stillBusy = Boolean(server.isXpFarming(false)) && maxWaitTime > 0) {
             await ns.sleep(waitInterval); // Sleep a very short while, then get a fresh process list to check again whether the process is done
             maxWaitTime -= waitInterval;
         }
@@ -1929,23 +2078,27 @@ export async function main(ns) {
             log(ns, `WARNING: ${server.name} FarmXP process is ` + (eta ? `more than ${formatDuration(-activeCycleTimeLeft)} overdue...` : 'still in progress from a prior run...'));
         return !stillBusy;
     }
-
-    let farmXpReentryLock = []; // A dictionary of server names and whether we're currently scheduling / polling for its cycle to end
-    let nextXpCycleEnd = []; // A dictionary of server names and when their next XP farming cycle is expected to end
+    let farmXpReentryLock = {}; // A dictionary of server names and whether we're currently scheduling / polling for its cycle to end
+    let nextXpCycleEnd = {}; // A dictionary of server names and when their next XP farming cycle is expected to end
     let loopsHackThreadsByServer = {}, loopsByServer_Grow = {}, loopsByServer_Weaken = {}; // Tracks active looping scripts
     /** @param {NS} ns
      * @param {Server} server - The server that will be targetted
      * @param {Server} allocatedServer - You may designate a specific server on which to execute scripts. **/
     async function scheduleHackExpCycle(ns, server, percentOfFreeRamToConsume, verbose, advancedMode, allocatedServer = null, singleServer = false) {
         //if (verbose) log(ns, `scheduleHackExpCycle advancedMode=${advancedMode} singleServer=${singleServer} allocatedServer=${allocatedServer?.name ?? "(any)"} targetting=${server.name}`);
-        if (!server.hasRoot() && server.canCrack()) await doRoot(ns, server); // Get root if we do not already have it.
-        if (!server.hasRoot()) return log(ns, `ERROR: Cannot farm XP from unrooted server ${server.name}`, true, 'error');
+        if (!server.hasRoot() && server.canCrack())
+            await doRoot(ns, server); // Get root if we do not already have it.
+        if (!server.hasRoot())
+            return log(ns, `ERROR: Cannot farm XP from unrooted server ${server.name}`, true, 'error');
         // If we are already farming XP from this server, wait for it to complete (if the last cycle is almost done) or skip scheduling more work
         const eta = nextXpCycleEnd[server.name];
         const activeCycleTimeLeft = (eta || 0) - Date.now();
-        if (activeCycleTimeLeft > 1000) return activeCycleTimeLeft; // If we're more than 1s away from the expected fire time, just wait for the next loop, don't even check for early completion
-        if (farmXpReentryLock[server.name] == true) return; // Ensure more than one concurrent callback isn't trying to schedule this server's faming cycle
-        const [logPrefix, toastLevel] = options['silent-misfires'] ? ['INFO:', undefined] : ['WARNING:', 'warning'];
+        if (activeCycleTimeLeft > 1000)
+            return activeCycleTimeLeft; // If we're more than 1s away from the expected fire time, just wait for the next loop, don't even check for early completion
+        if (farmXpReentryLock[server.name] == true)
+            return; // Ensure more than one concurrent callback isn't trying to schedule this server's faming cycle
+        const logPrefix = options['silent-misfires'] ? 'INFO:' : 'WARNING:';
+        const toastLevel = options['silent-misfires'] ? undefined : 'warning';
         try {
             farmXpReentryLock[server.name] = true;
             let expTool; // The tool we will use to farm XP (can be hack, grow, or weaken depending on the situation)
@@ -1953,10 +2106,12 @@ export async function main(ns) {
             if (advancedMode) { // We get the most XP by using max possible hack threads while keeping money just above 0 (so that we get full hack() exp)
                 expTool = options.i ? getTool("manualhack") : getTool("hack");
                 expTime = server.timeToHack();
-            } else if (server.getSecurity() > server.getMinSecurity()) { // If the server isn't at min-security, we should do that (to reduce hack/grow/weaken time to the minimum)
+            }
+            else if (server.getSecurity() > server.getMinSecurity()) { // If the server isn't at min-security, we should do that (to reduce hack/grow/weaken time to the minimum)
                 expTool = getTool("weak");
                 expTime = server.timeToWeaken();
-            } else { // If the server is at min-security, we should farm grow(), since it takes less time (80%) than weaken(). Once at max-money, grow will no longer reduce security.
+            }
+            else { // If the server is at min-security, we should farm grow(), since it takes less time (80%) than weaken(). Once at max-money, grow will no longer reduce security.
                 expTool = getTool("grow");
                 expTime = server.timeToGrow();
             }
@@ -1971,12 +2126,11 @@ export async function main(ns) {
                             `still in progress from a prior run. ETA unknown, assuming '${expTool.name}' time: ${formatDuration(expTime)}`));
                     return eta ? (activeCycleTimeLeft > 0 ? activeCycleTimeLeft : 10 /* If we're overdue, sleep only 10 ms before checking again */) : expTime /* Have no ETA, sleep for expTime */;
                 }
-                threads = Math.floor(((allocatedServer == null ? expTool.getMaxThreads() : allocatedServer.ramAvailable() / expTool.cost) * percentOfFreeRamToConsume).toPrecision(14));
+                threads = Math.floor(Number(((allocatedServer == null ? expTool.getMaxThreads() : allocatedServer.ramAvailable() / expTool.cost) * percentOfFreeRamToConsume).toPrecision(14)));
                 if (threads == 0)
                     return log(ns, `${logPrefix} Cannot farm XP from ${server.name}, threads == 0 for ${getStrAllocatedServer()}`, false, toastLevel);
             }
-
-            let growThreadsNeeded, weakenThreadsNeeded; // Used in advanced mode
+            let growThreadsNeeded = 0, weakenThreadsNeeded = 0; // Used in advanced mode
             if (advancedMode) { // Need to keep server money above zero, and security at minimum to farm xp from hack();
                 const effectiveHackThreads = Math.ceil(1 / server.percentageStolenPerHackThread()); // Only this many hack threads "count" for stealing/hardening. The rest get a 'free ride'
                 if (!loopRunning && threads <= effectiveHackThreads) {
@@ -1986,7 +2140,7 @@ export async function main(ns) {
                 }
                 growThreadsNeeded = Math.ceil(effectiveHackThreads * recoveryThreadPadding); // To hack for money, server must have at least 1$ per thread that "counts" for the steal (threads required to steal 100%)
                 const securityHardeningToCombat = Math.max(effectiveHackThreads * hackThreadHardening + growThreadsNeeded * growthThreadHardening, // Security that will be incurred hack() + grow() threads
-                    server.getSecurity() - server.getMinSecurity()); // If the current security level is higher than this, add enough weaken threads to correct it
+                server.getSecurity() - server.getMinSecurity()); // If the current security level is higher than this, add enough weaken threads to correct it
                 weakenThreadsNeeded = Math.ceil(securityHardeningToCombat / actualWeakenPotency() * recoveryThreadPadding);
                 const priorThreads = threads;
                 if (singleServer) // If set to only use a single server, free up the hack threads to make room for recovery threads on the same host
@@ -2009,7 +2163,6 @@ export async function main(ns) {
                     return await scheduleHackExpCycle(ns, server, percentOfFreeRamToConsume, verbose, false, allocatedServer, singleServer);
                 }
             }
-
             let now = Date.now();
             let scheduleTime = now + queueDelay;
             let msToCycleEnd = queueDelay + (loopingMode ? expTime * 4.0 : expTime);
@@ -2019,12 +2172,13 @@ export async function main(ns) {
             // Schedule the FarmXP threads first, ensuring that they are not split (if they our split, our hack threads above 'effectiveHackThreads' lose their free ride)
             let success = true;
             if (!loopRunning) { // In looping mode, we only schedule one FarmXp (hack) loop, so skip this if one is already running
-                const farmXpArgs = [server.name, scheduleTime, expTime, "FarmXP", ...getFlagsArgs(expTool.shortName, server.name, allowLoop, true,false)];
-                if (verbose) log(ns, `Scheduling ${threads}x ${expTool.shortName} on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
+                const farmXpArgs = [server.name, scheduleTime, expTime, "FarmXP", ...getFlagsArgs(expTool.shortName, server.name, allowLoop, true, false)];
+                if (verbose)
+                    log(ns, `Scheduling ${threads}x ${expTool.shortName} on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
                 success = await arbitraryExecution(ns, expTool, threads, farmXpArgs, allocatedServer?.name);
             }
-            if (success && allowLoop) loopsHackThreadsByServer[server.name] = threads;
-
+            if (success && allowLoop)
+                loopsHackThreadsByServer[server.name] = threads;
             if (advancedMode) { // Need to keep server money above zero, and security at minimum to farm xp from hack();
                 const weakDesiredFireTime = (scheduleTime + expTime * 2 / 3); //  Time this to resolve at 2/3 * time-to-hack after each hack fires
                 let scheduleWeak = weakDesiredFireTime - server.timeToWeaken();
@@ -2032,21 +2186,24 @@ export async function main(ns) {
                 let scheduleGrow = growDesiredFireTime - server.timeToGrow(); // TODO: This first grow will run at increased security, so it will take longer to fire. How much longer?
                 // Scheduled times might be negative, because "grow" / "weaken" take longer to run than "hack"
                 // This is fine, it just means we'll have one hack misfire before recovery threads "catch up" to the loop
-                while (scheduleWeak < queueDelay) scheduleWeak += expTime;
-                while (scheduleGrow < queueDelay) scheduleGrow += expTime;
+                while (scheduleWeak < queueDelay)
+                    scheduleWeak += expTime;
+                while (scheduleGrow < queueDelay)
+                    scheduleGrow += expTime;
                 // Hack runs 4 times per weaken, so in looping mode we need to schedule 4 weaken loops to keep up with one hack loop.
                 do {
                     const allWeakLoopsScheduled = loopingMode && (loopsByServer_Weaken[server.name] ?? 0) >= 4;
                     //log(ns, `allowLoop: ${allowLoop} allWeakLoopsScheduled: ${allWeakLoopsScheduled} for ${server.name} (loops: ${loopsByServer_Weaken[server.name]})`);
-                    if (allWeakLoopsScheduled) break;
-                    if (verbose) log(ns, `Scheduling ${weakenThreadsNeeded}x weak on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
-                    success &&= await arbitraryExecution(ns, getTool("weak"), weakenThreadsNeeded,
-                        [server.name, scheduleWeak, server.timeToWeaken(), "weakenForXp", ...getFlagsArgs("weak", server.name, allowLoop, true)],
-                        singleServer ? allocatedServer?.name : null, !singleServer);
+                    if (allWeakLoopsScheduled)
+                        break;
+                    if (verbose)
+                        log(ns, `Scheduling ${weakenThreadsNeeded}x weak on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
+                    success &&= await arbitraryExecution(ns, getTool("weak"), weakenThreadsNeeded, [server.name, scheduleWeak, server.timeToWeaken(), "weakenForXp", ...getFlagsArgs("weak", server.name, allowLoop, true)], singleServer ? allocatedServer?.name : null, !singleServer);
                     if (success && allowLoop && !allWeakLoopsScheduled)
                         loopsByServer_Weaken[server.name] = 1 + (loopsByServer_Weaken[server.name] ?? 0);
-                    if (verbose) log(ns, `Looping ${weakenThreadsNeeded} x Weak starting in ${Math.round(scheduleWeak - now)}ms, ` +
-                        `Tick: ${Math.round(msToCycleEnd)}ms on ${allocatedServer?.name ?? '(any server)'} targeting "${server.name}"`);
+                    if (verbose)
+                        log(ns, `Looping ${weakenThreadsNeeded} x Weak starting in ${Math.round(scheduleWeak - now)}ms, ` +
+                            `Tick: ${Math.round(msToCycleEnd)}ms on ${allocatedServer?.name ?? '(any server)'} targeting "${server.name}"`);
                     // The next loop (if any) we schedule needs to be offset by an additional +expTime
                     scheduleWeak += expTime;
                 } while (loopingMode); // In looping mode, set up additional recovery loops
@@ -2054,15 +2211,16 @@ export async function main(ns) {
                 do {
                     const allGrowLoopsScheduled = loopingMode && (loopsByServer_Grow[server.name] ?? 0) >= 4;
                     //log(ns, `allowLoop: ${allowLoop} allGrowLoopsScheduled: ${allGrowLoopsScheduled} for ${server.name} (loops: ${loopsByServer_Grow[server.name]})`);
-                    if (allGrowLoopsScheduled) break;
-                    if (verbose) log(ns, `Scheduling ${growThreadsNeeded}x grow on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
-                    success &&= await arbitraryExecution(ns, getTool("grow"), growThreadsNeeded,
-                        [server.name, scheduleGrow, server.timeToGrow(), "growForXp", ...getFlagsArgs("grow", server.name, allowLoop, true,false)],
-                        singleServer ? allocatedServer?.name : null, !singleServer);
+                    if (allGrowLoopsScheduled)
+                        break;
+                    if (verbose)
+                        log(ns, `Scheduling ${growThreadsNeeded}x grow on ${allocatedServer?.name ?? "(any)"} targetting ${server.name}`);
+                    success &&= await arbitraryExecution(ns, getTool("grow"), growThreadsNeeded, [server.name, scheduleGrow, server.timeToGrow(), "growForXp", ...getFlagsArgs("grow", server.name, allowLoop, true, false)], singleServer ? allocatedServer?.name : null, !singleServer);
                     if (success && allowLoop && !allGrowLoopsScheduled)
                         loopsByServer_Grow[server.name] = 1 + (loopsByServer_Grow[server.name] ?? 0);
-                    if (verbose) log(ns, `Looping ${growThreadsNeeded} x Grow starting in ${Math.round(scheduleGrow - now)}ms, ` +
-                        `Tick: ${Math.round(msToCycleEnd)}ms on ${allocatedServer?.name ?? '(any server)'} targeting "${server.name}"`);
+                    if (verbose)
+                        log(ns, `Looping ${growThreadsNeeded} x Grow starting in ${Math.round(scheduleGrow - now)}ms, ` +
+                            `Tick: ${Math.round(msToCycleEnd)}ms on ${allocatedServer?.name ?? '(any server)'} targeting "${server.name}"`);
                     // The next loop (if any) we schedule needs to be offset by an additional +expTime
                     scheduleGrow += expTime;
                 } while (loopingMode); // In looping mode, set up additional recovery loops
@@ -2070,11 +2228,13 @@ export async function main(ns) {
                 //    `${server.getSecurity().toPrecision(3)} of ${server.getMinSecurity().toPrecision(3)}`);
                 //log(ns, `Planned start: Hack: ${Math.round(scheduleTime - now)} Grow: ${Math.round(scheduleGrow - now)} ` +
                 //    `Weak: ${Math.round(scheduleWeak - now)} Tick: ${Math.round(msToCycleEnd)} Cycle: ${threads} / ${growThreadsNeeded} / ${weakenThreadsNeeded}`);
-                if (verbose) log(ns, `Exp Cycle: ${threads} x Hack in ${Math.round(scheduleTime - now + expTime)}ms, ` +
-                    `${growThreadsNeeded} x Grow in ${Math.round((scheduleGrow - now + server.timeToGrow()) % msToCycleEnd)}ms, ` + // TODO: This "in ...ms" time seems messed up. Need a comment at least
-                    `${weakenThreadsNeeded} x Weak in ${Math.round((scheduleWeak - now + server.timeToWeaken()) % msToCycleEnd)}ms, ` +
-                    `Tick: ${Math.round(msToCycleEnd)}ms on ${allocatedServer?.name ?? '(any server)'} targeting "${server.name}"`);
-            } else if (verbose)
+                if (verbose)
+                    log(ns, `Exp Cycle: ${threads} x Hack in ${Math.round(scheduleTime - now + expTime)}ms, ` +
+                        `${growThreadsNeeded} x Grow in ${Math.round((scheduleGrow - now + server.timeToGrow()) % msToCycleEnd)}ms, ` + // TODO: This "in ...ms" time seems messed up. Need a comment at least
+                        `${weakenThreadsNeeded} x Weak in ${Math.round((scheduleWeak - now + server.timeToWeaken()) % msToCycleEnd)}ms, ` +
+                        `Tick: ${Math.round(msToCycleEnd)}ms on ${allocatedServer?.name ?? '(any server)'} targeting "${server.name}"`);
+            }
+            else if (verbose)
                 log(ns, `In ${formatDuration(msToCycleEnd)}, ${threads} ${expTool.shortName} threads will fire against ${server.name} on ${allocatedServer?.name ?? '(any server)'} (for Hack Exp)`);
             if (!success) { // If some aspect scheduling fails, we should try adjusting our future scheduling tactics to attempt to use less RAM
                 if (singleServerLimit >= maxTargets && maxTargets > 1)
@@ -2082,19 +2242,18 @@ export async function main(ns) {
                 else
                     singleServerLimit++;
             }
-            // Note: Plan to wake up soon after our planned exp cycle has fired 
+            // Note: Plan to wake up soon after our planned exp cycle has fired
             return success ? msToCycleEnd + 10 : false; // TODO: In advance mode, we can probably return a longer delay, since there's no need to wake up often in looping mode
-        } finally {
+        }
+        finally {
             farmXpReentryLock[server.name] = false;
         }
     }
-
     /** Helper to kill a list of process ids
      * @param {NS} ns **/
     async function killProcessIds(ns, processIds) {
         return await runCommand(ns, `ns.args.forEach(ns.kill)`, '/Temp/kill-pids.js', processIds);
     }
-
     /** Ensure remote hosts execute the current worker code instead of stale files from an earlier hack.js version.
      * @param {NS} ns */
     async function syncHackToolsToWorkerHosts(ns) {
@@ -2103,7 +2262,7 @@ export async function main(ns) {
         for (const server of getAllServers()) {
             if (server.name == daemonHost || !server.hasRoot() || server.totalRam() <= 1.6)
                 continue;
-            if (await ns.scp(workerFiles, server.name, daemonHost)) {
+            if (await ns.scp(workerFiles, server.name, daemonHost ?? 'home')) {
                 workerFiles.forEach(file => server._files?.add(file.startsWith('/') ? file.substring(1) : file));
                 syncedHosts++;
             }
@@ -2111,17 +2270,16 @@ export async function main(ns) {
         if (syncedHosts > 0)
             log(ns, `INFO: Synchronized ${workerFiles.length} hack worker file(s) to ${syncedHosts} rooted RAM host(s).`);
     }
-
     /** Kill batch workers from a previous hack.js instance before this instance starts scheduling.
      * @param {NS} ns
      * @param {string} reason */
     async function killExistingBatchWorkers(ns, reason) {
-        const batchToolNames = new Set(hackTools.map(tool => tool.name.split('/').pop()));
+        const batchToolNames = new Set(hackTools.map(tool => tool.name.split('/').pop() ?? ''));
         const findStalePids = () => allHostNames.flatMap(hostName => processList(ns, hostName, false)
-            .filter(process => batchToolNames.has(String(process.filename || '').split('/').pop()) &&
-                String(process.args?.[3] || '').startsWith('Batch'))
+            .filter(process => batchToolNames.has(String(process.filename || '').split('/').pop() ?? '') &&
+            String(process.args?.[3] || '').startsWith('Batch'))
             .map(process => process.pid));
-        const killInChunks = async processIds => {
+        const killInChunks = async (processIds) => {
             const chunkSize = 1000;
             for (let offset = 0; offset < processIds.length; offset += chunkSize) {
                 const killPid = await killProcessIds(ns, processIds.slice(offset, offset + chunkSize));
@@ -2143,19 +2301,18 @@ export async function main(ns) {
             psCache = {};
         }
     }
-
     /** @param {Server} server **/
     function addServer(ns, server, verbose) {
-        if (verbose) log(ns, `Adding a new server to all lists: ${server}`);
+        if (verbose)
+            log(ns, `Adding a new server to all lists: ${server}`);
         _allServers.push(server);
         if (server.name == daemonHost)
             homeServer = server;
         resetServerSortCache(); // Reset the cached sorted lists of objects
     }
-
     function removeServerByName(ns, deletedHostName) {
         // Remove from the list of server names
-        let findIndex = allHostNames.indexOf(deletedHostName)
+        let findIndex = allHostNames.indexOf(deletedHostName);
         if (findIndex === -1)
             log(ns, `ERROR: Failed to find server with the name "${deletedHostName}" in the allHostNames list.`, true, 'error');
         else
@@ -2171,46 +2328,42 @@ export async function main(ns) {
         }
         resetServerSortCache(); // Reset the cached sorted lists of objects
     }
-
     // Helper to construct our server lists from a list of all host names
     async function buildServerList(ns, verbose = false) {
         // Get list of servers (i.e. all servers on first scan, or newly purchased servers on subsequent scans)
-        let scanResult = await getNsDataThroughFile(ns, 'scanAllServers(ns)');
+        let scanResult = await getNsDataThroughFile(ns, 'scanAllServers(ns)', null, null, null, null, null, null, parseStringArray);
         // Normal mode preserves hash production. Money-focus may explicitly spend this RAM on hacking income.
         if (!moneyFocus || preserveHacknetServers)
-            scanResult = scanResult.filter(hostName => !isHacknetHostName(hostName))
+            scanResult = scanResult.filter(hostName => !isHacknetHostName(hostName));
         // Remove all servers we currently have added that are no longer being returned by the above query
         for (const hostName of allHostNames.filter(hostName => !scanResult.includes(hostName)))
             removeServerByName(ns, hostName);
         // Check if any of the servers are new to us
-        const newServers = scanResult.filter(hostName => !allHostNames.includes(hostName))
-        if (newServers.length == 0) return; // If not, we're done
+        const newServers = scanResult.filter(hostName => !allHostNames.includes(hostName));
+        if (newServers.length == 0)
+            return; // If not, we're done
         // Update our list of known hostnames
         allHostNames.push(...newServers);
         // Need to refresh static server info, since there are now new servers to gather information from
         await getStaticServerData(ns);
         // Construct server objects for each new server added
         for (const hostName of newServers)
-            addServer(ns, new Server(ns, hostName, verbose));
+            addServer(ns, new Server(ns, hostName), verbose);
     }
-
     /** @returns {Server[]} A list of all server objects */
     function getAllServers() { return _allServers; }
-
     /** @returns {Server} A list of all server objects */
     function getServerByName(hostname) {
-        const findResult = getAllServers().find(s => s.name == hostname)
+        const findResult = getAllServers().find(s => s.name == hostname);
         // Below can be used for debugging, but generally we allow a failed attempt to find a server (at startup)
         // if (!findResult) throw new Error(`Failed to find server for "${hostname}" in list of servers: ${getAllServers().map(s => s.name)}`);
         return findResult;
     }
-
     // Note: We maintain copies of the list of servers, in different sort orders, to reduce re-sorting time on each iteration
-    let _serverListByFreeRam = (/**@returns{Server[]}*/() => undefined)();
-    let _serverListByMaxRam = (/**@returns{Server[]}*/() => undefined)();
-    let _serverListByTargetOrder = (/**@returns{Server[]}*/() => undefined)();
+    let _serverListByFreeRam;
+    let _serverListByMaxRam;
+    let _serverListByTargetOrder;
     const resetServerSortCache = () => _serverListByFreeRam = _serverListByMaxRam = _serverListByTargetOrder = undefined;
-
     /** @param {Server[]} toSort
      * @param {(a: Server, b: Server) => number} compareFn
      * @returns {Server[]} List sorted by the specified compare function */
@@ -2218,7 +2371,6 @@ export async function main(ns) {
         toSort.sort(compareFn);
         return toSort;
     }
-
     /** @returns {Server[]} Sorted by most free (available) ram to least */
     function getAllServersByFreeRam() {
         return _sortServersAndReturn(_serverListByFreeRam ??= getAllServers().slice(), function (a, b) {
@@ -2226,7 +2378,6 @@ export async function main(ns) {
             return ramDiff != 0.0 ? ramDiff : sortServerTieBreaker(a, b);
         });
     }
-
     /** @returns {Server[]} Sorted by most max ram to least */
     function getAllServersByMaxRam() {
         return _sortServersAndReturn(_serverListByMaxRam ??= getAllServers().slice(), function (a, b) {
@@ -2234,7 +2385,6 @@ export async function main(ns) {
             return ramDiff != 0.0 ? ramDiff : sortServerTieBreaker(a, b);
         });
     }
-
     /** Comparison function that breaks ties when sorting two servers
      * @param {Server} a
      * @param {Server} b
@@ -2245,7 +2395,6 @@ export async function main(ns) {
             (Number("1" + a.name.substring(purchasedServersName.length + 1)) - Number("1" + b.name.substring(purchasedServersName.length + 1))) :
             a.name.localeCompare(b.name); // Other servers, basic sort by name
     }
-
     /** @param {number} homeRam Current ram on the home server (if low, priorities change slightly)
      * @returns {Promise<Server[]>} Sorted in the order we should prioritize spending ram on targeting them (for hacking) */
     async function getAllServersByTargetOrder(homeRam) {
@@ -2256,9 +2405,12 @@ export async function main(ns) {
             dictIsTargeting[server.name] = await server.isTargeting();
         return _sortServersAndReturn(_serverListByTargetOrder, function (a, b) {
             const aShouldHack = a.shouldHack(), bShouldHack = b.shouldHack();
-            if (aShouldHack != bShouldHack) return aShouldHack ? -1 : 1;
-            if (!aShouldHack) return sortServerTieBreaker(a, b);
-            if (a.canHack() != b.canHack()) return a.canHack() ? -1 : 1; // Sort all hackable servers first
+            if (aShouldHack != bShouldHack)
+                return aShouldHack ? -1 : 1;
+            if (!aShouldHack)
+                return sortServerTieBreaker(a, b);
+            if (a.canHack() != b.canHack())
+                return a.canHack() ? -1 : 1; // Sort all hackable servers first
             // In xp-only mode, make the targeting order consist with the current cached "targetsByExp" order
             if (xpOnly) {
                 let targetIdxA = targetsByExp.indexOf(a);
@@ -2267,59 +2419,71 @@ export async function main(ns) {
                     return targetIdxA == -1 ? 1 : targetIdxB == -1 ? -1 : targetIdxA < targetIdxB ? -1 : 1;
             }
             // In BN8 stocks are the main income; prep held targets before unheld ones.
-            if(bitNodeN===8&&a.canHack()&&b.canHack()){
-                const aHeld=(stockBoosts.get(a.name)??1)>1,bHeld=(stockBoosts.get(b.name)??1)>1;
-                if(aHeld!==bHeld)return aHeld?-1:1;
+            if (bitNodeN === 8 && a.canHack() && b.canHack()) {
+                const aHeld = (stockBoosts.get(a.name) ?? 1) > 1, bHeld = (stockBoosts.get(b.name) ?? 1) > 1;
+                if (aHeld !== bHeld)
+                    return aHeld ? -1 : 1;
             }
             // Next, Sort already-prepped servers to the front (they can be hacked now)
             let aIsPrepped = (a.isPrepped() || dictIsTargeting[a.name]); // Assume that if we're targetting a server, it's prepped
             let bIsPrepped = (b.isPrepped() || dictIsTargeting[b.name]);
-            if (aIsPrepped != bIsPrepped) return aIsPrepped ? -1 : 1;
-            if (!a.canHack()) return a.requiredHackLevel - b.requiredHackLevel; // Not-yet-hackable servers are sorted by lowest hack requirement (earliest unlock)
+            if (aIsPrepped != bIsPrepped)
+                return aIsPrepped ? -1 : 1;
+            if (!a.canHack())
+                return a.requiredHackLevel - b.requiredHackLevel; // Not-yet-hackable servers are sorted by lowest hack requirement (earliest unlock)
             //if (!a.isPrepped()) return a.timeToWeaken() - b.timeToWeaken(); // Unprepped servers are sorted by lowest time to weaken
             // To speed things along for new players starting BN 1.1, select targetes by lowest security
             if (homeRam == 8) {
                 let lowestSec = a.getSecurity() - b.getSecurity();
-                if (lowestSec != 0) return lowestSec;
+                if (lowestSec != 0)
+                    return lowestSec;
             }
             // For ready-to-hack servers, the sort order is based on money, RAM cost, and cycle time
-            const aBoost=stockBoosts.get(a.name)??1,bBoost=stockBoosts.get(b.name)??1;
-            let bestGains = bitNodeN===8&&aBoost!==bBoost?bBoost-aBoost:
-                b.getMoneyPerRamSecond()*bBoost-a.getMoneyPerRamSecond()*aBoost;
-            if(bestGains===0&&stockPositions.length)
-                bestGains=bBoost-aBoost; // Groups of prepped and un-prepped servers are sorted by most money/ram.second
-            if (bestGains != 0) return bestGains;
+            const aBoost = stockBoosts.get(a.name) ?? 1, bBoost = stockBoosts.get(b.name) ?? 1;
+            let bestGains = bitNodeN === 8 && aBoost !== bBoost ? bBoost - aBoost :
+                b.getMoneyPerRamSecond() * bBoost - a.getMoneyPerRamSecond() * aBoost;
+            if (bestGains === 0 && stockPositions.length)
+                bestGains = bBoost - aBoost; // Groups of prepped and un-prepped servers are sorted by most money/ram.second
+            if (bestGains != 0)
+                return bestGains;
             // In the unlikely event that two servers have the same gains, sort them alphabetically to ensure a stable sort
-            return a.name.localeCompare(b.name)
+            return a.name.localeCompare(b.name);
         });
     }
-
-    async function runCommand(ns, ...args) {
-        return await runCommand_Custom(ns, getFnRunViaNsExec(ns, daemonHost), ...args);
+    async function runCommand(ns, command, fileName = null, args = [], verbose = false, maxRetries = 5, retryDelayMs = 50, silent = false) {
+        return await runCommand_Custom(ns, getFnRunViaNsExec(ns, daemonHost ?? 'home'), command, fileName, args, verbose, maxRetries, retryDelayMs, silent);
     }
-    /** A custom daemon.js wrapper around the helpers.js ram-dodging function which uses exec rather than run
-     * @param {NS} ns The nestcript instance passed to your script's main entry point
-     * @param {string} command The ns command that should be invoked to get the desired data (e.g. "ns.getServer('home')" )
-     * @param {string?} fName (default "/Temp/{command-name}.txt") The name of the file to which data will be written to disk by a temporary process
-     * @param {any[]?} args args to be passed in as arguments to command being run as a new script.
-     * @param {boolean?} verbose (default false) If set to true, pid and result of command are logged. */
-    async function getNsDataThroughFile(ns, command, fName, args = [], verbose, maxRetries, retryDelayMs, silent) {
-        return await getNsDataThroughFile_Custom(ns, getFnRunViaNsExec(ns, daemonHost), command, fName, args, verbose, maxRetries, retryDelayMs, silent);
+    async function getNsDataThroughFile(ns, command, fName = null, args = null, verbose = null, maxRetries = null, retryDelayMs = null, silent = null, parseResult) {
+        const host = daemonHost;
+        if (host === null)
+            throw new Error('The hacking scheduler has not selected its helper host yet.');
+        const runViaNsExec = getFnRunViaNsExec(ns, host);
+        if (parseResult)
+            return await getNsDataThroughFile_Custom(ns, runViaNsExec, command, fName, args, verbose, maxRetries, retryDelayMs, silent, parseResult);
+        return await getNsDataThroughFile_Custom(ns, runViaNsExec, command, fName, args, verbose, maxRetries, retryDelayMs, silent);
     }
     function getHomeProcIsAlive(ns) {
-        return (pid) => processList(ns, daemonHost, false).some(p => p.pid === pid);
+        return (pid) => processList(ns, daemonHost ?? 'home', false).some(p => p.pid === pid);
     }
-
     async function establishMultipliers(ns) {
-        if (verbose) log(ns, "establishMultipliers");
+        if (verbose)
+            log(ns, "establishMultipliers");
         bitNodeMults = await tryGetBitNodeMultipliers_Custom(ns, getNsDataThroughFile);
         if (verbose)
-            log(ns, `Bitnode mults:\n  ${Object.keys(bitNodeMults)
-                //.filter(k => bitNodeMults[k] != 1.0)
-                .map(k => `${k}: ${bitNodeMults[k]}`).join('\n  ')}`);
+            log(ns, `Bitnode mults:\n  ${Object.entries(bitNodeMults)
+                //.filter(([, value]) => value != 1.0)
+                .map(([key, value]) => `${key}: ${value}`).join('\n  ')}`);
     }
-
     class Tool {
+        name;
+        shortName;
+        shouldRun;
+        args;
+        shouldTail;
+        cost;
+        ignoreReservedRam;
+        isThreadSpreadingAllowed;
+        runOptions;
         /** @param {({name: string; shortName: string; shouldRun: () => Promise<boolean>; args: string[]; shouldTail: boolean; threadSpreadingAllowed: boolean; ignoreReservedRam: boolean; minRamReq: number, runOptions: RunOptions; })} toolConfig
          * @param {Number} toolCost **/
         constructor(toolConfig, toolCost) {
@@ -2327,7 +2491,7 @@ export async function main(ns) {
             this.shortName = toolConfig.shortName;
             this.shouldTail = toolConfig.shouldTail ?? false;
             this.args = toolConfig.args || [];
-            this.shouldRun = toolConfig.shouldRun;
+            this.shouldRun = toolConfig.shouldRun ?? (() => Promise.resolve(true));
             // If tools use ram-dodging, they can specify their "real" minimum ram requirement to run without errors on some host
             this.cost = toolConfig.minRamReq ?? toolCost;
             // "Reserved ram" is reserved for helper scripts and ram-dodging. Tools can specify whether or not they ignore reserved ram during execution.
@@ -2346,10 +2510,11 @@ export async function main(ns) {
          * @returns {Promise<boolean>} true if the server has this tool and enough ram to run it. */
         async canRun(server) {
             return await server.hasFile(this.name) && server.ramAvailable(this.ignoreReservedRam) >= this.cost;
-        };
+        }
+        ;
         /** @param {boolean} allowSplitting - Whether max threads is computed across the largest server, or all servers (defaults to this.isThreadSpreadingAllowed)
          * @returns {number} The maximum number of threads we can run this tool with given the ram present. */
-        getMaxThreads(allowSplitting = undefined) {
+        getMaxThreads(allowSplitting) {
             if (allowSplitting === undefined)
                 allowSplitting = this.isThreadSpreadingAllowed;
             // analyzes the servers array and figures about how many threads can be spooled up across all of them.
@@ -2362,7 +2527,7 @@ export async function main(ns) {
                 // TODO: Revise this hack, it is technically messing further with the "servers by free ram" sort order. Perhaps an alternative to this approach
                 //       is that the scheduler should not be so strict about home reserved ram enforcement if we use thread spreading and save scheduling on home for last?
                 if (server.name == "home" && !this.ignoreReservedRam)
-                    serverRamAvailable -= homeReservedRam; // Note: Effectively doubles home reserved RAM in cases where we plan to consume all available RAM            
+                    serverRamAvailable -= homeReservedRam; // Note: Effectively doubles home reserved RAM in cases where we plan to consume all available RAM
                 const threadsHere = Math.max(0, Math.floor(serverRamAvailable / this.cost));
                 //log(server.ns, `INFO: Can fit ${threadsHere} threads of ${this.shortName} on ${server.name} (ignoreReserve: ${this.ignoreReservedRam})`)
                 if (!allowSplitting)
@@ -2372,42 +2537,46 @@ export async function main(ns) {
             return maxThreads;
         }
     }
-
     /** @param {NS} ns
      * @param {({name: string; shortName: string; shouldRun: () => Promise<boolean>; args: string[]; shouldTail: boolean; threadSpreadingAllowed: boolean; ignoreReservedRam: boolean; minRamReq: number, runOptions: RunOptions; })[]} allTools **/
     async function buildToolkit(ns, allTools) {
-        if (verbose) log(ns, "buildToolkit");
+        if (verbose)
+            log(ns, "buildToolkit");
         // Fix the file path for each tool if this script was cloned to a sub-directory
         allTools.forEach(script => script.name = getFilePath(script.name));
         // Get the cost (RAM) of each tool from the API
-        let toolCosts = await getNsDataThroughFile(ns, `Object.fromEntries(ns.args.map(s => [s, ns.getScriptRam(s, 'home')]))`,
-            '/Temp/script-costs.txt', allTools.map(t => t.name));
+        const toolCosts = await getNsDataThroughFile(ns, `Object.fromEntries(ns.args.map(s => [s, ns.getScriptRam(s, 'home')]))`, '/Temp/script-costs.txt', allTools.map(t => t.name), null, null, null, null, parseNumberRecord);
         // Construct a Tool class instance for each configured item
-        const toolsTyped = allTools.map(toolConfig => new Tool(toolConfig, toolCosts[toolConfig.name]));
+        const toolsTyped = allTools.map(toolConfig => {
+            const cost = toolCosts[toolConfig.name];
+            if (cost === undefined)
+                throw new Error(`The dynamic RAM result omitted ${toolConfig.name}.`);
+            return new Tool(toolConfig, cost);
+        });
         toolsByShortName = Object.fromEntries(toolsTyped.map(tool => [tool.shortName || hashToolDefinition(tool), tool]));
         await updatePortCrackers(ns);
         return toolsTyped;
     }
-
     /** @returns {string} */
-    const hashToolDefinition = s => hashCode(s.name + (s.args?.toString() || ''));
-
+    const hashToolDefinition = (s) => String(hashCode(s.name + (s.args?.toString() || '')));
     /** @returns {Tool} */
     function getTool(s) {
         //return tools.find(t => t.shortName == (s.shortName || s) || hashToolDefinition(t) == hashToolDefinition(s))
-        return toolsByShortName[s] || toolsByShortName[s.shortName || hashToolDefinition(s)];
+        const tool = typeof s === 'string'
+            ? toolsByShortName[s] ?? hackTools.find(candidate => candidate.name === s)
+            : toolsByShortName[s.shortName || hashToolDefinition(s)] ?? hackTools.find(candidate => hashToolDefinition(candidate) === hashToolDefinition(s));
+        if (!tool)
+            throw new Error(`The hacking tool ${typeof s === 'string' ? s : s.name} was not found.`);
+        return tool;
     }
-
     const crackNames = ["BruteSSH.exe", "FTPCrack.exe", "relaySMTP.exe", "HTTPWorm.exe", "SQLInject.exe"];
     let ownedCracks = [];
-
     /** Determine which port crackers we own
      * @param {NS} ns */
     async function updatePortCrackers(ns) {
         const owned = await filesExist(ns, crackNames);
         ownedCracks = crackNames.filter((s, i) => owned[i]);
     }
-
     // script entry point
     /** @param {NS} ns **/
     async function startup_withRetries(ns) {
@@ -2415,7 +2584,8 @@ export async function main(ns) {
         while (startupAttempts++ <= 5) {
             try {
                 await startup(ns);
-            } catch (err) {
+            }
+            catch (err) {
                 if (startupAttempts == 5)
                     log(ns, `ERROR: daemon.js Keeps catching a fatal error during startup: ${getErrorInfo(err)}`, true, 'error');
                 else {
@@ -2426,7 +2596,6 @@ export async function main(ns) {
             }
         }
     }
-
     // Start daemon.js
     await startup_withRetries(ns);
 }
