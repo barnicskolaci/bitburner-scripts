@@ -1906,13 +1906,20 @@ export async function main(ns) {
             } catch { /* Keep manual defaults if the game UI is not mounted. */ }
         }
         if (![width,height,x,y].every(Number.isFinite) || width <= 0 || height <= 0 || x < 0 || y < 0) return;
-        const key = [width,height,x,y].join(":");
+        // Dock the work-for-factions.js tail directly below ours, same x/width (daemon's fixed --work-tail-* only seeds it).
+        const workPid = ns.ps("home").find(p => /(?:^|\/)work-for-factions\.js$/.test(p.filename))?.pid ?? 0;
+        const key = [width,height,x,y,workPid].join(":");
         if (!force && key === lastTailLayout) return;
         try {
             ns.ui.resizeTail(width, height, ns.pid);
             ns.ui.moveTail(x, y, ns.pid);
             lastTailLayout = key;
         } catch { /* Tail may not yet be open. */ }
+        if (workPid) try {
+            const workHeight = Number(options['work-tail-height']) > 0 ? Number(options['work-tail-height']) : height;
+            ns.ui.resizeTail(width, workHeight, workPid);
+            ns.ui.moveTail(x, y + height, workPid);
+        } catch { /* Work tail may not be open. */ }
     }
 
     function parseJsonSafe(text) {
