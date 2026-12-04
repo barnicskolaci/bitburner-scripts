@@ -21,6 +21,10 @@ import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrde
 import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
 import { getAugmentationBudgetDropCandidate, shouldDemoteRedPillBudgetPriority } from './augmentation-drop-policy.js';
 import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js';
+import {
+    getFactionDonationFavorThreshold, canDonateToFaction as canDonateToFactionPolicy,
+    getReputationDonationCost, getRequiredReputationDonation, shouldAllowAugmentationDonation,
+} from './donation-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -112,7 +116,7 @@ function getReservedCash() {
 }
 
 function getFavorToDonate() {
-    return Math.floor(150 * (bitNodeMults?.FavorToDonateToFaction ?? 1));
+    return getFactionDonationFavorThreshold(bitNodeMults?.FavorToDonateToFaction ?? 1);
 }
 
 function addInstallBatchTopUpStatus(status) {
@@ -120,25 +124,28 @@ function addInstallBatchTopUpStatus(status) {
 }
 
 function canDonateToFaction(faction) {
-    return faction?.joined && faction.favor >= getFavorToDonate() &&
-        ![gangFaction, ...factionsWithoutDonation].includes(faction.name);
+    return canDonateToFactionPolicy(faction, getFavorToDonate(), [gangFaction, ...factionsWithoutDonation]);
 }
 
 function getCostOfReputation(rep) {
-    return Math.ceil(1e6 * rep / playerData.mults.faction_rep / bitNodeMults.FactionWorkRepGain);
+    return getReputationDonationCost(rep, playerData.mults.faction_rep, bitNodeMults.FactionWorkRepGain);
 }
 
 function getReqDonationForRep(repNeeded, factionOrFactionName) {
     const faction = factionOrFactionName.name ? factionOrFactionName : factionData[factionOrFactionName];
-    return getCostOfReputation(Math.max(0, repNeeded - (faction?.reputation || 0)));
+    return getRequiredReputationDonation(repNeeded, faction?.reputation || 0,
+        playerData.mults.faction_rep, bitNodeMults.FactionWorkRepGain);
 }
 
 function shouldAllowDonationForAug(aug) {
-    if (![3, 8, 10].includes(bitNode) && aug?.desired &&
-        aug.name !== strNF && aug.name !== augTRP &&
-        !ownedAugmentations.includes(aug.name)) return true;
-    return aug?.name == augTRP && !ownedAugmentations.includes(augTRP) &&
-        !shouldDeferBn3TrpForDaedalusBatch();
+    return shouldAllowAugmentationDonation({
+        bitNode,
+        augmentation: aug,
+        neuroFluxName: strNF,
+        redPillName: augTRP,
+        ownedAugmentations,
+        deferRedPill: shouldDeferBn3TrpForDaedalusBatch,
+    });
 }
 
 function getAugName(augOrName) {
