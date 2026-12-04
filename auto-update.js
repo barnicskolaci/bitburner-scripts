@@ -42,19 +42,26 @@ export async function main(ns) {
         if (explicit.has(key) || cfg[key] === undefined) cfg[key] = flags[key];
     cfg.enabled = true;
     ns.write(configFile, JSON.stringify(cfg), "w");
+    // One instance only: a manual run next to autopilot's copy doubled GitHub polling into HTTP 403 rate limits.
+    for (const p of ns.ps("home")) if (p.filename === ns.getScriptName() && p.pid !== ns.pid) ns.kill(p.pid);
     log(ns, `started: ${cfg.github}/${cfg.repository}@${cfg.branch}, every ${cfg.interval} min`);
 
     let wait = flags.now ? 0 : cfg.interval * 60000;
+    let pending = null; // head already fetched while a busy script blocked the deploy: recheck locally, not via GitHub
     while (true) {
         await ns.sleep(wait);
         wait = cfg.interval * 60000;
-        let sha;
-        try { sha = await headSha(cfg); }
-        catch (e) { log(ns, `WARN: could not read branch head: ${e}`); continue; }
+        let sha = pending;
+        pending = null;
+        if (!sha) {
+            try { sha = await headSha(cfg); }
+            catch (e) { log(ns, `WARN: could not read branch head: ${e}`); continue; }
+        }
         if (sha === ns.read(shaFile).trim()) continue;
         const busy = ns.ps("home").find(p => busyPattern.test(p.filename));
         if (busy) {
             log(ns, `update ${sha.slice(0, 7)} waiting: ${busy.filename} is running`);
+            pending = sha;
             wait = 60000;
             continue;
         }
