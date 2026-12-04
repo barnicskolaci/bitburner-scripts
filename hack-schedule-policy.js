@@ -1,6 +1,23 @@
 export function getDescendingThreadOrder(firstItem, firstThreads, secondItem, secondThreads) {
     return firstThreads > secondThreads ? [firstItem, secondItem] : [secondItem, firstItem];
 }
+export function getFullStealGrowPlan(maxMoney, adjustedGrowthRate, serverGrowthPercentage, growthThreadHardening, weakenPotency) {
+    const calcThreadsForGrow = (money) => Math.ceil(Number(((Math.log(1 / (money / maxMoney()))
+        / Math.log(adjustedGrowthRate())) / serverGrowthPercentage()).toPrecision(14)));
+    let stepSize = Math.floor(maxMoney() / 4);
+    let injectThreads = stepSize;
+    let growThreads = calcThreadsForGrow(injectThreads);
+    for (let i = 0; i < 100 && stepSize > 0; i++) {
+        if (injectThreads + growThreads > (injectThreads + stepSize) + calcThreadsForGrow(injectThreads + stepSize))
+            injectThreads += stepSize;
+        else if (injectThreads + growThreads > (injectThreads - stepSize) + calcThreadsForGrow(injectThreads - stepSize))
+            injectThreads -= stepSize;
+        growThreads = calcThreadsForGrow(injectThreads);
+        stepSize = Math.floor(stepSize / 2);
+    }
+    const weakenThreads = Math.ceil(Number(((injectThreads + growThreads) * growthThreadHardening / weakenPotency()).toPrecision(14)));
+    return { injectThreads, growThreads, weakenThreads };
+}
 export function scalePrepGrowAndWeakenThreads(growThreadsScheduled, weakenForGrowthThreadsNeeded, growThreadsAllowable) {
     const subscription = (growThreadsScheduled + weakenForGrowthThreadsNeeded) / growThreadsAllowable;
     let scaleFactor;

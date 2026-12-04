@@ -110,3 +110,21 @@ export function getBaselinePrepGrowRecoveryPlan(growThreadsScheduled, weakenForG
 export function getBaselineDescendingThreadOrder(firstItem, firstThreads, secondItem, secondThreads) {
   return firstThreads > secondThreads ? [firstItem, secondItem] : [secondItem, firstItem];
 }
+
+export function getBaselineFullStealGrowPlan(maxMoney, adjustedGrowthRate, serverGrowthPercentage, growthThreadHardening, weakenPotency) {
+  const calcThreadsForGrow = money => Math.ceil(((Math.log(1 / (money / maxMoney)) / Math.log(adjustedGrowthRate))
+    / serverGrowthPercentage).toPrecision(14));
+  let stepSize = Math.floor(maxMoney / 4);
+  let injectThreads = stepSize;
+  let growThreads = calcThreadsForGrow(injectThreads);
+  for (let i = 0; i < 100 && stepSize > 0; i++) {
+    if (injectThreads + growThreads > (injectThreads + stepSize) + calcThreadsForGrow(injectThreads + stepSize))
+      injectThreads += stepSize;
+    else if (injectThreads + growThreads > (injectThreads - stepSize) + calcThreadsForGrow(injectThreads - stepSize))
+      injectThreads -= stepSize;
+    growThreads = calcThreadsForGrow(injectThreads);
+    stepSize = Math.floor(stepSize / 2);
+  }
+  const weakenThreads = Math.ceil(((injectThreads + growThreads) * growthThreadHardening / weakenPotency).toPrecision(14));
+  return { injectThreads, growThreads, weakenThreads };
+}

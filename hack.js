@@ -10,7 +10,7 @@ import {
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 import {
-    buildHackBatchTiming, getDescendingThreadOrder, getHackPerformanceSnapshot, getHackThreadAdjustment,
+    buildHackBatchTiming, getDescendingThreadOrder, getFullStealGrowPlan, getHackPerformanceSnapshot, getHackThreadAdjustment,
     getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
     isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads,
 } from './hack-schedule-policy.js';
@@ -1490,24 +1490,20 @@ export async function main(ns) {
         let schedGrow, schedWeak2;
         if (currentTarget.percentageStolenPerHackThread() >= 1) {
             // Use math and science to minimize total threads required to inject 1 dollar per threads, then grow that to max.
-            let calcThreadsForGrow = money => Math.ceil(((Math.log(1 / (money / currentTarget.getMaxMoney())) / Math.log(currentTarget.adjustedGrowthRate()))
-                / currentTarget.serverGrowthPercentage()).toPrecision(14));
-            let stepSize = Math.floor(currentTarget.getMaxMoney() / 4), injectThreads = stepSize, schedGrowThreads = calcThreadsForGrow(injectThreads);
-            for (let i = 0; i < 100 && stepSize > 0; i++) {
-                if (injectThreads + schedGrowThreads > (injectThreads + stepSize) + calcThreadsForGrow(injectThreads + stepSize))
-                    injectThreads += stepSize;
-                else if (injectThreads + schedGrowThreads > (injectThreads - stepSize) + calcThreadsForGrow(injectThreads - stepSize))
-                    injectThreads -= stepSize;
-                schedGrowThreads = calcThreadsForGrow(injectThreads);
-                stepSize = Math.floor(stepSize / 2);
-            }
+            const growPlan = getFullStealGrowPlan(
+                () => currentTarget.getMaxMoney(),
+                () => currentTarget.adjustedGrowthRate(),
+                () => currentTarget.serverGrowthPercentage(),
+                growthThreadHardening,
+                () => actualWeakenPotency(),
+            );
             schedItems.push(getScheduleItem("grow-from-zero", "grow", new Date(batchTiming.growStart.getTime() - (cycleTimingDelay / 8)),
-                new Date(batchTiming.growEnd.getTime() - (cycleTimingDelay / 8)), injectThreads)); // Will put $injectThreads on the server
+                new Date(batchTiming.growEnd.getTime() - (cycleTimingDelay / 8)), growPlan.injectThreads)); // Will put $injectThreads on the server
             // This will then grow from whatever % $injectThreads is back to 100%
-            schedGrow = getScheduleItem("grow", "grow", batchTiming.growStart, batchTiming.growEnd, schedGrowThreads);
+            schedGrow = getScheduleItem("grow", "grow", batchTiming.growStart, batchTiming.growEnd, growPlan.growThreads);
             schedWeak2 = getScheduleItem("weak2", "weak", batchTiming.secondWeakenStart, batchTiming.secondWeakenEnd,
-                Math.ceil(((injectThreads + schedGrowThreads) * growthThreadHardening / actualWeakenPotency()).toPrecision(14)));
-            if (verbose) log(ns, `INFO: Special grow strategy since percentage stolen per hack thread is 100%: G1: ${injectThreads}, G1: ${schedGrowThreads}, W2: ${schedWeak2.threadsNeeded} (${currentTarget.name})`);
+                growPlan.weakenThreads);
+            if (verbose) log(ns, `INFO: Special grow strategy since percentage stolen per hack thread is 100%: G1: ${growPlan.injectThreads}, G1: ${growPlan.growThreads}, W2: ${schedWeak2.threadsNeeded} (${currentTarget.name})`);
         } else {
             schedGrow = getScheduleItem("grow", "grow", batchTiming.growStart, batchTiming.growEnd, currentTarget.getGrowThreadsNeededAfterTheft());
             schedWeak2 = getScheduleItem("weak2", "weak", batchTiming.secondWeakenStart, batchTiming.secondWeakenEnd, currentTarget.getWeakenThreadsNeededAfterGrowth());
