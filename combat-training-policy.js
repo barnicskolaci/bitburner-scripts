@@ -23,3 +23,9 @@ export function chooseTrainingGym({ candidateGyms, affordableGyms, currentCityGy
     return candidates.map((gymName) => ({ gymName, etaMs: estimateEta(gymName) }))
         .sort((a, b) => a.etaMs - b.etaMs)[0]?.gymName || currentCityGym || defaultGym;
 }
+export function requiredTrainingFunds({ playerCity, gymCity, finalCity, cityTravelCost, trainingThreshold, bn8CashReserve, isBn8, }) {
+    const travelSpend = (playerCity === gymCity ? 0 : cityTravelCost) +
+        (finalCity && finalCity !== gymCity ? cityTravelCost : 0);
+    const thresholdWithTravel = trainingThreshold + travelSpend;
+    return isBn8 ? Math.max(thresholdWithTravel, bn8CashReserve + travelSpend) : thresholdWithTravel;
+}

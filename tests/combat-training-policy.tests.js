@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildGymTrainingPlan, calculateExpForSkill, chooseTrainingGym, estimateGymTrainingMs } from '../combat-training-policy.js';
+import { buildGymTrainingPlan, calculateExpForSkill, chooseTrainingGym, estimateGymTrainingMs, requiredTrainingFunds } from '../combat-training-policy.js';
 
 const expFor = (skill, multiplier = 1) => Math.max(0, Math.exp((skill / multiplier + 200) / 32) - 534.6);
 const training = (overrides = {}) => estimateGymTrainingMs({
@@ -65,4 +65,24 @@ assert.equal(chooseGym(['Fast', 'Fast'], []), 'Fast', 'input order resolves equa
 assert.equal(chooseGym([], [], null), 'Powerhouse Gym', 'no candidate uses the default gym');
 assert.equal(chooseGym([], [], 'City Gym'), 'City Gym', 'current city gym is the first fallback');
 
-console.log('20 combat training policy checks passed');
+const funds = (overrides = {}) => requiredTrainingFunds({
+    playerCity: 'Aevum',
+    gymCity: 'Aevum',
+    finalCity: null,
+    cityTravelCost: 200000,
+    trainingThreshold: 1000000,
+    bn8CashReserve: 500000,
+    isBn8: false,
+    ...overrides,
+});
+assert.equal(funds(), 1000000, 'same-city training adds no travel cost');
+assert.equal(funds({ gymCity: 'Sector-12' }), 1200000, 'travel to a different gym city is included');
+assert.equal(funds({ finalCity: 'Sector-12' }), 1200000, 'travel back to a final city is included');
+assert.equal(funds({ playerCity: 'Chongqing', gymCity: 'Aevum', finalCity: 'Sector-12' }), 1400000,
+    'outbound gym travel and return travel are both budgeted');
+assert.equal(funds({ isBn8: true }), 1000000, 'BN8 keeps the larger training threshold or cash reserve');
+assert.equal(funds({ isBn8: true, bn8CashReserve: 1500000 }), 1500000, 'BN8 cash reserve wins when higher');
+assert.equal(funds({ isBn8: true, bn8CashReserve: 1500000, gymCity: 'Sector-12' }), 1700000,
+    'BN8 reserve also includes the route cost');
+
+console.log('27 combat training policy checks passed');

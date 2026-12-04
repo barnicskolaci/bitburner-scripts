@@ -24,7 +24,7 @@ import {
     getFactionInviteBudgetMs as getFactionInviteBudgetMsPolicy,
     shouldDeferOptionalCombatTraining as shouldDeferOptionalCombatTrainingPolicy,
 } from './faction-invite-effort-policy.js';
-import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, chooseTrainingGym, estimateGymTrainingMs } from './combat-training-policy.js';
+import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, chooseTrainingGym, estimateGymTrainingMs, requiredTrainingFunds } from './combat-training-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -1499,11 +1499,15 @@ function isCrossCityBackgroundTrainingEnabled() {
 function getPaidTrainingRequiredMoney(player, gymName, finalCity = null) {
     const gymCity = getGymCity(gymName);
     if (!gymCity) return Number.POSITIVE_INFINITY;
-    const travelSpend = (player.city == gymCity ? 0 : cityTravelCost) +
-        (finalCity && finalCity != gymCity ? cityTravelCost : 0);
-    return isBn8() ?
-        Math.max(options['pay-for-studies-threshold'] + travelSpend, bn8CashReserve + travelSpend) :
-        options['pay-for-studies-threshold'] + travelSpend;
+    return requiredTrainingFunds({
+        playerCity: player.city,
+        gymCity,
+        finalCity,
+        cityTravelCost,
+        trainingThreshold: options['pay-for-studies-threshold'],
+        bn8CashReserve,
+        isBn8: isBn8(),
+    });
 }
 
 function canAffordBackgroundTrainingRoute(player, gymName, finalCity = null) {

@@ -27,6 +27,16 @@ export interface ChooseTrainingGymInput<T extends string> {
   estimateEta: (gymName: T) => number;
 }
 
+export interface TrainingFundsInput {
+  playerCity: string;
+  gymCity: string;
+  finalCity: string | null;
+  cityTravelCost: number;
+  trainingThreshold: number;
+  bn8CashReserve: number;
+  isBn8: boolean;
+}
+
 export function calculateExpForSkill(skill: number, multiplier = 1): number {
   const value = Math.exp((skill / multiplier + 200) / 32) - 534.6;
   return Math.max(0, value);
@@ -65,4 +75,19 @@ export function chooseTrainingGym<T extends string>({
   const candidates = affordableGyms.length > 0 ? affordableGyms : candidateGyms;
   return candidates.map((gymName) => ({ gymName, etaMs: estimateEta(gymName) }))
     .sort((a, b) => a.etaMs - b.etaMs)[0]?.gymName || currentCityGym || defaultGym;
+}
+
+export function requiredTrainingFunds({
+  playerCity,
+  gymCity,
+  finalCity,
+  cityTravelCost,
+  trainingThreshold,
+  bn8CashReserve,
+  isBn8,
+}: TrainingFundsInput): number {
+  const travelSpend = (playerCity === gymCity ? 0 : cityTravelCost) +
+    (finalCity && finalCity !== gymCity ? cityTravelCost : 0);
+  const thresholdWithTravel = trainingThreshold + travelSpend;
+  return isBn8 ? Math.max(thresholdWithTravel, bn8CashReserve + travelSpend) : thresholdWithTravel;
 }
