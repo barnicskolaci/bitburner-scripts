@@ -52,7 +52,7 @@ export async function recordDemand(ns, nodeStart, location, result) {
     if (!result?.success)
         return null;
     const baseTradeRep = location?.reward?.["tradeRep"];
-    const useRep = baseTradeRep !== undefined && baseTradeRep > 0 && Number.isFinite(result.quotedRep);
+    const useRep = typeof baseTradeRep === "number" && baseTradeRep > 0 && Number.isFinite(result.quotedRep);
     const base = useRep ? baseTradeRep : location?.reward?.["sellCash"];
     const quoted = useRep ? result.quotedRep : result.quotedCash;
     const start = result.marketStart;
@@ -169,7 +169,7 @@ export function chooseRewardLocation(locations, { mode, remaining = Infinity, cu
         return plan ? [{ ...location, marketPlan: plan }] : [];
     });
     return rows.sort((a, b) => (Number.isFinite(remaining) ? Number(a.marketPlan.etaMs) - Number(b.marketPlan.etaMs) : b.marketPlan.rate - a.marketPlan.rate) ||
-        b.marketPlan.rate - a.marketPlan.rate || a.difficulty - b.difficulty)[0] ?? null;
+        b.marketPlan.rate - a.marketPlan.rate || (a.difficulty ?? Number.POSITIVE_INFINITY) - (b.difficulty ?? Number.POSITIVE_INFINITY))[0] ?? null;
 }
 // Spare XP is allowed during preparation, but only after sustained idle time and no scheduling failure.
 export function allowSpareXp({ xpOnly, hackOnly, failed, idleIterations, utilization, ceiling, topUpPending = false }) {

@@ -71,16 +71,16 @@ export function observeDemand({ prior, base, quoted, clearance, start, now }: Ob
 }
 
 export interface RewardLocation {
-  location?: { city?: string; name?: string };
-  reward?: Readonly<Record<string, number | undefined>>;
-  maxClearanceLevel?: number;
-  difficulty: number;
+  location?: { city?: string | null; name?: string | null } | null;
+  reward?: Readonly<Record<string, number | null | undefined>> | null;
+  maxClearanceLevel?: number | null;
+  difficulty?: number | null;
 }
 
 export interface InfiltrationResult {
   success?: boolean;
-  quotedRep?: number;
-  quotedCash?: number;
+  quotedRep?: number | null;
+  quotedCash?: number | null;
   marketStart?: number;
 }
 
@@ -92,7 +92,7 @@ export async function recordDemand(
 ): Promise<DemandRecord | null> {
   if (!result?.success) return null;
   const baseTradeRep = location?.reward?.["tradeRep"];
-  const useRep = baseTradeRep !== undefined && baseTradeRep > 0 && Number.isFinite(result.quotedRep);
+  const useRep = typeof baseTradeRep === "number" && baseTradeRep > 0 && Number.isFinite(result.quotedRep);
   const base = useRep ? baseTradeRep : location?.reward?.["sellCash"];
   const quoted = useRep ? result.quotedRep : result.quotedCash;
   const start = result.marketStart;
@@ -115,8 +115,8 @@ export async function recordDemand(
 }
 
 export interface RewardPlanInput {
-  base: number | undefined;
-  clearance: number | undefined;
+  base: number | null | undefined;
+  clearance: number | null | undefined;
   runMs: number | undefined;
   travelMs?: number;
   travelCost?: number;
@@ -255,7 +255,7 @@ export function chooseRewardLocation<T extends RewardLocation>(
   });
   return rows.sort((a, b) =>
     (Number.isFinite(remaining) ? Number(a.marketPlan.etaMs) - Number(b.marketPlan.etaMs) : b.marketPlan.rate - a.marketPlan.rate) ||
-    b.marketPlan.rate - a.marketPlan.rate || a.difficulty - b.difficulty)[0] ?? null;
+    b.marketPlan.rate - a.marketPlan.rate || (a.difficulty ?? Number.POSITIVE_INFINITY) - (b.difficulty ?? Number.POSITIVE_INFINITY))[0] ?? null;
 }
 
 export interface AllowSpareXpInput {
