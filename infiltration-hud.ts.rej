@@ -1,0 +1,8 @@
+diff a/infiltration-hud.ts b/infiltration-hud.ts	(rejected hunks)
+@@ -1,4 +1,6 @@
+ // Optional diagnostic overlay. No changes to infiltration, progression or benchmark data.
++import { getActiveBenchmarkFile } from "./benchmark-policy.js";
++
+ /** @param {NS} ns */
+ export async function main(ns) {
+     ns.disableLog("ALL");

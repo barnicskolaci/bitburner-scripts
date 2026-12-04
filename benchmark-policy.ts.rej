@@ -1,0 +1,84 @@
+diff a/benchmark-policy.ts b/benchmark-policy.ts	(rejected hunks)
+@@ -1,5 +1,81 @@
+ // Schema 1 remains backward compatible. New revision identifies the optimized suite.
+-export const benchmarkRevision = "optimized-v2";
++export const benchmarkRevision = "segmented-v1";
++export const benchmarkSegmentLimit = 1_000_000;
++const benchmarkActiveFile = "/Temp/benchmark-active.txt";
++// Persistent fallback survives cleanup of temporary metadata on augmentation resets.
++const benchmarkPersistentActiveFile = "benchmark-active-state.txt";
++const benchmarkSegmentPattern = /^(benchmark-(?:bn\d+-\d+|unscoped))-(\d+)\.txt$/;
++
++export function getActiveBenchmarkFile(ns) {
++    const name = ns.read(benchmarkActiveFile).trim();
++    if (benchmarkSegmentPattern.test(name)) return name;
++    const persistent = ns.read(benchmarkPersistentActiveFile).trim();
++    return benchmarkSegmentPattern.test(persistent) ? persistent : null;
++}
++
++// Steam/Electron 3.0.1 opens a native Save As dialog for anchor downloads.
++// The exposed electronBridge provides no silent arbitrary-file export.
++// Never request a desktop/file-protocol download. On the web, opt in only
++// after configuring the browser to save without asking.
++function requestBenchmarkDownload(ns, file) {
++    try {
++        if (!benchmarkSegmentPattern.test(file)) return false;
++        const win = eval("window");
++        const protocol = win.location?.protocol;
++        if (win.electronBridge || /\bElectron\//i.test(win.navigator?.userAgent || "") ||
++            (protocol !== "https:" && protocol !== "http:")) return false;
++        if (ns.read("benchmark-auto-download.txt").trim().toLowerCase() !== "enabled") return false;
++        const content = ns.read(file);
++        if (!content) return false;
++        const doc = eval("document");
++        const url = win.URL.createObjectURL(new win.Blob([content], {type:"text/plain"}));
++        try {
++            const anchor = doc.createElement("a");
++            anchor.href = url;
++            anchor.download = file;
++            anchor.click();
++        } finally {
++            win.setTimeout(() => win.URL.revokeObjectURL(url), 0);
++        }
++        return true;
++    } catch (error) {
++        try { ns.print("WARN: Automatic benchmark download request failed for " + file +
++            ". Retained in-game; use download " + file + ". " + String(error)); } catch {}
++        return false;
++    }
++}
++
++let persistentMarkerChecked = null;
++function appendBenchmark(ns, record, line) {
++    const active = getActiveBenchmarkFile(ns);
++    const previous = active?.match(benchmarkSegmentPattern);
++    const scoped = Number.isSafeInteger(record.node) && record.node > 0 &&
++        Number.isSafeInteger(record.nodeStart) && record.nodeStart > 0;
++    const prefix = scoped ? `benchmark-bn${record.node}-${record.nodeStart}` : previous?.[1] ?? "benchmark-unscoped";
++    let part = previous?.[1] === prefix ? Number(previous[2]) : 1;
++    let file = `${prefix}-${part}.txt`;
++    for (;;) {
++        const length = ns.read(file).length;
++        if (length === 0 || length + line.length <= benchmarkSegmentLimit) break;
++        file = `${prefix}-${++part}.txt`;
++    }
++    ns.write(file, line, "a");
++    if (file !== active) {
++        // Advance both markers BEFORE requesting export: later writers see the new segment
++        // and won't request the same completed segment again.
++        ns.write(benchmarkActiveFile, file, "w");
++        ns.write(benchmarkPersistentActiveFile, file, "w");
++        persistentMarkerChecked = file;
++        if (active) requestBenchmarkDownload(ns, active);
++    } else if (persistentMarkerChecked !== file) {
++        // Migrate an existing active segment without exporting it.
++        if (ns.read(benchmarkPersistentActiveFile).trim() !== file)
++            ns.write(benchmarkPersistentActiveFile, file, "w");
++        if (ns.read(benchmarkActiveFile).trim() !== file)
++            ns.write(benchmarkActiveFile, file, "w");
++        persistentMarkerChecked = file;
++    }
++}
+ export function benchmarkClock() {
+     try { return typeof performance !== "undefined" ? performance.now() : Date.now(); }
+     catch { return Date.now(); }

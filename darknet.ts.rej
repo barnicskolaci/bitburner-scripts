@@ -1,0 +1,228 @@
+diff a/darknet.ts b/darknet.ts	(rejected hunks)
+@@ -1,6 +1,100 @@
+-import {darknetStockStatusFile,darknetStockLauncherFile,freshPromotionStatus} from './stock-influence-policy.js';
++import {darknetStockStatusFile,darknetStockLauncherFile,freshPromotionStatus,stockPositionFile,inspectPromotionInputs,choosePromotion} from './stock-influence-policy.js';
+ import {writeBenchmark} from './benchmark-policy.js';
+ 
++const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
++const KARMA_COLLECTOR = "/Temp/darknet-karma-collector.txt";
++const KARMA_INTERVAL = 120000;
++const REFRESH_GENERATION="--refresh-generation";
++const workerGeneration=p=>{const i=p?.args.indexOf(REFRESH_GENERATION)??-1;return i<0?0:Number(p.args[i+1])||0;};
++const KARMA_FIELDS = ["opened","natural","phishing","naturalKarma","phishingKarma","unreportedKarmaCaches"];
++
++// Cumulative worker snapshots may arrive late or be copied repeatedly. Count only
++// monotonically advancing counters from this node and augmentation cycle.
++export function summarizeKarmaSnapshots(samples, previous, reset, now) {
++    const sameCycle = previous?.nodeStart === reset.lastNodeReset &&
++        previous?.augStart === reset.lastAugReset;
++    const workers = sameCycle ? {...previous.workers} : {};
++    const totals = Object.fromEntries(KARMA_FIELDS.map(k=>[k,0]));
++    const byHost = new Map();
++    let activeWorkers=0, accepted=0;
++    for (const sample of samples) {
++        if (!sample || sample.nodeStart!==reset.lastNodeReset || sample.augStart!==reset.lastAugReset ||
++            typeof sample.host!=="string" || !Number.isFinite(sample.pid) || !Number.isFinite(sample.startedAt) ||
++            !Number.isFinite(sample.ts) || sample.ts<sample.startedAt || sample.ts>now ||
++            !KARMA_FIELDS.every(k=>Number.isFinite(sample[k])&&sample[k]>=0)) continue;
++        const id = sample.pid + ":" + sample.startedAt;
++        const prior = workers[id];
++        if (now-sample.ts<=300000) activeWorkers++;
++        if (prior && (sample.ts<=prior.ts || KARMA_FIELDS.some(k=>sample[k]<prior[k]))) continue;
++        const delta = Object.fromEntries(KARMA_FIELDS.map(k=>[k,sample[k]-(prior?.[k]??0)]));
++        workers[id]={ts:sample.ts,...Object.fromEntries(KARMA_FIELDS.map(k=>[k,sample[k]]))};
++        for (const k of KARMA_FIELDS) totals[k]+=delta[k];
++        const host = byHost.get(sample.host) || {host:sample.host,depth:sample.depth??null,
++            difficulty:sample.difficulty??null,phishingThreads:0,sharingThreads:0,observedMs:0,
++            ...Object.fromEntries(KARMA_FIELDS.map(k=>[k,0]))};
++        for(const k of KARMA_FIELDS)host[k]+=delta[k];
++        host.observedMs+=Math.max(0,sample.ts-(prior?.ts??sample.startedAt));
++        if (now-sample.ts<=300000) {
++            host.phishingThreads=Math.max(host.phishingThreads,sample.phishingThreads||0);
++            host.sharingThreads=Math.max(host.sharingThreads,sample.sharingThreads||0);
++        }
++        byHost.set(sample.host,host);
++        accepted++;
++    }
++    const loss=totals.naturalKarma+totals.phishingKarma;
++    const elapsedMs=sameCycle?now-previous.ts:null;
++    const hosts=[...byHost.values()].map(h=>({...h,karmaLoss:h.naturalKarma+h.phishingKarma,
++        karmaPerHour:h.observedMs>0?(h.naturalKarma+h.phishingKarma)*3600000/h.observedMs:null}));
++    hosts.sort((a,b)=>b.karmaLoss-a.karmaLoss);
++    const difficultyBands={};
++    for (const h of hosts) {
++        const key=Number.isFinite(h.difficulty)?String(Math.floor(h.difficulty/5)*5):"unknown";
++        const b=difficultyBands[key]||{hosts:0,karmaLoss:0,phishingKarma:0,naturalKarma:0,observedMs:0};
++        b.hosts++;b.karmaLoss+=h.karmaLoss;b.phishingKarma+=h.phishingKarma;
++        b.naturalKarma+=h.naturalKarma;b.observedMs+=h.observedMs;
++        difficultyBands[key]=b;
++    }
++    return {state:{nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,ts:now,workers},
++        record:{phase:sameCycle?"interval":"baseline",elapsedMs,activeWorkers,acceptedSnapshots:accepted,
++            ...totals,karmaLoss:loss,karmaPerHour:elapsedMs>0?loss*3600000/elapsedMs:null,
++            phishingKarmaPerHour:elapsedMs>0?totals.phishingKarma*3600000/elapsedMs:null,
++            naturalKarmaPerHour:elapsedMs>0?totals.naturalKarma*3600000/elapsedMs:null,
++            topHosts:hosts.slice(0,12),difficultyBands}};
++}
++
++async function collectKarma(ns) {
++    try {
++        const reset=ns.getResetInfo(), now=Date.now(), player=ns.getPlayer();
++        let previous=null;
++        try {previous=JSON.parse(ns.read(KARMA_COLLECTOR)||"null");}catch{}
++        if(previous?.nodeStart===reset.lastNodeReset&&previous?.augStart===reset.lastAugReset&&
++            now-previous.ts<KARMA_INTERVAL)return;
++        const prefix=KARMA_PREFIX+reset.lastAugReset+"-";
++        const samples=[];
++        for(const file of ns.ls("home",prefix)){
++            try{samples.push(JSON.parse(ns.read(file)));}catch{}
++        }
++        const {state,record}=summarizeKarmaSnapshots(samples,previous,reset,now);
++        const sameCycle=record.phase==="interval";
++        const playerKarma=Number.isFinite(player.karma)?player.karma:null;
++        const totalLoss=sameCycle&&Number.isFinite(previous.playerKarma)&&playerKarma!==null?
++            previous.playerKarma-playerKarma:null;
++        state.playerKarma=playerKarma;
++        // Differences are not exact attribution: worker transfers and player samples are asynchronous.
++        const fields={event:"darknet_karma_throughput",...record,playerKarma,
++            observedTotalKarmaLoss:totalLoss,otherOrUnreportedKarmaLoss:totalLoss===null?null:totalLoss-record.karmaLoss,
++            gangKarmaRemaining:playerKarma===null?null:Math.max(0,54000+playerKarma),
++            attribution:"cache rewards exact; interval rates and residual subject to report lag",
++            phishingCacheGlobalCooldownMs:180000};
++        if(writeBenchmark(ns,fields,"darknet",reset)){
++            await ns.write(KARMA_COLLECTOR,JSON.stringify(state),"w");
++            ns.print("INFO: Darknet karma "+JSON.stringify({phase:record.phase,karmaLoss:record.karmaLoss,
++                karmaPerHour:record.karmaPerHour,phishingKarma:record.phishingKarma,
++                naturalKarma:record.naturalKarma,playerKarma,activeWorkers:record.activeWorkers}));
++        }
++    }catch(error){ns.print("WARN: Darknet karma telemetry unavailable: "+formatError(error));}
++}
++
+ /** @param {NS} ns */
+ export async function main(ns) {
+     const options = ns.flags([
+@@ -51,6 +145,8 @@ export async function main(ns) {
+     const stasis = String(options.stasis);
+     const interval = Math.max(1000, Number(options.interval) || 30000);
+     const darkweb = "darkweb";
++    const generation=Math.max(1,Number(ns.read("refresh-generation.txt"))||0);
++    options.refreshGeneration=generation;
+     let loggedWorkerAlreadyRunning = false;
+     let loggedWorkerLaunchFailed = false;
+     const loggedHelperStatus = {};
+@@ -163,6 +278,56 @@ async function launchOptionalHelpers(ns, options, host, migrationWorker, stockWo
+ 
+ }
+ 
++// A small darkweb cannot host both the crawler and promotion worker. Preserve
++// exploration and use an already reachable/authenticated Darknet server instead.
++async function launchReachableStockHelper(ns,options,root,script,copied,loggedStatus,reserve){
++    if(options["disable-stock-promotion"])return {reason:"disabled",pid:0};
++    const inputs=inspectPromotionInputs(ns.read(stockPositionFile));
++    const activeDemand=!!options["promote-stock"]||!!choosePromotion(inputs.positions);
++    // A relayed worker may be reachable only from the crawler. Its own pushed
++    // heartbeat is the lease; never spawn a second worker while it is fresh.
++    try{
++        const prior=JSON.parse(ns.read(darknetStockStatusFile)||"null"),reset=ns.getResetInfo();
++        if(prior?.host&&prior.host!==root&&prior.ts>=reset.lastAugReset&&prior.pid>0&&Number(prior.generation||0)===(options.refreshGeneration||0)&&
++            freshPromotionStatus(prior,prior.pid,Date.now(),Math.max(180000,3*Number(options["stock-promotion-interval"]||60000))))
++            return {reason:"running-relayed",host:prior.host,pid:prior.pid,threads:prior.threads};
++    }catch{}
++    let candidates=[];
++    try{candidates=[...new Set([...ns.dnet.getStasisLinkedServers(false),...ns.dnet.probe(false)])].filter(h=>h!==root);}catch{}
++    let passwords={};
++    try{passwords=JSON.parse(ns.read("/Temp/darknet-passwords.txt")||"{}");}catch{}
++    // Reuse an existing worker before admitting another. Session attachment is
++    // immediate and only uses credentials discovered by the in-game crawler.
++    const accessible=[];
++    for(const host of candidates){
++        try{
++            if(typeof passwords[host]==="string"&&!ns.dnet.connectToSession(host,passwords[host]).success)continue;
++            const existing=findRunningProcess(ns,host,script);
++            if(existing?.args.includes("--promotion-v2")&&workerGeneration(existing)===(options.refreshGeneration||0))return {reason:"running",host,pid:existing.pid,threads:existing.threads};
++            if(existing&&workerGeneration(existing)<(options.refreshGeneration||0))ns.kill(existing.pid);
++            accessible.push(host);
++        }catch{}
++    }
++    const existing=findRunningProcess(ns,root,script);
++    if(existing?.args.includes("--promotion-v2")&&workerGeneration(existing)===(options.refreshGeneration||0))return {reason:"running",host:root,pid:existing.pid,threads:existing.threads};
++    if(!activeDemand)return {reason:inputs.positions.length?"no-aligned-holdings":inputs.reason,pid:0,host:root};
++    const primary=await launchStockHelper(ns,options,root,script,copied,loggedStatus,reserve);
++    if(primary.pid>0||primary.reason!=="insufficient-ram")return {...primary,host:root};
++    for(const host of accessible){
++        try{
++            const ram=ns.getScriptRam(script,"home");
++            const crawler=String(options.worker||"darknet-worker.js");
++            const crawlerRam=ns.getScriptRam(crawler,"home");
++            const pending=!findRunningProcess(ns,host,crawler)&&ns.getServerMaxRam(host)>=crawlerRam?crawlerRam:0;
++            if(!promotionRamPlan(ns,host,ram,pending))continue;
++            const ok=await ns.scp([script,"stock-influence-policy.js"],host,"home");
++            const result=await launchStockHelper(ns,options,host,script,ok,loggedStatus,pending);
++            if(result.pid>0)return {...result,host};
++        }catch{}
++    }
++    return {...primary,host:root,reason:"no-reachable-promotion-capacity",candidateCount:accessible.length};
++}
++
+ export async function launchStockHelper(ns,options,host,script,copied,loggedStatus,reserve=0){
+     if(options["disable-stock-promotion"])return {reason:"disabled",pid:0};
+     if(!ns.fileExists(script,"home")||!ns.fileExists("stock-influence-policy.js","home"))
+@@ -170,12 +335,55 @@ export async function launchStockHelper(ns,options,host,script,copied,loggedStat
+     if(!copied||!ns.fileExists(script,host)||!ns.fileExists("stock-influence-policy.js",host))
+         return {reason:"copy-failed",pid:0};
+     const old=findRunningProcess(ns,host,script);
+-    if(old?.args.includes("--promotion-v2"))return {reason:"running",pid:old.pid,threads:old.threads};
++    if(old?.args.includes("--promotion-v2")&&workerGeneration(old)===(options.refreshGeneration||0))return {reason:"running",pid:old.pid,threads:old.threads};
++    if(old&&workerGeneration(old)>(options.refreshGeneration||0))return {reason:"running-newer",pid:old.pid,threads:old.threads};
+     if(old)ns.kill(old.pid); // Refresh old remote code after sync/restart.
+-    const args=["--origin","home","--promotion-v2","--interval",options["stock-promotion-interval"],
++    const args=["--origin","home","--promotion-v2",REFRESH_GENERATION,options.refreshGeneration||0,"--interval",options["stock-promotion-interval"],
+         ...(options["promote-stock"]?["--promote-stock",String(options["promote-stock"])]:[]),
+         ...(options["verbose-terminal"]?["--verbose-terminal"]:[])];
+-    return await launchHelperIfPossible(ns,options,host,script,args,loggedStatus,true,reserve);
++    const ram=ns.getScriptRam(script,host),plan=promotionRamPlan(ns,host,ram,reserve);
++    if(!plan)return {reason:"insufficient-ram",pid:0,requiredRam:ram,freeRam:Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve)};
++    const stopped=[];
++    let pid=0;
++    try{
++        for(const p of plan.workers)if(ns.kill(p.pid))stopped.push(p);
++        const free=ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve;
++        if(free+1e-6>=ram)pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
++        if(pid>0)terminalLog(ns,options,"INFO: Started stock promotion on "+host+" (pid "+pid+").");
++        return {reason:pid>0?"started":"exec-rejected",pid:pid||0,threads:pid>0?1:0,requiredRam:ram,freeRam:plan.free,reclaimedThreads:stopped.reduce((n,p)=>n+p.threads-p.keep,0)};
++    }finally{restorePromotionRam(ns,host,stopped,reserve,pid>0);}
++}
++
++// Reclaim only elastic, managed workers; never stop a crawler, stasis or user job.
++// Resize after the promotion attempt, preserving as many threads as RAM allows.
++function promotionRamPlan(ns,host,required,reserve=0){
++    const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host));
++    const need=Math.max(0,required+reserve-free);
++    if(!(required>0))return null;
++    if(need<=1e-6)return {free,workers:[]};
++    const elastic=ns.ps(host).flatMap(p=>{
++        const name=p.filename.split("/").pop();
++        const phish=name==="darknet-phishing.js"&&p.args.length===0;
++        const share=name==="share-home-worker.js"&&p.args.includes("--darknet-lease");
++        const ram=phish||share?ns.getScriptRam(p.filename,host):0;
++        return ram>0?[{...p,ram,phish}]:[];
++    }).sort((a,b)=>Number(b.phish)-Number(a.phish)||b.threads*b.ram-a.threads*a.ram);
++    let missing=need;
++    const workers=[];
++    for(const p of elastic){
++        if(missing<=1e-6)break;
++        const drop=Math.min(p.threads,Math.ceil(missing/p.ram));
++        workers.push({...p,keep:p.threads-drop});
++        missing-=drop*p.ram;
++    }
++    return missing<=1e-6?{free,workers}:null;
++}
++function restorePromotionRam(ns,host,workers,reserve=0,success=false){
++    for(const p of workers){
++        const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve);
++        const threads=Math.min(success?p.keep:p.threads,Math.floor((free+1e-6)/p.ram));
++        if(threads>0)ns.exec(p.filename,host,{threads,preventDuplicates:true},...p.args);
++    }
+ }
+ 
+ async function launchHelperIfPossible(ns, options, host, script, args, loggedStatus, stockPromotion=false,reserve=0) {

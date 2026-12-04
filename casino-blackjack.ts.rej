@@ -1,0 +1,27 @@
+diff a/casino-blackjack.ts b/casino-blackjack.ts	(rejected hunks)
+@@ -2,7 +2,7 @@ import {
+     log, getConfiguration, getFilePath, waitForProcessToComplete,
+     runCommand, getNsDataThroughFile, formatMoney, getErrorInfo, tail
+ } from './helpers.js'
+-import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame } from './casino-lib.js'
++import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap } from './casino-lib.js'
+ 
+ const CASINO_EARNINGS_LIMIT = 10e9;
+ const BLACKJACK_MAX_PROFIT_PAYOUT = 2;
+@@ -15,6 +15,8 @@ const argsSchema = [
+     ['find-sleep-time', 0], // Time to sleep in milliseconds before (but not after) trying to find any element on screen. Increase if you are frequently getting errors detecting elements that should be on screen.
+     ['use-basic-strategy', false], // Set to true to use the basic strategy (Stay on 17+)
+     ['enable-logging', false], // Set to true to pop up a tail window and generate logs.
++    ['disable-gym-training', false],
++    ['disable-darknet', false],
+     ['kill-all-scripts', false], // Set to true to kill all running scripts before running.
+     ['no-deleting-remote-files', false], // By default, if --kill-all-scripts, we will also remove remote files to speed up save/reload
+     ['on-completion-script', null], // Spawn this script when max-charges is reached
+@@ -36,6 +38,7 @@ export async function main(ns) {
+     let doc = eval("document");
+     let options;
+     let verbose = false;
++    let gym = null;
+ 
+     async function start() {
+         options = getConfiguration(ns, argsSchema);
