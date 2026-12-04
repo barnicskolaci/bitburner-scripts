@@ -5,6 +5,7 @@ import {
     getReputationDonationCost,
     getRequiredReputationDonation,
     shouldAllowAugmentationDonation,
+    aggregateMaxFactionDonationCosts,
 } from '../donation-policy.js';
 
 assert.equal(getFactionDonationFavorThreshold(1), 150, 'the default donation threshold is 150 favor');
@@ -56,4 +57,33 @@ assert.equal(allow({ name: 'Desired Aug', desired: true }, { deferRedPill: () =>
     'ordinary augmentation donation checks do not evaluate Red Pill deferral');
 assert.equal(deferralChecks, 0, 'Red Pill deferral remains lazy for non-Red Pill augmentations');
 
-console.log('30 donation policy checks passed');
+assert.deepEqual(aggregateMaxFactionDonationCosts([]), { costByFaction: {}, totalCost: 0 },
+    'an empty donation plan has no faction costs');
+assert.deepEqual(aggregateMaxFactionDonationCosts([{ factionName: 'Daedalus', amount: 100 }]), {
+    costByFaction: { Daedalus: 100 }, totalCost: 100,
+}, 'a single faction donation is counted once');
+assert.deepEqual(aggregateMaxFactionDonationCosts([
+    { factionName: 'Daedalus', amount: 100 },
+    { factionName: 'Daedalus', amount: 250 },
+    { factionName: 'Daedalus', amount: 175 },
+]), { costByFaction: { Daedalus: 250 }, totalCost: 250 },
+'multiple planned augmentations from one faction use the largest required donation, not a sum');
+assert.deepEqual(aggregateMaxFactionDonationCosts([
+    { factionName: 'Daedalus', amount: 250 },
+    { factionName: 'CyberSec', amount: 50 },
+    { factionName: 'Daedalus', amount: 100 },
+]), { costByFaction: { Daedalus: 250, CyberSec: 50 }, totalCost: 300 },
+'donation maxima are summed across distinct factions');
+assert.deepEqual(aggregateMaxFactionDonationCosts([
+    { factionName: 'CyberSec', amount: 50 },
+    { factionName: 'Daedalus', amount: 250 },
+]), aggregateMaxFactionDonationCosts([
+    { factionName: 'Daedalus', amount: 250 },
+    { factionName: 'CyberSec', amount: 50 },
+]), 'the result is independent of augmentation order');
+assert.deepEqual(aggregateMaxFactionDonationCosts([
+    { factionName: 'Daedalus', amount: 0 },
+    { factionName: 'CyberSec', amount: -10 },
+]), { costByFaction: {}, totalCost: 0 }, 'zero and negative donations do not add faction costs');
+
+console.log('36 donation policy checks passed');

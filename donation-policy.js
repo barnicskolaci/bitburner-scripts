@@ -1,3 +1,13 @@
+export function aggregateMaxFactionDonationCosts(donations) {
+    const costByFaction = {};
+    for (const donation of donations) {
+        if (donation.amount > 0) {
+            costByFaction[donation.factionName] = Math.max(costByFaction[donation.factionName] || 0, donation.amount);
+        }
+    }
+    const totalCost = Object.values(costByFaction).reduce((total, cost) => total + cost, 0);
+    return { costByFaction, totalCost };
+}
 export function getFactionDonationFavorThreshold(favorMultiplier) {
     return Math.floor(150 * favorMultiplier);
 }

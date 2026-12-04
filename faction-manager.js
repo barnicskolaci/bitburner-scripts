@@ -24,6 +24,7 @@ import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js
 import {
     getFactionDonationFavorThreshold, canDonateToFaction as canDonateToFactionPolicy,
     getReputationDonationCost, getRequiredReputationDonation, shouldAllowAugmentationDonation,
+    aggregateMaxFactionDonationCosts,
 } from './donation-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
@@ -2249,15 +2250,15 @@ async function manageUnownedAugmentations(ns, ignoredAugs) {
  * @param {AugmentationData[]} sortedAugs The augmentations we're purchasing, in the order we'll puchase them
  * @returns {[{[factionName: string]: number},number,number]} */
 function computeCosts(sortedAugs) {
-    const repCostByFaction = {};
+    const donations = [];
     for (const aug of sortedAugs) {
         if (!shouldAllowDonationForAug(aug)) continue;
         const faction = factionData[aug.getFromJoined()];
         const reqDonation = getReqDonationForAug(aug, faction);
         if (reqDonation > 0)
-            repCostByFaction[faction.name] = Math.max(repCostByFaction[faction.name] || 0, reqDonation);
+            donations.push({ factionName: faction.name, amount: reqDonation });
     }
-    const totalRepCost = Object.values(repCostByFaction).reduce((t, r) => t + r, 0);
+    const { costByFaction: repCostByFaction, totalCost: totalRepCost } = aggregateMaxFactionDonationCosts(donations);
     const totalAugCost = getTotalCost(sortedAugs);
     return [repCostByFaction, totalRepCost, totalAugCost];
 }

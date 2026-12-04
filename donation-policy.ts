@@ -9,6 +9,29 @@ export interface DonationAugmentation {
   desired?: boolean;
 }
 
+export interface FactionDonationCost {
+  factionName: string;
+  amount: number;
+}
+
+export interface FactionDonationCostSummary {
+  costByFaction: Record<string, number>;
+  totalCost: number;
+}
+
+export function aggregateMaxFactionDonationCosts(
+  donations: readonly FactionDonationCost[],
+): FactionDonationCostSummary {
+  const costByFaction: Record<string, number> = {};
+  for (const donation of donations) {
+    if (donation.amount > 0) {
+      costByFaction[donation.factionName] = Math.max(costByFaction[donation.factionName] || 0, donation.amount);
+    }
+  }
+  const totalCost = Object.values(costByFaction).reduce((total, cost) => total + cost, 0);
+  return { costByFaction, totalCost };
+}
+
 export interface AugmentationDonationGateInput<T extends DonationAugmentation> {
   bitNode: number;
   augmentation: T | null | undefined;
