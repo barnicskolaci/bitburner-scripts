@@ -25,6 +25,12 @@ import {
     shouldDeferOptionalCombatTraining as shouldDeferOptionalCombatTrainingPolicy,
 } from './faction-invite-effort-policy.js';
 import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, chooseTrainingGym, estimateGymTrainingMs, requiredTrainingFunds } from './combat-training-policy.js';
+import {
+    compareRepInfiltrationTargets as compareRepInfiltrationTargetsPolicy,
+    estimateInfiltrationRunTimeMs as estimateInfiltrationRunTimePolicy,
+    estimateRepInfiltrationEtaMs as estimateRepInfiltrationEtaPolicy,
+    getRepInfiltrationTargetStats as getRepInfiltrationTargetStatsPolicy,
+} from './infiltration-rep-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -2592,11 +2598,7 @@ function getMinCombatStat(player) {
 
 function estimateInfiltrationRunTimeMs(infiltration) {
     const observedMs = observedInfiltrationRunTimeByLocation[getInfiltrationLocationKey(infiltration)];
-    if (Number.isFinite(observedMs) && observedMs > 0)
-        return observedMs;
-    const maxLevel = infiltration?.maxClearanceLevel || 1;
-    const difficulty = infiltration?.difficulty || 0;
-    return 4000 * maxLevel + 2000 * difficulty;
+    return estimateInfiltrationRunTimePolicy(infiltration?.maxClearanceLevel, infiltration?.difficulty, observedMs);
 }
 
 function estimateCombatTrainingTimeMs(player, requiredCombatStat) {
@@ -2606,11 +2608,8 @@ function estimateCombatTrainingTimeMs(player, requiredCombatStat) {
 }
 
 function estimateRepInfiltrationEtaMs(infiltration, remainingRep, travelNeeded, trainingTimeMs = 0) {
-    if(!trainingTimeMs&&Number.isFinite(infiltration?.marketPlan?.etaMs))return infiltration.marketPlan.etaMs;
-    const repPerRun = Math.max(1, infiltration?.reward?.tradeRep || 0);
-    const runsNeeded = Math.max(1, Math.ceil(remainingRep / repPerRun));
-    const travelTimeMs = travelNeeded ? 30_000 : 0;
-    return trainingTimeMs + travelTimeMs + runsNeeded * estimateInfiltrationRunTimeMs(infiltration);
+    return estimateRepInfiltrationEtaPolicy(infiltration, remainingRep, travelNeeded,
+        estimateInfiltrationRunTimeMs, trainingTimeMs);
 }
 
 function estimateBlendedTrainingInfiltrationEtaMs(currentBestLocation, trainingCandidate, remainingRep, playerCity) {
@@ -2685,30 +2684,11 @@ function printNoFactionInfiltrationTargetStatus(ns, factionName) {
 }
 
 function compareRepInfiltrationTargets(a, b, remainingRep, currentCity) {
-    const aStats = getRepInfiltrationTargetStats(a, remainingRep, currentCity);
-    const bStats = getRepInfiltrationTargetStats(b, remainingRep, currentCity);
-    if (aStats.runCount == 1 && bStats.runCount == 1) {
-        return aStats.etaMs - bStats.etaMs ||
-            aStats.difficulty - bStats.difficulty ||
-            aStats.travelPenalty - bStats.travelPenalty ||
-            aStats.overshoot - bStats.overshoot ||
-            bStats.tradeRep - aStats.tradeRep;
-    }
-    return bStats.tradeRep - aStats.tradeRep ||
-        aStats.difficulty - bStats.difficulty ||
-        aStats.travelPenalty - bStats.travelPenalty ||
-        aStats.runCount - bStats.runCount ||
-        aStats.overshoot - bStats.overshoot;
+    return compareRepInfiltrationTargetsPolicy(a, b, remainingRep, currentCity, estimateInfiltrationRunTimeMs);
 }
 
 function getRepInfiltrationTargetStats(infiltration, remainingRep, currentCity) {
-    const tradeRep = infiltration?.reward?.tradeRep || 0;
-    const difficulty = infiltration?.difficulty ?? Number.POSITIVE_INFINITY;
-    const runCount = tradeRep > 0 ? Math.ceil(remainingRep / tradeRep) : Number.POSITIVE_INFINITY;
-    const overshoot = tradeRep > 0 ? Math.max(0, tradeRep * runCount - remainingRep) : Number.POSITIVE_INFINITY;
-    const travelPenalty = infiltration?.location?.city == currentCity ? 0 : 1;
-    const etaMs = estimateRepInfiltrationEtaMs(infiltration, remainingRep, travelPenalty > 0);
-    return { tradeRep, difficulty, runCount, overshoot, travelPenalty, etaMs };
+    return getRepInfiltrationTargetStatsPolicy(infiltration, remainingRep, currentCity, estimateInfiltrationRunTimeMs);
 }
 
 async function pickBestMoneyInfiltrationLocation(ns, currentMoney = Number.POSITIVE_INFINITY, scanResult = null) {
