@@ -10,8 +10,10 @@ import {
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 import {
-    buildHackBatchTiming, getDescendingThreadOrder, getFullStealGrowPlan, getHackPerformanceSnapshot, getHackThreadAdjustment,
+    buildHackBatchTiming, getDescendingThreadOrder, getFullStealGrowPlan, getGrowThreadsNeededAfterTheft,
+    getHackPerformanceSnapshot, getHackThreadAdjustment, getHackThreadsNeeded,
     getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
+    getWeakenThreadsNeededAfterGrowth, getWeakenThreadsNeededAfterTheft,
     isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads,
 } from './hack-schedule-policy.js';
 
@@ -1180,7 +1182,7 @@ export async function main(ns) {
         }
         getHackThreadsNeeded() {
             // Force rounding of low-precision digits before taking the floor, to avoid double imprecision throwing us way off.
-            return Math.floor((this.percentageToSteal / this.percentageStolenPerHackThread()).toPrecision(14));
+            return getHackThreadsNeeded(this.percentageToSteal, this.percentageStolenPerHackThread());
         }
         getGrowThreadsNeeded() {
             return Math.max(0, Math.ceil(Math.min(this.getMaxMoney(),
@@ -1192,16 +1194,18 @@ export async function main(ns) {
         }
         getGrowThreadsNeededAfterTheft() {
             // Note: If recovery thread padding > 1.0, require a minimum of 2 recovery threads, no matter how scaled stats are
-            return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Math.min(this.getMaxMoney(),
-                this.cyclesNeededForGrowthCoefficientAfterTheft() / this.serverGrowthPercentage() * recoveryThreadPadding).toPrecision(14)));
+            return getGrowThreadsNeededAfterTheft(this.getMaxMoney(), this.cyclesNeededForGrowthCoefficientAfterTheft(),
+                this.serverGrowthPercentage(), recoveryThreadPadding);
         }
         getWeakenThreadsNeededAfterTheft() {
             // Note: If recovery thread padding > 1.0, require a minimum of 2 recovery threads, no matter how scaled stats are
-            return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil((this.getHackThreadsNeeded() * hackThreadHardening / actualWeakenPotency() * recoveryThreadPadding).toPrecision(14)));
+            return getWeakenThreadsNeededAfterTheft(this.getHackThreadsNeeded(), hackThreadHardening,
+                actualWeakenPotency(), recoveryThreadPadding);
         }
         getWeakenThreadsNeededAfterGrowth() {
             // Note: If recovery thread padding > 1.0, require a minimum of 2 recovery threads, no matter how scaled stats are
-            return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil((this.getGrowThreadsNeededAfterTheft() * growthThreadHardening / actualWeakenPotency() * recoveryThreadPadding).toPrecision(14)));
+            return getWeakenThreadsNeededAfterGrowth(this.getGrowThreadsNeededAfterTheft(), growthThreadHardening,
+                actualWeakenPotency(), recoveryThreadPadding);
         }
         hasRoot() { return this._hasRootCached ??= this.ns.hasRootAccess(this.name); }
         isHost() { return this.name == daemonHost; }

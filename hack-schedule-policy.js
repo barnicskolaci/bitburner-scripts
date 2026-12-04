@@ -1,6 +1,20 @@
 export function getDescendingThreadOrder(firstItem, firstThreads, secondItem, secondThreads) {
     return firstThreads > secondThreads ? [firstItem, secondItem] : [secondItem, firstItem];
 }
+export function getHackThreadsNeeded(percentageToSteal, percentageStolenPerHackThread) {
+    return Math.floor(Number((percentageToSteal / percentageStolenPerHackThread).toPrecision(14)));
+}
+export function getGrowThreadsNeededAfterTheft(maxMoney, growthCoefficientCycles, serverGrowthPercentage, recoveryThreadPadding) {
+    return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Number(Math.min(maxMoney, growthCoefficientCycles / serverGrowthPercentage * recoveryThreadPadding).toPrecision(14))));
+}
+export function getWeakenThreadsNeededAfterTheft(hackThreads, hackThreadHardening, weakenPotency, recoveryThreadPadding) {
+    return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Number((hackThreads * hackThreadHardening
+        / weakenPotency * recoveryThreadPadding).toPrecision(14))));
+}
+export function getWeakenThreadsNeededAfterGrowth(growThreads, growthThreadHardening, weakenPotency, recoveryThreadPadding) {
+    return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Number((growThreads * growthThreadHardening
+        / weakenPotency * recoveryThreadPadding).toPrecision(14))));
+}
 export function getFullStealGrowPlan(maxMoney, adjustedGrowthRate, serverGrowthPercentage, growthThreadHardening, weakenPotency) {
     const calcThreadsForGrow = (money) => Math.ceil(Number(((Math.log(1 / (money / maxMoney()))
         / Math.log(adjustedGrowthRate())) / serverGrowthPercentage()).toPrecision(14)));

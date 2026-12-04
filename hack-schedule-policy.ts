@@ -84,6 +84,40 @@ export interface FullStealGrowPlan {
   weakenThreads: number;
 }
 
+export function getHackThreadsNeeded(percentageToSteal: number, percentageStolenPerHackThread: number): number {
+  return Math.floor(Number((percentageToSteal / percentageStolenPerHackThread).toPrecision(14)));
+}
+
+export function getGrowThreadsNeededAfterTheft(
+  maxMoney: number,
+  growthCoefficientCycles: number,
+  serverGrowthPercentage: number,
+  recoveryThreadPadding: number,
+): number {
+  return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Number(Math.min(maxMoney,
+    growthCoefficientCycles / serverGrowthPercentage * recoveryThreadPadding).toPrecision(14))));
+}
+
+export function getWeakenThreadsNeededAfterTheft(
+  hackThreads: number,
+  hackThreadHardening: number,
+  weakenPotency: number,
+  recoveryThreadPadding: number,
+): number {
+  return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Number((hackThreads * hackThreadHardening
+    / weakenPotency * recoveryThreadPadding).toPrecision(14))));
+}
+
+export function getWeakenThreadsNeededAfterGrowth(
+  growThreads: number,
+  growthThreadHardening: number,
+  weakenPotency: number,
+  recoveryThreadPadding: number,
+): number {
+  return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Number((growThreads * growthThreadHardening
+    / weakenPotency * recoveryThreadPadding).toPrecision(14))));
+}
+
 export function getFullStealGrowPlan(
   maxMoney: () => number,
   adjustedGrowthRate: () => number,

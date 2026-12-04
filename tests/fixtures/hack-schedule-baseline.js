@@ -128,3 +128,20 @@ export function getBaselineFullStealGrowPlan(maxMoney, adjustedGrowthRate, serve
   const weakenThreads = Math.ceil(((injectThreads + growThreads) * growthThreadHardening / weakenPotency).toPrecision(14));
   return { injectThreads, growThreads, weakenThreads };
 }
+
+export function getBaselineHackThreadsNeeded(percentageToSteal, percentageStolenPerHackThread) {
+  return Math.floor((percentageToSteal / percentageStolenPerHackThread).toPrecision(14));
+}
+
+export function getBaselineGrowThreadsNeededAfterTheft(maxMoney, growthCoefficientCycles, serverGrowthPercentage, recoveryThreadPadding) {
+  return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil(Math.min(maxMoney,
+    growthCoefficientCycles / serverGrowthPercentage * recoveryThreadPadding).toPrecision(14)));
+}
+
+export function getBaselineWeakenThreadsNeededAfterTheft(hackThreads, hackThreadHardening, weakenPotency, recoveryThreadPadding) {
+  return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil((hackThreads * hackThreadHardening / weakenPotency * recoveryThreadPadding).toPrecision(14)));
+}
+
+export function getBaselineWeakenThreadsNeededAfterGrowth(growThreads, growthThreadHardening, weakenPotency, recoveryThreadPadding) {
+  return Math.max(recoveryThreadPadding > 1 ? 2 : 1, Math.ceil((growThreads * growthThreadHardening / weakenPotency * recoveryThreadPadding).toPrecision(14)));
+}
