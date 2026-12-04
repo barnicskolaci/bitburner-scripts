@@ -202,15 +202,31 @@ const casinoDarknetBootstrapSource=`export async function main(ns){
         }
         const file="darknet.js",ram=ns.getScriptRam(file,"home");
         const free=ns.getServerMaxRam("home")-ns.getServerUsedRam("home");
-        if(ns.fileExists("DarkscapeNavigator.exe","home")&&ram>0&&free>=ram+16&&
-            !ns.ps("home").some(p=>p.filename===file)){
-            const pid=ns.run(file,1,"--no-tail-windows");
-            ns.write(out,JSON.stringify({pid}),"w");
+        const gymReserve=Math.max(4,ns.getScriptRam("/Temp/casino-gym-worker.js","home")||0);
+        if(!ns.fileExists("DarkscapeNavigator.exe","home")){
+            ns.write(out,JSON.stringify({reason:"navigator-not-purchased",cash:ns.getPlayer().money}),"w");return;
         }
+        if(!(ram>0)){ns.write(out,JSON.stringify({reason:"missing-darknet-script"}),"w");return;}
+        if(ns.ps("home").some(p=>p.filename===file))return;
+        // Only casino-owned XP is elastic. Do not kill it unless enough RAM
+        // can be recovered to actually launch the manager.
+        const xp=ns.ps("home").filter(p=>p.args.includes("casino-bootstrap"));
+        const reclaim=xp.reduce((n,p)=>n+p.threads*ns.getScriptRam(p.filename,"home"),0);
+        const required=ram+gymReserve;
+        if(free+reclaim+1e-6<required){
+            ns.write(out,JSON.stringify({reason:"insufficient-home-ram",free,reclaim,required}),"w");return;
+        }
+        let available=free;
+        for(const p of xp){
+            if(available+1e-6>=required)break;
+            if(ns.kill(p.pid))available+=p.threads*ns.getScriptRam(p.filename,"home");
+        }
+        const pid=ns.run(file,1,"--no-tail-windows");
+        ns.write(out,JSON.stringify({pid,reason:pid?"started":"exec-rejected",free,required}),"w");
     }catch(error){ns.write(out,JSON.stringify({error:String(error)}),"w");}
 }`;
 export function createCasinoDarknetBootstrap(ns,enabled=true){
-    let next=0;
+    let next=0,lastReason="";
     return async function sync(){
         if(!enabled||Date.now()<next)return;
         next=Date.now()+15000;
@@ -220,13 +236,22 @@ export function createCasinoDarknetBootstrap(ns,enabled=true){
             if(ns.read(file)!==casinoDarknetBootstrapSource)ns.write(file,casinoDarknetBootstrapSource,"w");
             if(ns.ps().some(p=>p.filename===file))return;
             ns.write(out,"","w");
+            const helperRam=ns.getScriptRam(file,"home"),free=ns.getServerMaxRam("home")-ns.getServerUsedRam("home");
+            if(helperRam>free){
+                const xp=ns.ps("home").filter(p=>p.args.includes("casino-bootstrap"));
+                if(free+xp.reduce((n,p)=>n+p.threads*ns.getScriptRam(p.filename,"home"),0)>=helperRam)
+                    for(const p of xp)ns.kill(p.pid);
+            }
             const pid=ns.run(file,{threads:1,temporary:true},out);
-            if(!pid){ns.print("INFO: Casino Darknet bootstrap waiting for RAM.");return;}
+            if(!pid){if(lastReason!=="bootstrap-ram"){lastReason="bootstrap-ram";ns.print("INFO: Casino Darknet bootstrap waiting for RAM.");}return;}
             // Finish the optional program purchase before quoting the next wager.
             for(let i=0;i<20&&ns.ps().some(p=>p.pid===pid);i++)await ns.sleep(25);
             if(ns.ps().some(p=>p.pid===pid))ns.kill(pid);
             try{const result=JSON.parse(ns.read(out)||"null");if(result?.pid)ns.print("SUCCESS: Casino background Darknet started (pid "+result.pid+").");
-                else if(result?.error)ns.print("INFO: Casino Darknet deferred: "+result.error);}catch{}
+                else if(result&&(result.reason||result.error)!==lastReason){
+                    lastReason=result.reason||result.error;
+                    ns.print("INFO: Casino Darknet deferred: "+JSON.stringify(result));
+                }}catch{}
         }catch(error){ns.print("INFO: Optional casino Darknet deferred: "+String(error));}
     };
 }
@@ -242,11 +267,16 @@ const casinoXpBootstrapSource=`export async function main(ns){
         if(!ns.hasRootAccess(target))ns.nuke(target);
         if(!ns.hasRootAccess(target))return;
         const free=ns.getServerMaxRam("home")-ns.getServerUsedRam("home"),ram=ns.getScriptRam(script,"home");
-        const threads=ram>0?Math.floor(Math.min(free*.8,Math.max(0,free-32))/ram):0;
+        const darknetEnabled=ns.args[0]!==false;
+        const pending=darknetEnabled&&!ns.ps("home").some(p=>p.filename==="darknet.js");
+        const managerRam=pending?ns.getScriptRam("darknet.js","home"):0;
+        const bootstrapRam=pending?ns.getScriptRam("/Temp/casino-darknet-bootstrap.js","home"):0;
+        const reserve=Math.max(32,managerRam+bootstrapRam+Math.max(4,ns.getScriptRam("/Temp/casino-gym-worker.js","home")||0));
+        const threads=ram>0?Math.floor(Math.min(free*.8,Math.max(0,free-reserve))/ram):0;
         if(threads>0)ns.run(script,{threads,preventDuplicates:true},target,Date.now(),0,"weakenForXp",true,true,"casino-bootstrap");
     }catch(e){ns.print("INFO: Casino XP deferred: "+String(e));}
 }`;
-export function createCasinoXpBootstrap(ns){
+export function createCasinoXpBootstrap(ns,darknetEnabled=true){
     let next=0;
     const file="/Temp/casino-xp-bootstrap.js";
     return {
@@ -256,7 +286,7 @@ export function createCasinoXpBootstrap(ns){
             try{
                 if(ns.getServerMaxRam("home")<64||ns.ps("home").some(p=>p.args.includes("casino-bootstrap")||p.filename===file))return;
                 if(ns.read(file)!==casinoXpBootstrapSource)ns.write(file,casinoXpBootstrapSource,"w");
-                ns.run(file,{threads:1,temporary:true});
+                ns.run(file,{threads:1,temporary:true},darknetEnabled);
             }catch(e){ns.print("INFO: Casino XP helper deferred: "+String(e));}
         },
         stop(){
