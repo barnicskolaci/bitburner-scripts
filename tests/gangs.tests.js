@@ -44,6 +44,12 @@ assert.deepEqual(autocompleteSchema.map(([name]) => name), [
     'ascend-multi-threshold-spacing', 'min-training-ticks', 'reserve', 'augmentations-budget',
     'equipment-budget', 'money-focus', 'reputation-focus',
 ]);
+assert.deepEqual(autocompleteSchema, [
+    ['training-percentage', 0.05], ['no-training', false], ['no-auto-ascending', false],
+    ['ascend-multi-threshold', 1.05], ['ascend-multi-threshold-spacing', 0.05],
+    ['min-training-ticks', 10], ['reserve', null], ['augmentations-budget', null],
+    ['equipment-budget', null], ['money-focus', false], ['reputation-focus', false],
+]);
 
 const locked = createNs();
 await main(locked);
