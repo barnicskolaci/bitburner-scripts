@@ -19,8 +19,8 @@ const argsSchema = [
     ["disable", false],
 ];
 // Scripts that drive the UI or are mid-reset: never restart underneath them, retry a minute later.
-// (go.js is deliberately absent: daemon keeps IPvGO running permanently.)
-const busyPattern = /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|git-pull)\.js$/;
+// Long-lived helpers are deliberately absent: go.js (IPvGO), infiltrate.js (setInterval UI hook), graft-manager.js.
+const busyPattern = /(?:^|\/)(?:infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|git-pull)\.js$/;
 
 export function autocomplete(data) { data.flags(argsSchema); return []; }
 
@@ -52,8 +52,9 @@ export async function main(ns) {
         try { sha = await headSha(cfg); }
         catch (e) { log(ns, `WARN: could not read branch head: ${e}`); continue; }
         if (sha === ns.read(shaFile).trim()) continue;
-        if (ns.ps("home").some(p => busyPattern.test(p.filename))) {
-            log(ns, `update ${sha.slice(0, 7)} waiting: UI/reset script busy`);
+        const busy = ns.ps("home").find(p => busyPattern.test(p.filename));
+        if (busy) {
+            log(ns, `update ${sha.slice(0, 7)} waiting: ${busy.filename} is running`);
             wait = 60000;
             continue;
         }
