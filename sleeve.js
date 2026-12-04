@@ -368,7 +368,7 @@ export function chooseGangProgression({sleeves,karma,node={},crimes=fallbackCrim
         for(const training of [1800,7200])routes.push({recovery,training,portion:1});
     function simulate(route){
         const ss=initial.map(s=>({...s,exp:[...s.exp],levels:[...s.levels]}));
-        let earned=0,cash=cashBudget,actions=[],first=[],t=0;
+        let earned=0,cash=cashBudget,actions=[],first=[],firstBlock=null,t=0;
         for(;t<gangHorizon;t+=gangStep){
             if(t%gangBlock===0){
                 actions=ss.map(s=>s.sync<1?"sync":s.shock>maxShock?"recover":"crime");
@@ -402,7 +402,7 @@ export function chooseGangProgression({sleeves,karma,node={},crimes=fallbackCrim
             const gains=ss.map(()=>[0,0,0,0]);
             let rate=Math.max(0,externalRate);
             for(const s of ss){
-                const a=actions[s.i],passive=.0005*gangInt(s.intel,.75);
+                const a=actions[s.i]==="recover"&&s.shock<=0?"crime":actions[s.i],passive=.0005*gangInt(s.intel,.75);
                 const nextShock=Math.max(0,s.shock-passive*(a==="recover"?3:1)*gangStep);
                 const effectiveness=1-(s.shock+nextShock)/200;
                 s.shock=nextShock;
@@ -426,11 +426,13 @@ export function chooseGangProgression({sleeves,karma,node={},crimes=fallbackCrim
                 for(const other of ss)if(other.i!==s.i)xp+=gains[other.i][j]*other.sync*(1-s.shock/100);
                 s.exp[j]+=xp;s.levels[j]=gangSkill(s.exp[j],s.mult[j]);
             }
+            if(t+gangStep===gangBlock)firstBlock={karmaGain:Math.min(remaining,earned+rate*gangStep),
+                sleeves:ss.map(s=>({i:s.i,shock:s.shock,combat:s.levels.slice()}))};
             if(earned+rate*gangStep>=remaining&&rate>0)
-                return {...route,actions:first,etaSeconds:t+(remaining-earned)/rate,earned:remaining};
+                return {...route,actions:first,firstBlock,etaSeconds:t+(remaining-earned)/rate,earned:remaining};
             earned+=rate*gangStep;
         }
-        return {...route,actions:first,etaSeconds:null,earned};
+        return {...route,actions:first,firstBlock,etaSeconds:null,earned};
     }
     const alternatives=routes.map(simulate);
     const baseline=alternatives[0];
@@ -444,7 +446,7 @@ export function chooseGangProgression({sleeves,karma,node={},crimes=fallbackCrim
 }
 let gangShockSample=null,gangShockPlan=null,gangNodeMults={};
 async function getGangShockPlan(ns,reset,sleeves,player,trainingReserve){
-    if(reset.currentNode===2||playerInGang||!(2 in ownedSourceFiles)||options.crime||
+    if(!sleeves.length||reset.currentNode===2||playerInGang||!(2 in ownedSourceFiles)||options.crime||
         options["disable-gang-homicide-priority"]||ns.heart.break()<=-54000){
         gangShockSample=gangShockPlan=null;return null;
     }
