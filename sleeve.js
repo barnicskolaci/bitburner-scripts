@@ -293,6 +293,7 @@ async function mainLoop(ns) {
         lastSleeveBenchmark=Date.now();
         writeBenchmark(ns,{event:"sleeve_progress",sleeves:sleeveInfo.map((s,i)=>({i,shock:s.shock,sync:s.sync,skills:s.skills,task:task[i]}))},"sleeve",resetInfo);
     }
+    const shockPlan=await getGangShockPlan(ns,resetInfo,sleeveInfo);
     for (let i = 0; i < numSleeves; i++) {
         let sleeve = sleeveInfo[i]; // For convenience, merge all sleeve stats/info into one object
         // Manage sleeve augmentations (if available)
@@ -301,7 +302,7 @@ async function mainLoop(ns) {
 
         // Decide what we think the sleeve should be doing for the next little while
         let [designatedTask, command, args, statusUpdate] =
-            await pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, sleeve, canTrain, trainingReserve);
+            await pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, sleeve, canTrain, trainingReserve, shockPlan);
 
         // After picking sleeve tasks, take a note of the sleeve's health at the end of the prior loop so we can detect failures
         [lastSleeveHp[i], lastSleeveShock[i]] = [sleeve.hp.current, sleeve.shock];
@@ -320,6 +321,64 @@ async function mainLoop(ns) {
     }
 }
 
+// Compare the XP lost during a recovery block with extra shock-scaled XP
+// earned over the remaining gang horizon. Rates are simulation-time estimates.
+// Keep at least half the cohort productive; actual karma progress can shorten the horizon.
+export function chooseGangShockRecovery({sleeves,karma,observedRate=0,readyChance=.5}){
+    const remaining=Math.max(0,54000+karma);
+    const potential=sleeves.reduce((n,s)=>n+Math.max(0,s.karmaRate||0),0);
+    // Anticipate skill improvement instead of assuming today's crime chances forever.
+    const rate=Math.max(observedRate,potential*1.5,.01);
+    const horizon=Math.min(43200,remaining/rate);
+    const block=Math.min(1800,horizon/4);
+    const candidates=[];
+    if(remaining>0&&block>=600){
+        for(const s of sleeves){
+            if(s.sync<100||s.shock<50||s.homicideChance>=readyChance)continue;
+            const passive=.000005*(1+.75*Math.pow(Math.max(0,s.intelligence||0),.8)/600);
+            const productive=(100-s.shock)/100;
+            // Integrated XP difference versus continuous passive recovery:
+            // D*(2*r*H - productive - 2.5*r*D), ignoring stat growth.
+            const gain=block*(2*passive*horizon-productive-2.5*passive*block);
+            if(gain>0)candidates.push({i:s.i,gain});
+        }
+    }
+    candidates.sort((a,b)=>b.gain-a.gain||a.i-b.i);
+    return {indices:candidates.slice(0,Math.floor(sleeves.length/2)).map(s=>s.i),horizon,block,rate};
+}
+let gangShockSample=null,gangShockPlan=null;
+async function getGangShockPlan(ns,reset,sleeves){
+    if(reset.currentNode===2||playerInGang||!(2 in ownedSourceFiles)||options.crime||
+        options['disable-gang-homicide-priority']||options['shock-recovery']<=0||
+        ns.heart.break()<=-54000){gangShockSample=gangShockPlan=null;return null;}
+    // Do not delay the much shorter BN10 Syndicate invitation milestone.
+    if(reset.currentNode===10&&ns.heart.break()>-90)return null;
+    const now=Date.now(),karma=ns.heart.break();
+    if(gangShockSample?.nodeStart!==reset.lastNodeReset){gangShockSample=null;gangShockPlan=null;}
+    if(!gangShockSample)gangShockSample={nodeStart:reset.lastNodeReset,at:now,karma,rate:0};
+    if(now-gangShockSample.at>=60000){
+        const rate=Math.max(0,1000*(gangShockSample.karma-karma)/(now-gangShockSample.at));
+        gangShockSample={nodeStart:reset.lastNodeReset,at:now,karma,rate:gangShockSample.rate>0?.5*(gangShockSample.rate+rate):rate};
+    }
+    // Interrupt a planned recovery if the observed farm is about to reach the gate.
+    if(gangShockSample.rate>0&&(54000+karma)/gangShockSample.rate<600)return null;
+    if(gangShockPlan&&now<gangShockPlan.until)return gangShockPlan;
+    const inputs=[];
+    for(let i=0;i<sleeves.length;i++){
+        const s=sleeves[i],homicideChance=await calculateCrimeChance(ns,s,"Homicide");
+        let karmaRate=0;
+        for(const crime of Object.keys(fallbackCrimeStats)){
+            const chance=await calculateCrimeChance(ns,s,crime),stats=cachedCrimeStats[crime];
+            karmaRate=Math.max(karmaRate,1000*Math.abs(stats.karma)*chance/stats.time*s.sync/100);
+        }
+        inputs.push({i,sync:s.sync,shock:s.shock,intelligence:s.skills.intelligence,homicideChance,karmaRate});
+    }
+    const plan=chooseGangShockRecovery({sleeves:inputs,karma,observedRate:gangShockSample.rate,readyChance:options['homicide-chance-threshold']});
+    gangShockPlan={...plan,until:now+1000*(plan.indices.length?plan.block:60)};
+    try{writeBenchmark(ns,{event:"sleeve_gang_shock_plan",karma,observedRate:gangShockSample.rate,...gangShockPlan,sleeves:inputs},"sleeve",reset);}catch{}
+    return gangShockPlan;
+}
+
 /** Picks the best task for a sleeve, and returns the information to assign and give status updates for that task.
  * @param {NS} ns
  * @param {Player} playerInfo
@@ -327,7 +386,7 @@ async function mainLoop(ns) {
  * @param {ResetInfo} resetInfo
  * @param {SleevePerson} sleeve
  * @returns {Promise<[string, string, any[], string]>} a 4-tuple of task name, command, args, and status message */
-async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, sleeve, canTrain, trainingReserve) {
+async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, sleeve, canTrain, trainingReserve, shockPlan=null) {
     // Initialize sleeve dicts on first loop
     if (lastSleeveHp[i] === undefined) lastSleeveHp[i] = sleeve.hp.current;
     if (lastSleeveShock[i] === undefined) lastSleeveShock[i] = sleeve.shock;
@@ -340,6 +399,8 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
         return shockRecoveryTask(sleeve,i,"BN3: permanent shock recovery before optional company work");
     if (sleeve.shock > options['min-shock-recovery'])
         return shockRecoveryTask(sleeve, i, `shock is above ${options['min-shock-recovery'].toFixed(0)}% (--min-shock-recovery)`);
+    if(shockPlan?.indices.includes(i)&&sleeve.shock>=50)
+        return shockRecoveryTask(sleeve,i,"staged gang recovery: improve future combat XP while other sleeves farm karma");
     // To time-balance between being useful and recovering from shock more quickly - sleeves have a random chance to be put
     // on shock recovery. To avoid frequently interrupting tasks that take a while to complete, only re-roll every so often.
     if (sleeve.shock > 0 && options['shock-recovery'] > 0) {
