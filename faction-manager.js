@@ -16,6 +16,7 @@ import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, 
 import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
+import { parseResetIntent } from './reset-intent-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -2876,11 +2877,7 @@ function displayFactionSummary(ns, sortBy, unique, overrideFinishedFactions, exc
 
 // Durable intent deliberately survives cleanup.js; stale cycles are never resumed.
 function readResetIntent(ns,reset){
-    try{const p=JSON.parse(ns.read("reset-intent.txt")||"null");
-        return p?.nodeStart===reset.lastNodeReset&&p?.augStart===reset.lastAugReset&&
-            Number.isFinite(p.requestedAt)&&Number.isFinite(p.attempts)&&
-            (p.minimumNeuroFlux == null || (Number.isSafeInteger(p.minimumNeuroFlux) && p.minimumNeuroFlux >= 0))?p:null;
-    }catch{return null;}
+    try{return parseResetIntent(ns.read("reset-intent.txt")||"",reset);}catch{return null;}
 }
 // This is a bounded heuristic, not a measured time-to-victory model.
 function adaptiveResetDecision({ageMs,queued,ready,gain,nextEtaMs,eligible}){
