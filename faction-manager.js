@@ -19,6 +19,7 @@ import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-in
 import { parseResetIntent } from './reset-intent-policy.js';
 import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy } from './augmentation-budget-policy.js';
 import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
+import { getAugmentationBudgetDropCandidate } from './augmentation-drop-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -2209,17 +2210,8 @@ function getBudgetProtectedPriorityAugs(augs) {
 
 function getBudgetDropCandidate(augs) {
     const neuroFlux = augs.filter(a => a.name == strNF).slice().sort((a, b) => b.price - a.price)[0];
-    if (neuroFlux) return neuroFlux;
-    const protectedPriorityAugs = getBudgetProtectedPriorityAugs(augs);
-    const unprotected = augs.filter(a => !protectedPriorityAugs.includes(a.name));
-    const plannedPrereqs = new Set(augs.flatMap(aug => aug.prereqs || []));
-    const unprotectedLeafAugs = unprotected.filter(aug => !plannedPrereqs.has(aug.name));
-    const dropCandidates = unprotectedLeafAugs.length > 0 ? unprotectedLeafAugs : unprotected;
-    if (dropCandidates.length > 0)
-        return dropCandidates.slice().sort((a, b) =>
-            (a.reputation - b.reputation) || (a.price - b.price) || b.name.localeCompare(a.name))[0];
-    const prioritizedInOrder = protectedPriorityAugs.filter(name => augs.some(a => a.name == name));
-    return prioritizedInOrder.length == 0 ? null : augs.find(a => a.name == prioritizedInOrder[prioritizedInOrder.length - 1]);
+    if (neuroFlux) return getAugmentationBudgetDropCandidate(augs, [], strNF);
+    return getAugmentationBudgetDropCandidate(augs, getBudgetProtectedPriorityAugs(augs), strNF);
 }
 
 /** @param {NS} ns
