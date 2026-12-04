@@ -15,6 +15,7 @@ import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
+import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -2883,18 +2884,7 @@ function readResetIntent(ns,reset){
 }
 // This is a bounded heuristic, not a measured time-to-victory model.
 function adaptiveResetDecision({ageMs,queued,ready,gain,nextEtaMs,eligible}){
-    const recoveryMs=Math.min(1800000,Math.max(300000,ageMs/6));
-    const result={eligible,ageMs,queued,ready,gain,nextEtaMs,recoveryMs,
-        breakEvenMs:gain>1?recoveryMs/(gain-1):null,install:false,waitNear:false};
-    if(!eligible||ready<1)return {...result,reason:"no eligible useful batch"};
-    if(Number.isFinite(nextEtaMs)&&nextEtaMs>=0&&nextEtaMs<=300000&&ageMs<7200000)
-        return {...result,waitNear:true,reason:"another budget-plausible useful augmentation estimated within five minutes"};
-    if(ageMs>=1800000&&result.breakEvenMs!=null&&Number.isFinite(nextEtaMs)&&nextEtaMs>=result.breakEvenMs&&gain>=1.1)
-        return {...result,install:true,reason:"estimated wait exceeds heuristic reset break-even"};
-    if(ageMs>=5400000&&queued>=3)return {...result,install:true,reason:"three queued useful augmentations after 90 minutes"};
-    if(ageMs>=7200000&&ready>=3&&gain>=1.1)return {...result,install:true,reason:"useful three-augmentation batch after two hours"};
-    if(ageMs>=10800000&&queued>=1&&gain>=1.05)return {...result,install:true,reason:"useful queued augmentation after three hours"};
-    return {...result,reason:"continue collecting value"};
+    return adaptiveResetDecisionPolicy({ageMs,queued,ready,gain,nextEtaMs,eligible});
 }
 function evaluateCurrentReset(ns,reset,status){
     const eligible=![3,6,7,8,9].includes(bitNode)&&!options['disable-early-cycle-policy']&&
