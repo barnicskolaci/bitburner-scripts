@@ -17,6 +17,7 @@ import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
 import { parseResetIntent } from './reset-intent-policy.js';
+import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy } from './augmentation-budget-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -2198,16 +2199,7 @@ function normalizePurchaseOrderPrereqs(ns, augs, context, terminal = false) {
 
 /** @param {AugmentationData[]} sortedAugs */
 function getAffordablePrefixByPurchaseOrder(sortedAugs, budget) {
-    const affordable = [];
-    let total = 0;
-    for (const aug of sortedAugs) {
-        const nextCost = aug.price * augCountMult ** affordable.length;
-        if (total + nextCost > budget)
-            break;
-        affordable.push(aug);
-        total += nextCost;
-    }
-    return affordable;
+    return getAffordablePrefixByPurchaseOrderPolicy(sortedAugs, budget, augCountMult);
 }
 
 function shouldDemoteTrpPriorityForBn3DaedalusBatch(augs) {
