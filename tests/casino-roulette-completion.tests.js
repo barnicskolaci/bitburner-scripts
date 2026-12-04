@@ -34,12 +34,14 @@ const hook = registerHooks({
 
 globalThis.HTMLElement = class HTMLElement {};
 const input = Object.assign(new globalThis.HTMLElement(), { textContent: '', disabled: false });
+let stopButtonThis = 'handler was not called';
+const stopButton = Object.assign(new globalThis.HTMLElement(), { textContent: 'Stop playing', _reactProps: { onClick() { stopButtonThis = this; } } });
 globalThis.saveButton = new globalThis.HTMLElement();
 globalThis.rouletteLog = [];
 globalThis.document = {
     body: { innerText: '' },
     evaluate(xpath) {
-        return { singleNodeValue: xpath.includes("input[@type='number']") ? input : null };
+        return { singleNodeValue: xpath.includes("Stop playing") ? stopButton : xpath.includes("input[@type='number']") ? input : null };
     },
     querySelectorAll: () => [],
 };
@@ -63,6 +65,7 @@ const ns = {
 
 await main(ns);
 
+assert.equal(stopButtonThis, undefined, 'roulette React callback keeps the original unbound invocation');
 assert.equal(writes.length, 1, 'roulette completion is recorded once');
 assert.equal(writes[0][0], '/Temp/autopilot-casino-complete.txt');
 assert.equal(writes[0][2], 'w');

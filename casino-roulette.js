@@ -150,9 +150,9 @@ function getStringFromWasm0(ptr, len) {
 function get_roulette_seeds$1(spins, minimum_seed, maximum_seed) {
     const ret = wasm$1.get_roulette_seeds(addHeapObject(spins), addHeapObject(minimum_seed), addHeapObject(maximum_seed));
     const result = takeObject(ret);
-    if (!(result instanceof Set) || !Array.from(result).every((seed) => typeof seed === 'number'))
+    if (!isNumberSet(result))
         throw new TypeError('Roulette seed solver returned an invalid result.');
-    return new Set(Array.from(result, seed => Number(seed)));
+    return result;
 }
 function __wbindgen_object_drop_ref(arg0) {
     takeObject(arg0);
@@ -163,6 +163,15 @@ function __wbindgen_number_new(arg0) {
 }
 function isIterable(value) {
     return typeof value === 'object' && value !== null && Symbol.iterator in value;
+}
+function isNumberSet(value) {
+    if (!(value instanceof Set))
+        return false;
+    const seeds = value;
+    for (const seed of seeds)
+        if (typeof seed !== 'number')
+            return false;
+    return true;
 }
 function __wbg_new_d3f5e2455fbcbc40(arg0) {
     const source = getObject(arg0);
@@ -369,7 +378,7 @@ const argsSchema = [
 const CASINO_EARNINGS_LIMIT = 10e9;
 const ROULETTE_STRAIGHT_BET_PAYOUT = 36;
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
-const doc = document;
+const doc = eval("document");
 let options = null;
 let verbose = false;
 function getOptions() {
@@ -621,7 +630,7 @@ async function click(ns, button) {
     const fnOnClick = isRecord(reactProps) ? reactProps['onClick'] : undefined;
     if (typeof fnOnClick !== 'function')
         throw new Error(`Could not find onclick for button "${button.textContent?.trim() || "unknown"}".`);
-    await Reflect.apply(fnOnClick, reactProps, [{ isTrusted: true }]);
+    await Reflect.apply(fnOnClick, undefined, [{ isTrusted: true }]);
     if (sleepDelay > 0)
         await ns.sleep(sleepDelay);
 }
@@ -636,7 +645,7 @@ async function setText(ns, input, text) {
     const onChange = isRecord(reactProps) ? reactProps['onChange'] : undefined;
     if (typeof onChange !== 'function')
         throw new Error("Could not find onChange handler for roulette wager input.");
-    await Reflect.apply(onChange, reactProps, [{ isTrusted: true, target: { value: text } }]);
+    await Reflect.apply(onChange, undefined, [{ isTrusted: true, target: { value: text } }]);
     if (sleepDelay > 0)
         await ns.sleep(sleepDelay);
 }

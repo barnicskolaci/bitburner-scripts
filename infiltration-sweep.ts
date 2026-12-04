@@ -33,13 +33,13 @@ interface SavedProgress {
 
 declare global {
   interface Window {
-    autoInfFarmOwner?: boolean;
+    autoInfFarmOwner?: boolean | number;
     tmrAutoInf?: ReturnType<typeof setInterval>;
     __infiltrationSweepPid?: number;
-    __infFarmKeyShim?: { restore?: () => void };
+    __infFarmKeyShim?: InfiltrationKeyListenerShim;
   }
   interface Document {
-    __infFarmKeyShim?: { restore?: () => void };
+    __infFarmKeyShim?: InfiltrationKeyListenerShim;
   }
 }
 

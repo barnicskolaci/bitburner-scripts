@@ -71,7 +71,7 @@ export async function main(ns: NS): Promise<void> {
     // Note to self: This script doesn't use ram-dodging in the inner loop, because we want to
     // delete all temp files and avoid creating more so that the game saves / reloads faster.
     const supportMsg = "Consider posting a full-game screenshot and your save file in the Discord channel or in a new github issue if you want help debugging this issue.";
-    const doc: Document = document;
+    const doc: Document = eval("document");
     let options: BlackjackOptions | null = null;
     let verbose = false;
 
