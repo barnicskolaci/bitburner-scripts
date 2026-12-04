@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
-import { getAugmentationBudgetDropCandidate } from '../augmentation-drop-policy.js';
+import { getAugmentationBudgetDropCandidate, shouldDemoteRedPillBudgetPriority } from '../augmentation-drop-policy.js';
 
 const nf = 'NeuroFlux Governor';
 const aug = (name, reputation = 0, price = 0, prereqs = []) => ({ name, reputation, price, prereqs });
 const select = (augs, protectedPriorities = []) => getAugmentationBudgetDropCandidate(augs, protectedPriorities, nf);
+const demotionBase = {
+    bitNode: 3,
+    redPillInstalled: false,
+    daedalusJoined: true,
+    redPillName: 'The Red Pill',
+    redPill: { price: 100, reputation: 100 },
+    plannedAugmentations: [aug('The Red Pill', 100, 100)],
+    isDaedalusBatchTarget: item => item.name !== 'The Red Pill',
+};
+const demote = (overrides = {}) => shouldDemoteRedPillBudgetPriority({ ...demotionBase, ...overrides });
 
 const nfLow = aug(nf, 100, 10);
 const nfHigh = aug(nf, 200, 30);
@@ -37,4 +47,20 @@ assert.equal(select([priorityA], ['Missing', 'Priority A']), priorityA,
     'missing priorities are skipped when selecting the last protected candidate');
 assert.equal(select([], []), null, 'an empty order has no drop candidate');
 
-console.log('10 augmentation drop policy checks passed');
+const betterTarget = aug('Daedalus Target', 101, 100);
+const higherPriceTarget = aug('Expensive Target', 100, 101);
+assert.equal(demote({ plannedAugmentations: [...demotionBase.plannedAugmentations, betterTarget] }), true,
+    'a planned Red Pill is demoted when an eligible Daedalus target needs more reputation');
+assert.equal(demote({ plannedAugmentations: [...demotionBase.plannedAugmentations, higherPriceTarget] }), true,
+    'a planned Red Pill is demoted when an eligible Daedalus target costs more');
+assert.equal(demote({ plannedAugmentations: [...demotionBase.plannedAugmentations, aug('Equal Target', 100, 100)] }), false,
+    'equal reputation and price do not demote the Red Pill');
+assert.equal(demote({ bitNode: 2 }), false, 'the demotion rule only applies in BitNode 3');
+assert.equal(demote({ redPillInstalled: true }), false, 'an installed Red Pill disables the demotion rule');
+assert.equal(demote({ daedalusJoined: false }), false, 'Daedalus must be joined');
+assert.equal(demote({ redPill: undefined }), false, 'Red Pill data must exist');
+assert.equal(demote({ plannedAugmentations: [betterTarget] }), false, 'the Red Pill must be in the planned batch');
+assert.equal(demote({ isDaedalusBatchTarget: () => false, plannedAugmentations: [...demotionBase.plannedAugmentations, betterTarget] }), false,
+    'only eligible Daedalus batch targets can trigger demotion');
+
+console.log('19 augmentation drop policy checks passed');

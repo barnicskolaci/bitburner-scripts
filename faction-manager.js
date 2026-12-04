@@ -19,7 +19,7 @@ import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-in
 import { parseResetIntent } from './reset-intent-policy.js';
 import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy, getAugmentationPurchaseTotalCost } from './augmentation-budget-policy.js';
 import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
-import { getAugmentationBudgetDropCandidate } from './augmentation-drop-policy.js';
+import { getAugmentationBudgetDropCandidate, shouldDemoteRedPillBudgetPriority } from './augmentation-drop-policy.js';
 import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
@@ -2167,12 +2167,17 @@ function getAffordablePrefixByPurchaseOrder(sortedAugs, budget) {
 }
 
 function shouldDemoteTrpPriorityForBn3DaedalusBatch(augs) {
-    if (bitNode != 3 || installedAugmentations.includes(augTRP)) return false;
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
-    if (!daedalus?.joined || !trp || !augs.some(aug => aug.name == augTRP)) return false;
-    return augs.some(aug => isBn3DaedalusBatchTarget(aug) && aug.name != augTRP &&
-        (aug.reputation > trp.reputation || aug.price > trp.price));
+    return shouldDemoteRedPillBudgetPriority({
+        bitNode,
+        redPillInstalled: installedAugmentations.includes(augTRP),
+        daedalusJoined: !!daedalus?.joined,
+        redPillName: augTRP,
+        redPill: trp,
+        plannedAugmentations: augs,
+        isDaedalusBatchTarget: isBn3DaedalusBatchTarget,
+    });
 }
 
 function getBudgetProtectedPriorityAugs(augs) {

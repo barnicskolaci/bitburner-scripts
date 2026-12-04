@@ -5,6 +5,26 @@ export interface BudgetDropAugmentation {
   prereqs?: readonly string[] | null;
 }
 
+export interface RedPillBudgetPriorityInput<T extends BudgetDropAugmentation> {
+  bitNode: number;
+  redPillInstalled: boolean;
+  daedalusJoined: boolean;
+  redPillName: string;
+  redPill: Pick<BudgetDropAugmentation, "price" | "reputation"> | null | undefined;
+  plannedAugmentations: readonly T[];
+  isDaedalusBatchTarget: (augmentation: T) => boolean;
+}
+
+export function shouldDemoteRedPillBudgetPriority<T extends BudgetDropAugmentation>(
+  input: RedPillBudgetPriorityInput<T>,
+): boolean {
+  if (input.bitNode !== 3 || input.redPillInstalled || !input.daedalusJoined || !input.redPill ||
+      !input.plannedAugmentations.some((aug) => aug.name === input.redPillName)) return false;
+  const redPill = input.redPill;
+  return input.plannedAugmentations.some((aug) => input.isDaedalusBatchTarget(aug) && aug.name !== input.redPillName &&
+    (aug.reputation > redPill.reputation || aug.price > redPill.price));
+}
+
 export function getAugmentationBudgetDropCandidate<T extends BudgetDropAugmentation>(
   augmentations: readonly T[],
   protectedPriorityNames: readonly string[],

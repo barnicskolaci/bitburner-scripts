@@ -1,3 +1,11 @@
+export function shouldDemoteRedPillBudgetPriority(input) {
+    if (input.bitNode !== 3 || input.redPillInstalled || !input.daedalusJoined || !input.redPill ||
+        !input.plannedAugmentations.some((aug) => aug.name === input.redPillName))
+        return false;
+    const redPill = input.redPill;
+    return input.plannedAugmentations.some((aug) => input.isDaedalusBatchTarget(aug) && aug.name !== input.redPillName &&
+        (aug.reputation > redPill.reputation || aug.price > redPill.price));
+}
 export function getAugmentationBudgetDropCandidate(augmentations, protectedPriorityNames, neuroFluxName) {
     const neuroFlux = augmentations.filter((aug) => aug.name === neuroFluxName)
         .slice().sort((a, b) => b.price - a.price)[0];
