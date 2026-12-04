@@ -18,3 +18,8 @@ export function buildGymTrainingPlan(stats) {
         hypotheticalParallelEtaMs: Math.max(0, ...orderedStats.map((plan) => plan.etaMs)),
     };
 }
+export function chooseTrainingGym({ candidateGyms, affordableGyms, currentCityGym, defaultGym, estimateEta, }) {
+    const candidates = affordableGyms.length > 0 ? affordableGyms : candidateGyms;
+    return candidates.map((gymName) => ({ gymName, etaMs: estimateEta(gymName) }))
+        .sort((a, b) => a.etaMs - b.etaMs)[0]?.gymName || currentCityGym || defaultGym;
+}

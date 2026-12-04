@@ -24,7 +24,7 @@ import {
     getFactionInviteBudgetMs as getFactionInviteBudgetMsPolicy,
     shouldDeferOptionalCombatTraining as shouldDeferOptionalCombatTrainingPolicy,
 } from './faction-invite-effort-policy.js';
-import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, estimateGymTrainingMs } from './combat-training-policy.js';
+import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, chooseTrainingGym, estimateGymTrainingMs } from './combat-training-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -1479,10 +1479,13 @@ function chooseCombatTrainingGym(player, requirement, preferredCity = null) {
             options['pay-for-studies-threshold'] + travelSpend;
         return player.money >= requiredMoney;
     });
-    const candidates = affordableCandidates.length > 0 ? affordableCandidates : candidateGyms;
-    return candidates
-        .map(gymName => ({ gymName, etaMs: getCombatTrainingPlan(player, requirement, gymName).sequentialEtaMs }))
-        .sort((a, b) => a.etaMs - b.etaMs)[0]?.gymName || bestGymByCity[player.city] || "Powerhouse Gym";
+    return chooseTrainingGym({
+        candidateGyms,
+        affordableGyms: affordableCandidates,
+        currentCityGym: bestGymByCity[player.city],
+        defaultGym: "Powerhouse Gym",
+        estimateEta: gymName => getCombatTrainingPlan(player, requirement, gymName).sequentialEtaMs,
+    });
 }
 
 function getGymCity(gymName) {

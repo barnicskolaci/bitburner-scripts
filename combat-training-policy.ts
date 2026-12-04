@@ -19,6 +19,14 @@ export interface GymTrainingPlan<T extends GymTrainingStep = GymTrainingStep> {
   hypotheticalParallelEtaMs: number;
 }
 
+export interface ChooseTrainingGymInput<T extends string> {
+  candidateGyms: readonly T[];
+  affordableGyms: readonly T[];
+  currentCityGym: T | null | undefined;
+  defaultGym: T;
+  estimateEta: (gymName: T) => number;
+}
+
 export function calculateExpForSkill(skill: number, multiplier = 1): number {
   const value = Math.exp((skill / multiplier + 200) / 32) - 534.6;
   return Math.max(0, value);
@@ -45,4 +53,16 @@ export function buildGymTrainingPlan<T extends GymTrainingStep>(stats: readonly 
     sequentialEtaMs: orderedStats.reduce((sum, plan) => sum + plan.etaMs, 0),
     hypotheticalParallelEtaMs: Math.max(0, ...orderedStats.map((plan) => plan.etaMs)),
   };
+}
+
+export function chooseTrainingGym<T extends string>({
+  candidateGyms,
+  affordableGyms,
+  currentCityGym,
+  defaultGym,
+  estimateEta,
+}: ChooseTrainingGymInput<T>): T {
+  const candidates = affordableGyms.length > 0 ? affordableGyms : candidateGyms;
+  return candidates.map((gymName) => ({ gymName, etaMs: estimateEta(gymName) }))
+    .sort((a, b) => a.etaMs - b.etaMs)[0]?.gymName || currentCityGym || defaultGym;
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { buildGymTrainingPlan, calculateExpForSkill, estimateGymTrainingMs } from '../combat-training-policy.js';
+import { buildGymTrainingPlan, calculateExpForSkill, chooseTrainingGym, estimateGymTrainingMs } from '../combat-training-policy.js';
 
 const expFor = (skill, multiplier = 1) => Math.max(0, Math.exp((skill / multiplier + 200) / 32) - 534.6);
 const training = (overrides = {}) => estimateGymTrainingMs({
@@ -47,4 +47,22 @@ assert.deepEqual(steps.map(step => step.stat), ['strength', 'defense', 'agility'
 assert.deepEqual(buildGymTrainingPlan([]), { stats: [], sequentialEtaMs: 0, hypotheticalParallelEtaMs: 0 },
     'empty plans report zero for both estimates');
 
-console.log('14 combat training policy checks passed');
+const etaCalls = [];
+const chooseGym = (candidateGyms, affordableGyms, currentCityGym = 'Current Gym') => chooseTrainingGym({
+    candidateGyms,
+    affordableGyms,
+    currentCityGym,
+    defaultGym: 'Powerhouse Gym',
+    estimateEta: gymName => { etaCalls.push(gymName); return ({ Fast: 10, Affordable: 20, Slow: 30 })[gymName] ?? 100; },
+});
+assert.equal(chooseGym(['Fast', 'Affordable'], ['Affordable']), 'Affordable',
+    'an affordable gym wins even when an unaffordable gym is faster');
+assert.deepEqual(etaCalls, ['Affordable'], 'etas are calculated only for the eligible gym subset');
+etaCalls.length = 0;
+assert.equal(chooseGym(['Slow', 'Fast'], []), 'Fast', 'if none are affordable, rank every candidate');
+assert.equal(chooseGym(['Slow', 'Fast'], ['Slow', 'Fast']), 'Fast');
+assert.equal(chooseGym(['Fast', 'Fast'], []), 'Fast', 'input order resolves equal ETA ties');
+assert.equal(chooseGym([], [], null), 'Powerhouse Gym', 'no candidate uses the default gym');
+assert.equal(chooseGym([], [], 'City Gym'), 'City Gym', 'current city gym is the first fallback');
+
+console.log('20 combat training policy checks passed');
