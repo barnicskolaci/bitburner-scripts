@@ -65,3 +65,20 @@ export function getBaselinePerformanceSnapshot(input) {
         maxCompleteCycles: Math.max(maxScheduled - 1, 1),
     };
 }
+
+export function getBaselineHackThreadAdjustment(input, snapshotWithHackThreads) {
+    const lastP2steal = input.lastPercentageToSteal;
+    const percentPerHackThread = input.percentPerHackThread;
+    const maxHackThreads = Math.max(1, Math.floor((input.maxStealPercentage / percentPerHackThread).toPrecision(14)));
+    const isOvershot = snapshot => !snapshot.canBeScheduled || snapshot.maxCompleteCycles < snapshot.optimalPacedCycles;
+    if (isOvershot(input.snapshot)) {
+        return -input.incrementalHackThreads;
+    } else if (input.snapshot.maxCompleteCycles > input.snapshot.optimalPacedCycles && lastP2steal < input.maxStealPercentage) {
+        const hackThreadsToAdd = Math.min(input.incrementalHackThreads, maxHackThreads - input.currentHackThreads);
+        if (hackThreadsToAdd <= 0)
+            return 0.00;
+        const comparisonSnapshot = snapshotWithHackThreads(input.currentHackThreads + hackThreadsToAdd);
+        return isOvershot(comparisonSnapshot) ? 0.00 : hackThreadsToAdd;
+    }
+    return 0.00;
+}

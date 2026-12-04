@@ -1,3 +1,20 @@
+function isPerformanceSnapshotOvershot(snapshot) {
+    return !snapshot.canBeScheduled || snapshot.maxCompleteCycles < snapshot.optimalPacedCycles;
+}
+export function getHackThreadAdjustment(input) {
+    const maxHackThreads = Math.max(1, Math.floor(Number((input.maxStealPercentage / input.percentPerHackThread).toPrecision(14))));
+    if (isPerformanceSnapshotOvershot(input.snapshot))
+        return -input.incrementalHackThreads;
+    if (input.snapshot.maxCompleteCycles > input.snapshot.optimalPacedCycles &&
+        input.lastPercentageToSteal < input.maxStealPercentage) {
+        const hackThreadsToAdd = Math.min(input.incrementalHackThreads, maxHackThreads - input.currentHackThreads());
+        if (hackThreadsToAdd <= 0)
+            return 0;
+        const comparisonSnapshot = input.snapshotWithAdditionalHackThreads(hackThreadsToAdd);
+        return isPerformanceSnapshotOvershot(comparisonSnapshot) ? 0 : hackThreadsToAdd;
+    }
+    return 0;
+}
 export function getOptimalPacedCycles(options) {
     const conservativePacedCycles = Math.max(1, Math.floor(Number((options.timeToWeaken / options.cycleTimingDelay).toPrecision(14))) - 1);
     const moneyFocusPacedCycles = Math.max(options.moneyFocusMinBatches, Math.ceil(conservativePacedCycles * options.moneyFocusCycleWindowMultiplier));

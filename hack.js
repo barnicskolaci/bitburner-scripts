@@ -9,7 +9,7 @@ import {
 } from './helpers.js'
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
-import { buildHackBatchTiming, getHackPerformanceSnapshot } from './hack-schedule-policy.js';
+import { buildHackBatchTiming, getHackPerformanceSnapshot, getHackThreadAdjustment } from './hack-schedule-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
 // Keep orchestration-only helper launches in daemon.js; this file should only schedule hacking tools.
@@ -1337,24 +1337,23 @@ export async function main(ns) {
     function analyzeSnapshot(ns, snapshot, currentTarget, networkStats, incrementalHackThreads) {
         const lastP2steal = currentTarget.percentageToSteal;
         const percentPerHackThread = currentTarget.percentageStolenPerHackThread();
-        const maxHackThreads = Math.max(1, Math.floor((maxStealPercentage / percentPerHackThread).toPrecision(14)));
-        // Priority is to use as close to the target ram as possible overshooting.
-        const isOvershot = s => !s.canBeScheduled || s.maxCompleteCycles < s.optimalPacedCycles;
         if (verbose && runOnce)
             log(ns, `canBeScheduled: ${snapshot.canBeScheduled},  maxCompleteCycles: ${snapshot.maxCompleteCycles}, optimalPacedCycles: ${snapshot.optimalPacedCycles}`);
-        if (isOvershot(snapshot)) {
-            return -incrementalHackThreads;
-        } else if (snapshot.maxCompleteCycles > snapshot.optimalPacedCycles && lastP2steal < maxStealPercentage) {
-            const hackThreadsToAdd = Math.min(incrementalHackThreads, maxHackThreads - currentTarget.getHackThreadsNeeded());
-            if (hackThreadsToAdd <= 0)
-                return 0.00;
-            // Test increasing by the increment, but if it causes us to go over maximum desired utilization, do not suggest it
+        return getHackThreadAdjustment({
+            snapshot,
+            lastPercentageToSteal: lastP2steal,
+            percentPerHackThread,
+            maxStealPercentage,
+            incrementalHackThreads,
+            currentHackThreads: () => currentTarget.getHackThreadsNeeded(),
+            snapshotWithAdditionalHackThreads: hackThreadsToAdd => {
+                // Test increasing by the increment, but if it causes us to go over maximum desired utilization, do not suggest it
             currentTarget.percentageToSteal = (currentTarget.getHackThreadsNeeded() + hackThreadsToAdd) * percentPerHackThread;
             const comparisonSnapshot = getPerformanceSnapshot(currentTarget, networkStats);
             currentTarget.percentageToSteal = lastP2steal;
-            return isOvershot(comparisonSnapshot) ? 0.00 : hackThreadsToAdd;
-        }
-        return 0.00;
+                return comparisonSnapshot;
+            },
+        });
     }
 
     /** @param {NS} ns **/

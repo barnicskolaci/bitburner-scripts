@@ -46,6 +46,39 @@ export interface HackPerformanceSnapshot {
   maxCompleteCycles: number;
 }
 
+export interface HackThreadAdjustmentInput {
+  snapshot: HackPerformanceSnapshot;
+  lastPercentageToSteal: number;
+  percentPerHackThread: number;
+  maxStealPercentage: number;
+  incrementalHackThreads: number;
+  currentHackThreads: () => number;
+  snapshotWithAdditionalHackThreads: (additionalHackThreads: number) => HackPerformanceSnapshot;
+}
+
+function isPerformanceSnapshotOvershot(snapshot: HackPerformanceSnapshot): boolean {
+  return !snapshot.canBeScheduled || snapshot.maxCompleteCycles < snapshot.optimalPacedCycles;
+}
+
+export function getHackThreadAdjustment(input: HackThreadAdjustmentInput): number {
+  const maxHackThreads = Math.max(
+    1,
+    Math.floor(Number((input.maxStealPercentage / input.percentPerHackThread).toPrecision(14))),
+  );
+  if (isPerformanceSnapshotOvershot(input.snapshot)) return -input.incrementalHackThreads;
+  if (input.snapshot.maxCompleteCycles > input.snapshot.optimalPacedCycles &&
+      input.lastPercentageToSteal < input.maxStealPercentage) {
+    const hackThreadsToAdd = Math.min(
+      input.incrementalHackThreads,
+      maxHackThreads - input.currentHackThreads(),
+    );
+    if (hackThreadsToAdd <= 0) return 0;
+    const comparisonSnapshot = input.snapshotWithAdditionalHackThreads(hackThreadsToAdd);
+    return isPerformanceSnapshotOvershot(comparisonSnapshot) ? 0 : hackThreadsToAdd;
+  }
+  return 0;
+}
+
 export function getOptimalPacedCycles(options: HackPacingOptions): number {
   const conservativePacedCycles = Math.max(
     1,
