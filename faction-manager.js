@@ -20,6 +20,7 @@ import { parseResetIntent } from './reset-intent-policy.js';
 import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy } from './augmentation-budget-policy.js';
 import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
 import { getAugmentationBudgetDropCandidate } from './augmentation-drop-policy.js';
+import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -2128,44 +2129,15 @@ async function joinFactions(ns, forceJoinFactions) {
  * @returns The total cost of purchasing all these augmentations in the specified order */
 let getTotalCost = (augPurchaseOrder) => augPurchaseOrder.reduce((total, aug, i) => total + aug.price * augCountMult ** i, 0);
 
-/** @param {AugmentationData} a @param {AugmentationData} b */
-let augSortOrder = (a, b) =>
-    // Hack: Multiple NF have to be from least expensive to most expensive
-    (a.name == strNF && b.name == strNF ? a.price - b.price : 0) ||
-    (a.name == strNF ? 1 : b.name == strNF ? -1 : 0) ||
-    (b.reputation - a.reputation) || (b.price - a.price) ||
-    (b.desired != a.desired ? (a.desired ? -1 : 1) : a.name.localeCompare(b.name));
-
-/** @param {AugmentationData} a @param {AugmentationData} b */
-let cheapAugSortOrder = (a, b) =>
-    // BN8 is cash-constrained, so buy cheap augmentations first to lock in frequent resets.
-    (a.name == strNF && b.name == strNF ? a.price - b.price : 0) ||
-    (a.price - b.price) || (a.reputation - b.reputation) ||
-    (b.desired != a.desired ? (a.desired ? -1 : 1) : a.name.localeCompare(b.name));
-
 /** Sort augmentations such that high-rep/high-price targets are first, except when there are prerequisites to worry about
  * @param {NS} ns
  * @param {AugmentationData[]} augs augmentations to sort
  * @returns {AugmentationData[]} The input array of augs, which were sorted in place */
 function sortAugs(ns, augs = []) {
-    const remaining = augs.slice().sort(bitNode == 8 ? cheapAugSortOrder : augSortOrder);
-    const sorted = [];
-    const ownedOrSorted = new Set(simulatedOwnedAugmentations);
-
-    while (remaining.length > 0) {
-        const nextIndex = remaining.findIndex(aug => aug.prereqs.every(prereq => ownedOrSorted.has(prereq)));
-        if (nextIndex === -1) {
-            log(ns, `WARNING: Could not find any augmentation with satisfied prerequisites while sorting purchase order. Keeping remaining order as-is.`);
-            sorted.push(...remaining);
-            break;
-        }
-        const nextAug = remaining.splice(nextIndex, 1)[0];
-        sorted.push(nextAug);
-        ownedOrSorted.add(nextAug.name);
-    }
-
-    augs.splice(0, augs.length, ...sorted);
-    return augs;
+    const result = sortAugmentationsInPurchaseOrder(augs, bitNode, strNF, simulatedOwnedAugmentations);
+    if (result.unresolved.length > 0)
+        log(ns, `WARNING: Could not find any augmentation with satisfied prerequisites while sorting purchase order. Keeping remaining order as-is.`);
+    return result.augmentations;
 }
 
 function getPurchaseOrderPrereqIssues(augs, ownedNames = simulatedOwnedAugmentations) {
