@@ -69,6 +69,15 @@ export interface PrepGrowRecoveryPlan {
   scaleFactor: number | undefined;
 }
 
+export function getDescendingThreadOrder<T>(
+  firstItem: T,
+  firstThreads: number,
+  secondItem: T,
+  secondThreads: number,
+): [T, T] {
+  return firstThreads > secondThreads ? [firstItem, secondItem] : [secondItem, firstItem];
+}
+
 export function scalePrepGrowAndWeakenThreads(
   growThreadsScheduled: number,
   weakenForGrowthThreadsNeeded: number,

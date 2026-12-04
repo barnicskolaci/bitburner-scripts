@@ -10,7 +10,7 @@ import {
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 import {
-    buildHackBatchTiming, getHackPerformanceSnapshot, getHackThreadAdjustment,
+    buildHackBatchTiming, getDescendingThreadOrder, getHackPerformanceSnapshot, getHackThreadAdjustment,
     getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
     isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads,
 } from './hack-schedule-policy.js';
@@ -1517,9 +1517,9 @@ export async function main(ns) {
             schedItems.push(schedHack);
         } else {
             // Schedule hack/grow first, because they cannot be split, and start with whichever requires the biggest chunk of free RAM
-            schedItems.push(...(schedHack.threadsNeeded > schedGrow.threadsNeeded ? [schedHack, schedGrow] : [schedGrow, schedHack]));
+            schedItems.push(...getDescendingThreadOrder(schedHack, schedHack.threadsNeeded, schedGrow, schedGrow.threadsNeeded));
             // Scheduler should ensure there's room for both, but splitting threads is annoying, so schedule the biggest first again to avoid fragmentation
-            schedItems.push(...(schedWeak1.threadsNeeded > schedWeak2.threadsNeeded ? [schedWeak1, schedWeak2] : [schedWeak2, schedWeak1]));
+            schedItems.push(...getDescendingThreadOrder(schedWeak1, schedWeak1.threadsNeeded, schedWeak2, schedWeak2.threadsNeeded));
         }
 
         const scheduleObject = {

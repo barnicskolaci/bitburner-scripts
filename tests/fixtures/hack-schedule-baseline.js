@@ -106,3 +106,7 @@ export function getBaselinePrepGrowRecoveryPlan(growThreadsScheduled, weakenForG
   }
   return { growThreadsScheduled, weakenForGrowthThreadsNeeded, scaleFactor };
 }
+
+export function getBaselineDescendingThreadOrder(firstItem, firstThreads, secondItem, secondThreads) {
+  return firstThreads > secondThreads ? [firstItem, secondItem] : [secondItem, firstItem];
+}

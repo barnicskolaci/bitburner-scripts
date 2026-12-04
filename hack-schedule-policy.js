@@ -1,3 +1,6 @@
+export function getDescendingThreadOrder(firstItem, firstThreads, secondItem, secondThreads) {
+    return firstThreads > secondThreads ? [firstItem, secondItem] : [secondItem, firstItem];
+}
 export function scalePrepGrowAndWeakenThreads(growThreadsScheduled, weakenForGrowthThreadsNeeded, growThreadsAllowable) {
     const subscription = (growThreadsScheduled + weakenForGrowthThreadsNeeded) / growThreadsAllowable;
     let scaleFactor;
