@@ -19,7 +19,8 @@ const argsSchema = [
     ["disable", false],
 ];
 // Scripts that drive the UI or are mid-reset: never restart underneath them, retry a minute later.
-const busyPattern = /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|go|git-pull)\.js$/;
+// (go.js is deliberately absent: daemon keeps IPvGO running permanently.)
+const busyPattern = /(?:^|\/)(?:infiltrate|infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|graft-manager|git-pull)\.js$/;
 
 export function autocomplete(data) { data.flags(argsSchema); return []; }
 
