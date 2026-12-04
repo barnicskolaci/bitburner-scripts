@@ -39,6 +39,14 @@ const invalid = createNs();
 await main(invalid);
 assert.deepEqual(invalid.calls.ramOverrides, [4.2], 'autopilot reserves its existing startup RAM budget before parsing flags');
 assert.equal(invalid.calls.flags.length, 1);
+const flagDefaults = Object.fromEntries(invalid.calls.flags[0]);
+assert.equal(flagDefaults['next-bn'], 0, 'the default next BitNode remains the existing BitNode order');
+assert.equal(flagDefaults['install-at-aug-count'], 6, 'the base augmentation install threshold is preserved');
+assert.equal(flagDefaults['install-at-aug-plus-nf-count'], 10, 'the NeuroFlux-inclusive install threshold is preserved');
+assert.deepEqual(flagDefaults['install-for-augs'], ['The Red Pill'], 'the Red Pill remains an explicit install target');
+assert.equal(flagDefaults['disable-auto-destroy-bn'], false, 'automatic BitNode completion stays enabled by default');
+assert.equal(flagDefaults['disable-opportunistic-soa'], false, 'opportunistic Shadows of Anarchy purchases stay enabled by default');
+assert.equal(flagDefaults['cross-city-background-training'], true, 'background training remains enabled by default');
 assert.deepEqual(invalid.calls.otherApi, [], 'invalid arguments stop before process inspection and child launches');
 
 console.log('Autopilot autocomplete, startup RAM override, and invalid-argument exit checks passed');
