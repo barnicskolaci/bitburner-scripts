@@ -386,7 +386,7 @@ async function startAutoRoulette(ns) {
   );
   const gym = createCasinoGymRotation(ns, !options['disable-gym-training']);
   const darknet=createCasinoDarknetBootstrap(ns,!options['disable-darknet']);
-  const xp = createCasinoXpBootstrap(ns);
+  const xp = createCasinoXpBootstrap(ns,!options['disable-darknet']);
   const playthrough = new RoulettePlaythrough();
   let lastHeartbeat=0;
   let rounds=0,wins=0;
