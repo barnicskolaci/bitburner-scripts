@@ -500,7 +500,11 @@ export async function main(ns) {
             if (loopResult == "deferred-idle" || loopResult == "bladeburner-idle" || loopResult == "nothing-actionable-idle") {
                 await enforceBackgroundCombatPlan(ns, null, true);
                 if(loopResult!=="bladeburner-idle" && await tryIdleProgression(ns)){
-                    await ns.sleep(30000);
+                    // Poll the karma gate during the idle wait rather than leaving the crime running.
+                    for(let i=0;i<6;i++){
+                        await ns.sleep(5000);
+                        if(await releaseCompletedGangCrime(ns,await getResetInfoRd(ns)))break;
+                    }
                     continue;
                 }
                 return;
@@ -638,6 +642,7 @@ async function mainLoop(ns) {
     currentBitnode = resetInfo.currentNode;
     currentLastAugReset = resetInfo.lastAugReset;
     currentLastNodeReset = resetInfo.lastNodeReset;
+    await releaseCompletedGangCrime(ns,resetInfo);
     const sleeveGoal=readSleeveFunding(ns);
     if(sleeveGoal){
         // Only pursue Covenant membership if still missing. Once joined, never
@@ -700,7 +705,7 @@ async function mainLoop(ns) {
             const gangInfo = await getGangInfo(ns);
             playerGang = gangInfo ? gangInfo.faction : null;
             // If we've only just now joined a gang, we have to reload startup data, because the augs offered by our gang faction has now changed.
-            if (playerGang) await loadStartupData(ns);
+            if (playerGang) {await releaseCompletedGangCrime(ns,resetInfo);await loadStartupData(ns);}
         }
         if (ns.heart.break() <= options['karma-threshold-for-gang-invites']) { // Start trying to earn gang faction invites if we're close to unlocking gangs
             if (!playerGang) {
@@ -4005,6 +4010,35 @@ export async function workForMegacorpFactionInvite(ns, factionName, waitForInvit
     return false;
 }
 
+// Only release the idle karma crime we actually started. A matching manual
+// crime that was already running is never claimed by this fallback.
+const idleGangCrimeFile="/Temp/idle-gang-crime.txt";
+function shouldReleaseIdleGangCrime(marker,work,reset,karma,inGang){
+    return !!marker&&marker.nodeStart===reset.lastNodeReset&&marker.augStart===reset.lastAugReset&&
+        work?.type==="CRIME"&&work.crimeType===marker.crime&&
+        (karma<=-54000||inGang)&&
+        (!Number.isFinite(marker.cyclesWorked)||!Number.isFinite(work.cyclesWorked)||work.cyclesWorked>=marker.cyclesWorked);
+}
+async function releaseCompletedGangCrime(ns,reset){
+    if(!ns.read(idleGangCrimeFile))return false;
+    let marker;try{marker=JSON.parse(ns.read(idleGangCrimeFile));}catch{ns.rm(idleGangCrimeFile);return false;}
+    if(marker?.nodeStart!==reset.lastNodeReset||marker?.augStart!==reset.lastAugReset){ns.rm(idleGangCrimeFile);return false;}
+    if(ns.heart.break()>-54000&&!playerGang)return false;
+    const work=await getCurrentWorkInfo(ns);
+    if(!shouldReleaseIdleGangCrime(marker,work,reset,ns.heart.break(),!!playerGang)){ns.rm(idleGangCrimeFile);return false;}
+    const stopped=await getNsDataThroughFile(ns,`(()=>{const w=ns.singularity.getCurrentWork();
+        return w?.type==="CRIME"&&w.crimeType===ns.args[0]&&
+            (typeof w.cyclesWorked!=="number"||w.cyclesWorked>=ns.args[1])&&ns.singularity.stopAction();})()`,
+        "/Temp/idle-gang-crime-stop.txt",[marker.crime,work.cyclesWorked??0]);
+    if(stopped){
+        ns.rm(idleGangCrimeFile);
+        let focus;try{focus=JSON.parse(ns.read("/Temp/focus-stop.txt"));}catch{}
+        if(focus?.type==="CRIME"&&focus.key===marker.crime&&focus.until==="Gang karma ≥ 54000")ns.rm("/Temp/focus-stop.txt");
+        benchmarkWork(ns,"idle_progression",{action:"gang-karma-complete",crime:marker.crime,karma:ns.heart.break()});
+    }
+    return !!stopped;
+}
+
 // One bounded idle pass, then rescan invitations and reputation. Never farm cash
 // instead of an active graft or Bladeburner action; never deliberately reset for NFG.
 async function tryIdleProgression(ns){
@@ -4044,6 +4078,9 @@ async function tryIdleProgression(ns){
             if(!(work.type==="CRIME"&&work.crimeType===best.crime)){
                 const duration=await getNsDataThroughFile(ns,'ns.singularity.commitCrime(ns.args[0],ns.args[1])',null,[best.crime,shouldFocus]);
                 if(!(duration>0))return false;
+                const reset=await getResetInfoRd(ns),started=await getCurrentWorkInfo(ns);
+                if(started.type==="CRIME"&&started.crimeType===best.crime)
+                    ns.write(idleGangCrimeFile,JSON.stringify({crime:best.crime,nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,cyclesWorked:started.cyclesWorked??0}),"w");
             }
             recordFocusStop(ns,"CRIME",best.crime,"Gang karma ≥ 54000");
             benchmarkWork(ns,"idle_progression",{action:"gang-karma",crime:best.crime,expectedKarmaPerSecond:best.rate*1000});
