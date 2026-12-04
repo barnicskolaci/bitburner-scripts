@@ -117,3 +117,13 @@ export function rankInfiltrationTrainingCandidates<T extends TrainingInfiltratio
       b.location.reward.tradeRep - a.location.reward.tradeRep ||
       a.requiredCombatStat - b.requiredCombatStat);
 }
+
+export function canHandleRepInfiltrationDifficulty(
+  difficulty: number | null | undefined,
+  startingSecurityLevel: number | null | undefined,
+  getRequiredCombatStat: () => number,
+  targetDifficultyCap: number,
+): boolean {
+  if ((difficulty ?? Number.POSITIVE_INFINITY) < targetDifficultyCap) return true;
+  return Number.isFinite(startingSecurityLevel) && getRequiredCombatStat() === 0;
+}

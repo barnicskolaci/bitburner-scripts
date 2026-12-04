@@ -55,3 +55,8 @@ export function rankInfiltrationTrainingCandidates(candidates, currentBestEtaMs)
         b.location.reward.tradeRep - a.location.reward.tradeRep ||
         a.requiredCombatStat - b.requiredCombatStat);
 }
+export function canHandleRepInfiltrationDifficulty(difficulty, startingSecurityLevel, getRequiredCombatStat, targetDifficultyCap) {
+    if ((difficulty ?? Number.POSITIVE_INFINITY) < targetDifficultyCap)
+        return true;
+    return Number.isFinite(startingSecurityLevel) && getRequiredCombatStat() === 0;
+}

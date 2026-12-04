@@ -26,6 +26,7 @@ import {
 } from './faction-invite-effort-policy.js';
 import { buildGymTrainingPlan, calculateExpForSkill as calculateExpForSkillPolicy, chooseTrainingGym, estimateGymTrainingMs, requiredTrainingFunds } from './combat-training-policy.js';
 import {
+    canHandleRepInfiltrationDifficulty as canHandleRepInfiltrationDifficultyPolicy,
     compareRepInfiltrationTargets as compareRepInfiltrationTargetsPolicy,
     estimateInfiltrationRunTimeMs as estimateInfiltrationRunTimePolicy,
     estimateBlendedTrainingInfiltrationEtaMs as estimateBlendedTrainingInfiltrationEtaPolicy,
@@ -2589,9 +2590,8 @@ function getRequiredCombatStatForInfiltration(infiltration, player, targetDiffic
 }
 
 function canHandleRepInfiltrationDifficulty(infiltration, player, targetDifficultyCap = repInfiltrationDifficultyCap) {
-    if ((infiltration?.difficulty ?? Number.POSITIVE_INFINITY) < targetDifficultyCap) return true;
-    const requiredCombatStat = getRequiredCombatStatForInfiltration(infiltration, player, targetDifficultyCap);
-    return Number.isFinite(infiltration?.startingSecurityLevel) && requiredCombatStat === 0;
+    return canHandleRepInfiltrationDifficultyPolicy(infiltration?.difficulty, infiltration?.startingSecurityLevel,
+        () => getRequiredCombatStatForInfiltration(infiltration, player, targetDifficultyCap), targetDifficultyCap);
 }
 
 function getMinCombatStat(player) {

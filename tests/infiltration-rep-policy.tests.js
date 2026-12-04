@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
     compareRepInfiltrationTargets,
+    canHandleRepInfiltrationDifficulty,
     estimateInfiltrationRunTimeMs,
     estimateBlendedTrainingInfiltrationEtaMs,
     estimateRepInfiltrationEtaMs,
@@ -70,4 +71,16 @@ assert.deepEqual(rankInfiltrationTrainingCandidates(trainingCandidates, 150),
     [trainingCandidates[3], trainingCandidates[2], trainingCandidates[1], trainingCandidates[0]],
     'training candidates beat the current ETA first, then rank by blended ETA, rep, and required stat');
 
-console.log('14 infiltration reputation policy checks passed');
+let requiredStatCalls = 0;
+const requiredStat = () => { requiredStatCalls++; return 0; };
+assert.equal(canHandleRepInfiltrationDifficulty(9, Number.NaN, requiredStat, 10), true,
+    'difficulty below the target cap is immediately feasible');
+assert.equal(requiredStatCalls, 0, 'easier targets skip the combat-floor calculation');
+assert.equal(canHandleRepInfiltrationDifficulty(10, 100, requiredStat, 10), true,
+    'at-cap targets qualify when current combat stats meet the floor');
+assert.equal(canHandleRepInfiltrationDifficulty(10, 100, () => 1, 10), false,
+    'at-cap targets defer when additional combat training is required');
+assert.equal(canHandleRepInfiltrationDifficulty(11, Number.POSITIVE_INFINITY, requiredStat, 10), false,
+    'missing or invalid security data cannot qualify a high-difficulty target');
+
+console.log('18 infiltration reputation policy checks passed');
