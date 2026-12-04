@@ -24,6 +24,7 @@ import {
     getFactionInviteBudgetMs as getFactionInviteBudgetMsPolicy,
     shouldDeferOptionalCombatTraining as shouldDeferOptionalCombatTrainingPolicy,
 } from './faction-invite-effort-policy.js';
+import { calculateExpForSkill as calculateExpForSkillPolicy, estimateGymTrainingMs } from './combat-training-policy.js';
 
 let options;
 const workForFactionsVersion = "2026-12-01-company-jobs.1";
@@ -1439,18 +1440,20 @@ async function ensureCashForAction(ns, player, requiredMoney, reason) {
 }
 
 function calculateExpForSkill(skill, mult = 1) {
-    const value = Math.exp((skill / mult + 200) / 32) - 534.6;
-    return Math.max(0, value);
+    return calculateExpForSkillPolicy(skill, mult);
 }
 
 function estimateGymStatTrainingMs(player, stat, requirement, gymName) {
     if ((player.skills[stat] || 0) >= requirement) return 0;
     const skillMult = (player.mults[stat] || 1) * (bitNodeMults[combatLevelMultBySkill[stat]] || 1);
-    const currentExp = player.exp?.[stat] ?? calculateExpForSkill(player.skills[stat] || 1, skillMult);
-    const requiredExp = calculateExpForSkill(requirement, skillMult);
-    const expGap = Math.max(0, requiredExp - currentExp);
     const expRatePerSecond = (gymExpMultByGym[gymName] || 1) * (player.mults[`${stat}_exp`] || 1) * (bitNodeMults.ClassGymExpGain || 1);
-    return expRatePerSecond > 0 ? expGap / expRatePerSecond * 1000 : Number.POSITIVE_INFINITY;
+    return estimateGymTrainingMs({
+        currentSkill: player.skills[stat] || 0,
+        requirement,
+        skillMultiplier: skillMult,
+        currentExp: player.exp?.[stat],
+        expRatePerSecond,
+    });
 }
 
 function getCombatTrainingPlan(player, requirement, gymName) {
