@@ -18,6 +18,7 @@ import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queued
 import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
 import { parseResetIntent } from './reset-intent-policy.js';
 import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy } from './augmentation-budget-policy.js';
+import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
 
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
 
@@ -2167,21 +2168,11 @@ function sortAugs(ns, augs = []) {
 }
 
 function getPurchaseOrderPrereqIssues(augs, ownedNames = simulatedOwnedAugmentations) {
-    const ownedOrEarlier = new Set(ownedNames.filter(name => name != strNF));
-    const issues = [];
-    for (const aug of augs) {
-        const missingPrereqs = (aug.prereqs || []).filter(prereq => !ownedOrEarlier.has(prereq));
-        if (missingPrereqs.length > 0)
-            issues.push({ aug, missingPrereqs });
-        ownedOrEarlier.add(aug.name);
-    }
-    return issues;
+    return findPurchaseOrderPrereqIssues(augs, ownedNames, strNF);
 }
 
 function formatPrereqIssues(issues, limit = 5) {
-    return issues.slice(0, limit)
-        .map(issue => `"${issue.aug.name}" missing ${issue.missingPrereqs.map(prereq => `"${prereq}"`).join(", ")}`)
-        .join("; ") + (issues.length > limit ? `; ... ${issues.length - limit} more` : "");
+    return formatPurchaseOrderPrereqIssues(issues, limit);
 }
 
 function normalizePurchaseOrderPrereqs(ns, augs, context, terminal = false) {
