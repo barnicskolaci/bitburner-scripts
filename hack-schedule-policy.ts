@@ -63,6 +63,27 @@ export interface XpFarmTargetSelectors<T> {
   expPerSecond: (server: T) => number;
 }
 
+export interface PrepGrowRecoveryPlan {
+  growThreadsScheduled: number;
+  weakenForGrowthThreadsNeeded: number;
+  scaleFactor: number | undefined;
+}
+
+export function scalePrepGrowAndWeakenThreads(
+  growThreadsScheduled: number,
+  weakenForGrowthThreadsNeeded: number,
+  growThreadsAllowable: number,
+): PrepGrowRecoveryPlan {
+  const subscription = (growThreadsScheduled + weakenForGrowthThreadsNeeded) / growThreadsAllowable;
+  let scaleFactor: number | undefined;
+  if (subscription > 1) {
+    scaleFactor = (growThreadsScheduled + weakenForGrowthThreadsNeeded + 1) / growThreadsAllowable;
+    growThreadsScheduled = Math.floor(Number((growThreadsScheduled / scaleFactor).toPrecision(14)));
+    weakenForGrowthThreadsNeeded = Math.ceil(Number((weakenForGrowthThreadsNeeded / scaleFactor).toPrecision(14)));
+  }
+  return { growThreadsScheduled, weakenForGrowthThreadsNeeded, scaleFactor };
+}
+
 export function getXpFarmTargetsByExp<T>(
   servers: readonly T[],
   selectors: XpFarmTargetSelectors<T>,

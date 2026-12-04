@@ -95,3 +95,14 @@ export function getBaselineBestXpFarmTarget(servers) {
 export function getBaselineMoneyTargetViability(server, moneyFocus, maxStealPercentage) {
     return server.shouldHack() && (!moneyFocus || server.percentageStolenPerHackThread() <= maxStealPercentage);
 }
+
+export function getBaselinePrepGrowRecoveryPlan(growThreadsScheduled, weakenForGrowthThreadsNeeded, growThreadsAllowable) {
+  const subscription = (growThreadsScheduled + weakenForGrowthThreadsNeeded) / growThreadsAllowable;
+  let scaleFactor;
+  if (subscription > 1) {
+    scaleFactor = (growThreadsScheduled + weakenForGrowthThreadsNeeded + 1) / growThreadsAllowable;
+    growThreadsScheduled = Math.floor((growThreadsScheduled / scaleFactor).toPrecision(14));
+    weakenForGrowthThreadsNeeded = Math.ceil((weakenForGrowthThreadsNeeded / scaleFactor).toPrecision(14));
+  }
+  return { growThreadsScheduled, weakenForGrowthThreadsNeeded, scaleFactor };
+}

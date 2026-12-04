@@ -12,7 +12,7 @@ import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, fr
 import {
     buildHackBatchTiming, getHackPerformanceSnapshot, getHackThreadAdjustment,
     getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
-    isViableMoneyTarget as isViableMoneyTargetPolicy,
+    isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads,
 } from './hack-schedule-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
@@ -1708,16 +1708,13 @@ export async function main(ns) {
             // Calculate additional weaken threads which should be fired after the grow completes.
             let weakenForGrowthThreadsNeeded = Math.ceil((growThreadsScheduled * growthThreadHardening / actualWeakenPotency()).toPrecision(14));
             // If we don't have enough room for the new weaken threads, release grow threads to make room
-            const subscription = (growThreadsScheduled + weakenForGrowthThreadsNeeded) / growThreadsAllowable;
-            if (subscription > 1) { // Scale down threads to schedule until we are no longer over-subscribed
-                const scaleFactor = (growThreadsScheduled + weakenForGrowthThreadsNeeded + 1) / growThreadsAllowable; // +1 is because we will need to round weaken threads up, rather than down, to avoid under-recovery
-                const scaledGrowThreads = Math.floor((growThreadsScheduled / scaleFactor).toPrecision(14))
-                const scaledWeakThreads = Math.ceil((weakenForGrowthThreadsNeeded / scaleFactor).toPrecision(14));
+            const growRecoveryPlan = scalePrepGrowAndWeakenThreads(growThreadsScheduled, weakenForGrowthThreadsNeeded, growThreadsAllowable);
+            if (growRecoveryPlan.scaleFactor !== undefined) { // Scale down threads to schedule until we are no longer over-subscribed
                 log(ns, `INFO: Insufficient RAM to schedule ${weakenForGrowthThreadsNeeded} required weaken threads to recover from ${growThreadsScheduled} prep grow threads. ` +
-                    `Scaling both down by ${scaleFactor} to ${scaledGrowThreads} grow + ${scaledWeakThreads} weaken (${currentTarget.name})`);
-                growThreadsScheduled = scaledGrowThreads;
-                weakenForGrowthThreadsNeeded = scaledWeakThreads;
+                    `Scaling both down by ${growRecoveryPlan.scaleFactor} to ${growRecoveryPlan.growThreadsScheduled} grow + ${growRecoveryPlan.weakenForGrowthThreadsNeeded} weaken (${currentTarget.name})`);
             }
+            growThreadsScheduled = growRecoveryPlan.growThreadsScheduled;
+            weakenForGrowthThreadsNeeded = growRecoveryPlan.weakenForGrowthThreadsNeeded;
             weakenThreadsNeeded += weakenForGrowthThreadsNeeded;
             growThreadsAllowable -= weakenForGrowthThreadsNeeded; // For purposes of logging this below if we fail to schedule all grow threads
         }

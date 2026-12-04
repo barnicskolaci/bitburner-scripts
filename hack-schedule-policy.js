@@ -1,3 +1,13 @@
+export function scalePrepGrowAndWeakenThreads(growThreadsScheduled, weakenForGrowthThreadsNeeded, growThreadsAllowable) {
+    const subscription = (growThreadsScheduled + weakenForGrowthThreadsNeeded) / growThreadsAllowable;
+    let scaleFactor;
+    if (subscription > 1) {
+        scaleFactor = (growThreadsScheduled + weakenForGrowthThreadsNeeded + 1) / growThreadsAllowable;
+        growThreadsScheduled = Math.floor(Number((growThreadsScheduled / scaleFactor).toPrecision(14)));
+        weakenForGrowthThreadsNeeded = Math.ceil(Number((weakenForGrowthThreadsNeeded / scaleFactor).toPrecision(14)));
+    }
+    return { growThreadsScheduled, weakenForGrowthThreadsNeeded, scaleFactor };
+}
 export function getXpFarmTargetsByExp(servers, selectors) {
     return servers.filter((server) => selectors.hasRootOrCanCrack(server) && selectors.canHack(server) && selectors.shouldHack(server))
         .sort((a, b) => selectors.expPerSecond(b) - selectors.expPerSecond(a));
