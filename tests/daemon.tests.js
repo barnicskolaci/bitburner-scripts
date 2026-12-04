@@ -37,6 +37,14 @@ assert.ok(completionScripts.some(([name]) => name === 'money-focus-min-batches')
 const invalid = createNs();
 await main(invalid);
 assert.equal(invalid.calls.flags.length, 1, 'daemon parses the shared startup flags once');
+const flagDefaults = Object.fromEntries(invalid.calls.flags[0]);
+assert.equal(flagDefaults['reserved-ram'], 32, 'the daemon keeps its existing home RAM reserve');
+assert.equal(flagDefaults['double-reserve-threshold'], 512, 'the reserve still doubles at the existing RAM threshold');
+assert.equal(flagDefaults['money-focus-min-batches'], 400, 'money-focus keeps its stabilized minimum batch count');
+assert.equal(flagDefaults['money-focus-initial-batches'], 400, 'money-focus keeps its bounded initial batch count');
+assert.equal(flagDefaults['autopilot-mode'], false, 'daemon ownership stays opt-in');
+assert.equal(flagDefaults['looping-mode'], false, 'perpetual scheduling stays opt-in');
+assert.equal(flagDefaults['run-once'], false, 'the ordinary loop remains the default');
 assert.deepEqual(invalid.calls.api, [], 'invalid arguments stop before process inspection or script launches');
 assert.ok(invalid.calls.logs.some((message) => message.includes('daemon.js possible arguments')));
 
