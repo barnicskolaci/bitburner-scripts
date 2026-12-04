@@ -48,4 +48,26 @@ assert.equal(flagDefaults['run-once'], false, 'the ordinary loop remains the def
 assert.deepEqual(invalid.calls.api, [], 'invalid arguments stop before process inspection or script launches');
 assert.ok(invalid.calls.logs.some((message) => message.includes('daemon.js possible arguments')));
 
-console.log('Daemon autocomplete, startup flags, and invalid-configuration exit checks passed');
+const lowRam = createNs(['--cycle-timing-delay', '250', '--money-focus-min-batches', '300']);
+let bootstrap;
+lowRam.flags = (entries) => {
+    lowRam.calls.flags.push(entries);
+    return Object.fromEntries(entries);
+};
+lowRam.ps = (server) => { lowRam.calls.api.push(`ps:${server}`); return []; };
+lowRam.getServerMaxRam = (server) => { lowRam.calls.api.push(`max-ram:${server}`); return 8; };
+lowRam.spawn = (...args) => { bootstrap = args; return 31; };
+await main(lowRam);
+assert.deepEqual(bootstrap, [
+    'hack.js',
+    { threads: 1, spawnDelay: 100 },
+    '--cycle-timing-delay', '250',
+    '--money-focus-min-batches', '300',
+    '--reserved-ram', 8,
+    '--double-reserve-threshold', Number.MAX_SAFE_INTEGER,
+    '--no-tail-windows',
+], 'an 8GB home bootstraps the hack runner with forwarded options and a full-RAM reserve');
+assert.deepEqual(lowRam.calls.api, ['ps:home', 'max-ram:home', 'max-ram:home', 'max-ram:home']);
+assert.equal(lowRam.calls.api.some((call) => ['run', 'exec'].includes(call)), false, 'the low-RAM path starts before temporary helper use');
+
+console.log('Daemon autocomplete, startup flags, invalid-configuration exit, and low-RAM bootstrap checks passed');
