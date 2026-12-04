@@ -10,8 +10,13 @@ for (const file of ['casino-blackjack.js', 'casino-roulette.js']) {
     assert.doesNotMatch(source, /\b(?:const|let|var)\s+doc\s*=\s*document\s*;/, `${file} does not add static document RAM`);
 }
 
-const infiltration = readFileSync(resolve(repositoryRoot, 'auto-infiltrate.js'), 'utf8');
-assert.match(infiltration, /const wnd = eval\(["']window["']\);/, 'auto-infiltrate.js keeps the RAM-dodged window lookup');
-assert.doesNotMatch(infiltration, /\b(?:const|let|var)\s+wnd\s*=\s*window\s*;/, 'auto-infiltrate.js does not add static window RAM');
+for (const file of ['auto-infiltrate.js', 'auto-infiltrate-coop-money.js']) {
+    const source = readFileSync(resolve(repositoryRoot, file), 'utf8');
+    assert.match(source, /const wnd = eval\(["']window["']\);/, `${file} keeps the RAM-dodged window lookup`);
+    assert.doesNotMatch(source, /\b(?:const|let|var)\s+wnd\s*=\s*window\s*;/, `${file} does not add static window RAM`);
+}
 
-console.log('Casino and infiltration controllers retain RAM-dodged browser access');
+const coopInfiltration = readFileSync(resolve(repositoryRoot, 'auto-infiltrate-coop-money.js'), 'utf8');
+assert.match(coopInfiltration, /wireCutsFromLabels\(/, 'the cooperative controller keeps Apollo wire-label decoding');
+
+console.log('Casino and infiltration controllers retain RAM dodging and Apollo wire decoding');
