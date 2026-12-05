@@ -1035,6 +1035,15 @@ export function getConfiguration(ns, argsSchema) {
                 throw new Error(`The argument parser returned an unsupported value for "${key}".`);
             finalOptions[key] = value;
         }
+        // ns.flags parses values for null-default options as strings, even for numeric input.
+        for (const entry of argsSchema) {
+            const value = finalOptions[entry[0]];
+            if (entry.typeHint === 'number' && typeof value === 'string' && value.trim() !== '') {
+                const numeric = Number(value);
+                if (!Number.isNaN(numeric))
+                    finalOptions[entry[0]] = numeric;
+            }
+        }
         // ns.flags treats the presence of a boolean flag as true even when the next raw argument is the string "false".
         // Respect explicit boolean values so `--flag false` behaves intuitively and is reported correctly below.
         for (const optionSchema of overriddenSchema.filter(entry => typeof entry[1] === 'boolean')) {

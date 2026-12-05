@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   formatDuration, formatMoney, formatNumber, formatNumberShort, formatRam,
-  getConfiguration, getFilePath, jsonReplacer, jsonReviver, parseShortNumber, pathJoin, unEscapeArrayArgs, runCommand_Custom,
+  getConfiguration, getFilePath, jsonReplacer, jsonReviver, optionalNumberOption, parseShortNumber, pathJoin, unEscapeArrayArgs, runCommand_Custom,
 } from '../helpers.js';
 
 assert.equal(formatMoney(1234), '$1.234k');
@@ -40,6 +40,16 @@ assert.deepEqual(
   getConfiguration(configurationNs({ enabled: true, _: [42, false, 'extra'] }), [['enabled', true]]),
   { enabled: true, _: [42, false, 'extra'] },
   'positional arguments preserve numbers, booleans, and strings',
+);
+assert.deepEqual(
+  getConfiguration(configurationNs({ reserve: '123.5', _: [] }), [optionalNumberOption('reserve')]),
+  { reserve: 123.5, _: [] },
+  'numeric options with null defaults accept the numeric strings returned by ns.flags',
+);
+assert.equal(
+  getConfiguration(configurationNs({ reserve: 'invalid', _: [] }), [optionalNumberOption('reserve')]),
+  null,
+  'invalid optional numeric values remain rejected',
 );
 
 const value = { positiveInfinity: Infinity, negativeInfinity: -Infinity, notANumber: NaN, big: 12n, map: new Map([['a', 1]]), set: new Set(['x']) };
