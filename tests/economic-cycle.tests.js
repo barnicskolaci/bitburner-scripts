@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset } from '../early-cycle-policy.js';
+assert.equal(favorAfterInstall(-1, 0), null);
+assert.equal(favorAfterInstall(0, 0), 0);
+const first = observeEconomicCycle(null, { nodeStart: 1, augStart: 2, now: 1000, wealth: 100, joined: ['A'] });
+assert.equal(first.joinedAt.A, 1000);
+const later = observeEconomicCycle(first, { nodeStart: 1, augStart: 2, now: 121000, wealth: 220, joined: ['A', 'B'] });
+assert.equal(later.rate, 1);
+assert.equal(later.joinedAt.B, 121000);
+const candidate = estimateMarginalAug({ name: 'A', price: 100, totalCost: 200, batchCost: 50, budget: 100, rate: 10, repEtaMs: 2000, queueMultiplier: 1, queued: 0, rejoinMs: 0, postResetRepEtaMs: 0 });
+assert.equal(candidate.waitMs, 10000);
+assert.equal(evaluateEconomicReset({ eligible: true, ageMs: 600000, ready: 1, gain: 1.1, candidates: [candidate] }).waitNear, true);
+assert.equal(evaluateEconomicReset({ eligible: false, ageMs: 600000, ready: 1, gain: 1.1 }).install, false);
+console.log('Economic-cycle state, marginal estimate and reset decision checks passed');

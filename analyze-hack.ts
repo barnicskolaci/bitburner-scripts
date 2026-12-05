@@ -1,4 +1,5 @@
 import type { NS } from './types/NetscriptDefinitions.js';
+import { automatedProfitReportFile, claimAutomatedProfitAnalysis } from './profit-analysis-policy.js';
 import { getConfiguration, disableLogs, formatMoney as importedFormatMoney, formatDuration, scanAllServers } from './helpers.js'
 
 type AnalyzePlayer = ReturnType<NS['getPlayer']>;
@@ -15,6 +16,7 @@ interface AnalyzeOptions {
     'hack-percent': number;
     'include-hacknet-ram': boolean;
     'disable-formulas-api': boolean;
+    automated: boolean;
 }
 
 const argsSchema = [
@@ -24,6 +26,7 @@ const argsSchema = [
     ['hack-percent', -1], // Compute gains when hacking a certain percentage of each server's money. -1 estimates hack percentage based on current ram available, capped at 98%
     ['include-hacknet-ram', false], // Whether to include hacknet servers' RAM when computing current ram available
     ['disable-formulas-api', false], // Disables use of the formulas API even if it is available (useful for debugging the fallback logic used when formulas is unavailable)
+    ['automated', false], // Share the cooldown and use a separate report for automated consumers.
 ] as const;
 
 export function autocomplete(data: { flags: (schema: typeof argsSchema) => unknown }, args: string[]): string[] {
@@ -36,6 +39,7 @@ export async function main(ns: NS): Promise<void> {
     const runOptions: AnalyzeOptions | null = getConfiguration(ns, argsSchema);
     if (!runOptions) return; // Invalid options, or ran in --help mode.
     const options = runOptions;
+    if (options.automated && !claimAutomatedProfitAnalysis(ns)) return;
     disableLogs(ns, ["scan", "sleep"]);
 
     let serverNames: string[] = [""]; // Provide a type hint to the IDE
@@ -199,7 +203,8 @@ export async function main(ns: NS): Promise<void> {
         serverListByExp += `\n ${order++} ${server_eval[i]!.hostname}, with ${server_eval[i]!.expRate!.toPrecision(3)} exp per ram-second`;
     ns.print(serverListByExp);
 
-    ns.write('/Temp/analyze-hack.txt', JSON.stringify(server_eval.map(s => ({
+    const report = options.automated ? automatedProfitReportFile(options['include-hacknet-ram']) : '/Temp/analyze-hack.txt';
+    ns.write(report, JSON.stringify(server_eval.map(s => ({
         hostname: s.hostname,
         gainRate: s.gainRate,
         expRate: s.expRate

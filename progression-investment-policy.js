@@ -49,7 +49,7 @@ export function balancedCombatTargets(skills, requirement = null) {
     const minimum = Math.min(...stats.map((stat) => skills[stat] ?? 0));
     return stats.flatMap((stat) => {
         const current = skills[stat] ?? 0;
-        const cap = requirement ?? (stat === "defense" ? 200 : 100);
+        const cap = requirement ?? Math.max(stat === "defense" ? 200 : 100, minimum + 25);
         const balanceCap = stat === "defense" && minimum >= 100 ? cap : Math.max(50, minimum + 25);
         // Reach the shared early milestones before progressing much further.
         const milestone = current < 50 ? 50 : current < 100 ? 100 : Infinity;

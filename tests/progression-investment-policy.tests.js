@@ -25,8 +25,8 @@ eq("deadline",nearHarvestEta({gap:100,repGain:50,elapsedMs:3000,remainingMs:7000
 const screenshot={strength:38,defense:39,dexterity:43,agility:210};
 eq("neglected screenshot stats only",balancedCombatTargets(screenshot).map(x=>x.stat),["strength","defense","dexterity"]);
 eq("balanced bounded steps",balancedCombatTargets(screenshot).map(x=>x.target),[50,50,50]);
-eq("defense HP cap",balancedCombatTargets({strength:100,defense:100,dexterity:100,agility:100}),[{stat:"defense",target:125}]);
-eq("no optional work above caps",balancedCombatTargets({strength:100,defense:200,dexterity:100,agility:100}),[]);
+eq("balanced growth above early cap",balancedCombatTargets({strength:100,defense:100,dexterity:100,agility:100}),[{stat:"strength",target:125},{stat:"defense",target:125},{stat:"dexterity",target:125},{stat:"agility",target:125}]);
+eq("balanced growth excludes advanced defense",balancedCombatTargets({strength:100,defense:200,dexterity:100,agility:100}),[{stat:"strength",target:125},{stat:"dexterity",target:125},{stat:"agility",target:125}]);
 eq("specific target bounded",balancedCombatTargets(screenshot,50).map(x=>x.target),[50,50,50]);
 const plan={stat:"strength",gymStat:"str",gym:"Powerhouse Gym",target:50,deadline:60000,augStart:1};
 const observation={skills:screenshot,work:{type:"CLASS",classType:"str",location:"Powerhouse Gym"},now:30000,augStart:1};

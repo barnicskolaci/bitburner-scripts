@@ -155,7 +155,16 @@ export async function main(ns: NS): Promise<unknown> {
         absReservedMoney = options['absolute-reserve'] != null ? Number(options['absolute-reserve']) : Number(ns.read("reserve.txt") || 0);
         // BENCHMARK-V2: one decision record per manager pass, including rejected purchases.
         benchmarkHostDecision = { budget, absoluteReserve: absReservedMoney };
-        try { await tryToBuyBestServerPossible(ns); }
+        try {
+            // Fill the fleet quickly, yielding between successful small purchases.
+            // Requote inventory and cash each time; the fleet limit bounds the loop.
+            for(let i=0;i<Math.max(1,maxPurchasedServers*2);i++){
+                benchmarkHostDecision.purchased=false;
+                await tryToBuyBestServerPossible(ns);
+                if(!benchmarkHostDecision['purchased']||benchmarkHostDecision['reason']!=="cash-fraction-purchase")break;
+                await ns.sleep(100);
+            }
+        }
         finally {
             try { writeBenchmark(ns, {
                 schema: 1, event: "cloud_evaluation", ts: Date.now(), ...benchmarkHostDecision

@@ -1,15 +1,26 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { inspectionPauseRemaining } from './infiltration-reward-policy.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { soaNames, surplusSoaBudget } from './soa-policy.js';
-import { evaluateEarlyCycle } from './early-cycle-policy.js';
+import { evaluateEarlyCycle, favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset } from './early-cycle-policy.js';
 import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
+<<<<<<< HEAD
 import { log, getConfiguration, instanceCount, formatNumberShort, formatMoney, getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath, formatDuration, getErrorInfo, devConsole } from './helpers.js';
 import { usesDaedalusVictoryPriority, shouldPrioritizeDaedalus } from './victory-policy.js';
+=======
+import {
+    log, getConfiguration, instanceCount, formatNumberShort, formatMoney,
+    getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath,
+    formatDuration, getErrorInfo, devConsole
+} from './helpers.js'
+import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget, worldDaemonResetValue } from './victory-policy.js';
+>>>>>>> origin/main
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
-import { infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
+<<<<<<< HEAD
 import { evaluateNeuroFluxReset, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
 import { parseResetIntent } from './reset-intent-policy.js';
@@ -19,6 +30,12 @@ import { getAugmentationBudgetDropCandidate, shouldDemoteRedPillBudgetPriority }
 import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js';
 import { getFactionDonationFavorThreshold, canDonateToFaction as canDonateToFactionPolicy, getReputationDonationCost, getRequiredReputationDonation, shouldAllowAugmentationDonation, aggregateMaxFactionDonationCosts, } from './donation-policy.js';
 const factionManagerVersion = "2026-12-01-neuroflux-reset.1";
+=======
+import { evaluateNeuroFluxReset, quoteNeuroFluxLevels, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
+
+const factionManagerVersion = "2026-12-02-graft-victory.1";
+
+>>>>>>> origin/main
 // PLAYER CONFIGURATION CONSTANTS
 // This acts as a list of default "easy" factions to always show even if the user has --hide-locked-factions
 const easyAccessFactions = [
@@ -291,6 +308,7 @@ function getReqDonationForRep(repNeeded, factionOrFactionName) {
     return getRequiredReputationDonation(repNeeded, faction?.reputation || 0, getPlayerData().mults.faction_rep, getCurrentBitNodeMultipliers().FactionWorkRepGain);
 }
 function shouldAllowDonationForAug(aug) {
+<<<<<<< HEAD
     return shouldAllowAugmentationDonation({
         bitNode,
         augmentation: aug,
@@ -299,6 +317,12 @@ function shouldAllowDonationForAug(aug) {
         ownedAugmentations,
         deferRedPill: shouldDeferBn3TrpForDaedalusBatch,
     });
+=======
+    if (bitNode !== 8 && aug?.desired &&
+        aug.name !== strNF && aug.name !== augTRP &&
+        !ownedAugmentations.includes(aug.name)) return true;
+    return aug?.name == augTRP && !ownedAugmentations.includes(augTRP);
+>>>>>>> origin/main
 }
 function getAugName(augOrName) {
     return typeof augOrName == "string" ? augOrName : augOrName?.name;
@@ -309,8 +333,12 @@ function formatAugList(augs, limit = 4) {
         (names.length > limit ? `, ...` : "");
 }
 function getBn3DaedalusBatchBlockers(plannedAugs = []) {
+<<<<<<< HEAD
     if (bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP))
         return [];
+=======
+    if (usesRedPillPriority(bitNode) || bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP)) return [];
+>>>>>>> origin/main
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
     if (!daedalus?.joined || !trp)
@@ -326,13 +354,20 @@ function shouldDeferBn3TrpForDaedalusBatch(plannedAugs = []) {
     return getBn3DaedalusBatchBlockers(plannedAugs).length > 0;
 }
 function isBn3DaedalusBatchTarget(aug) {
-    if (!aug || bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP))
+    if (!aug || usesRedPillPriority(bitNode) || bitNode != 3 || options?.['purchase-mode'] == "soa-only" || installedAugmentations.includes(augTRP))
         return false;
     const daedalus = factionData["Daedalus"];
     return Boolean(daedalus?.joined && aug.name != strNF && !aug.owned && daedalus.augmentations.includes(aug.name));
 }
 function isPurchaseTargetAug(aug) {
+<<<<<<< HEAD
     return aug.desired || isBn3DaedalusBatchTarget(aug);
+=======
+    if(options?.['manage-installs']&&usesDaedalusVictoryPriority(bitNode)&&installedAugmentations.includes(augTRP)&&
+        !['cashroot-only','soa-only','any'].includes(options['purchase-mode']))
+        return !!aug&&(aug.name===strNF||Number(aug.stats?.hacking??1)>1||Number(aug.stats?.hacking_exp??1)>1);
+    return aug?.desired || isBn3DaedalusBatchTarget(aug);
+>>>>>>> origin/main
 }
 function getReqDonationForAug(aug, factionOrFactionName = null) {
     if (!shouldAllowDonationForAug(aug))
@@ -563,18 +598,29 @@ export async function main(ns) {
     // Clear "priority" / "desired" lists of any augs we already own
     priorityAugs = priorityAugs.filter(name => !simulatedOwnedAugmentations.includes(name));
     desiredAugs = desiredAugs.filter(name => !simulatedOwnedAugmentations.includes(name));
+    bitNodeMults = await tryGetBitNodeMultipliers(ns);
     // Determine the set of desired augmentation stats. If not specified by the user, it's based on our situation
     desiredStatsFilters = getOptions()['stat-desired'];
     if ((desiredStatsFilters?.length ?? 0) == 0) { // If the user does has not specified stats or augmentations to prioritize, use sane defaults
         // There are some situations where we will accept any augmentation whatsoever...
         const cashRootOwned = ownedAugmentations.includes(augCashRoot);
         const cashRootPriorityEligible = bitNode == 3 && installedAugmentations.filter(a => a != strNF).length > 0;
+<<<<<<< HEAD
         const cashRootOnlyMode = getOptions()['purchase-mode'] == "cashroot-only";
         const forceOnlyCashRoot = cashRootOnlyMode || (cashRootPriorityEligible && !cashRootOwned && getOptions()['aug-desired'].length == 0);
         const willTakeAnyAug = !forceOnlyCashRoot && ((cashRootOwned && ownedAugmentations.length > 40) || // Once we have more than N augs, switch to buying up anything and everything
             (bitNode == 6 || bitNode == 7 || getPlayerData().factions.includes("Bladeburners")) || // If doing bladeburners, combat augs matter too, so just get everything
+=======
+        const cashRootOnlyMode = options['purchase-mode'] == "cashroot-only";
+        const forceOnlyCashRoot = cashRootOnlyMode;
+        const lateBn3=bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement);
+        const willTakeAnyAug = !forceOnlyCashRoot && !lateBn3 && (
+            (cashRootOwned && ownedAugmentations.length > 40) || // Once we have more than N augs, switch to buying up anything and everything
+            (bitNode == 6 || bitNode == 7 || playerData.factions.includes("Bladeburners")) || // If doing bladeburners, combat augs matter too, so just get everything
+>>>>>>> origin/main
             (cashRootOwned && (Date.now() - resetInfo.lastAugReset) < 20 * 60 * 1000)); // Early quick-install mode is only for the post-CashRoot path
         desiredStatsFilters = forceOnlyCashRoot ? [] :
+            lateBn3 ? ['hacking','faction_rep'] :
             willTakeAnyAug ? ['*'] : // Take any aug if one of the above criteria is met
                 bitNode == 8 ? ['hacking_level', 'hacking_speed', 'hacking_grow', 'hacking_chance'] : // In BN8, money comes from stocks, so favor stats that improve stock manipulation throughput and target access.
                     ['hacking', 'faction_rep', 'company_rep', 'charisma', 'hacknet', 'crime_money']; // Otherwise get hacking + rep boosting, etc. for unlocking augs more quickly
@@ -610,6 +656,7 @@ export async function main(ns) {
         displayJoinedFactionSummary(ns);
     }
     // Display the summary of all factions and total aug stats available from each
+<<<<<<< HEAD
     let hideSummaryStats = getOptions()['hide-stat'];
     if (hideSummaryStats.length == 0)
         hideSummaryStats = default_hidden_stats;
@@ -618,6 +665,16 @@ export async function main(ns) {
     // Determine the current bitnode multipliers
     bitNodeMults = await tryGetBitNodeMultipliers(ns);
     const nfLevels = inferNeuroFluxLevels(augmentationData[strNF]?.reputation ?? Number.NaN, bitNodeMults?.AugmentationRepCost ?? Number.NaN, installedAugmentations, ownedAugmentations);
+=======
+    let hideSummaryStats = options['hide-stat'];
+    if (hideSummaryStats.length == 0) hideSummaryStats = default_hidden_stats;
+    const sort = unshorten(options.sort || desiredStatsFilters[0]);
+    displayFactionSummary(ns, sort, options.unique, afterFactions, hideSummaryStats);
+
+    // Current BitNode multipliers were collected before selecting desired stats.
+    const nfLevels = inferNeuroFluxLevels(augmentationData[strNF]?.reputation,
+        bitNodeMults?.AugmentationRepCost, installedAugmentations, ownedAugmentations);
+>>>>>>> origin/main
     nfInstalledLevel = Number.isInteger(resetInfo.installedNeuroFlux) && resetInfo.installedNeuroFlux >= 0 ? resetInfo.installedNeuroFlux : nfLevels.installed;
     nfLevelPurchased = nfInstalledLevel === null ? null : nfInstalledLevel + nfLevels.queued;
     // Create the table of all augmentations, and the breakdown of what we can afford
@@ -685,7 +742,41 @@ export async function main(ns) {
         if (installStatus)
             output.install_status = installStatus;
         ns.write(output_file, JSON.stringify(output, undefined, 2), "w");
+<<<<<<< HEAD
         if (getOptions()['manage-installs']) {
+=======
+        if(options['manage-installs']){
+            try {
+                const status = String(installStatus?.status || "");
+                const blocker = status.split("\n").map(line=>line.trim()).find(line=>/^(?:Next concrete desired aug|Bladeburner augmentation blocker|No remaining concrete desired augmentation)/i.test(line));
+                const install = readInstallState(ns, resetInfo);
+                ns.write("/Temp/faction-task-plan.txt", JSON.stringify({
+                    nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset, updated: Date.now(),
+                    status, blocker: blocker || null, installing: !!installStatus?.installing,
+                    countdown: install.installCountdown || 0,
+                    affordable: output.affordable_augs, awaiting: output.awaiting_install_augs,
+                    cost: output.total_aug_cost + output.total_rep_cost
+                }), "w");
+            } catch { /* Optional UI telemetry. */ }
+        }
+        if(options['manage-installs']){
+            try{
+                const planned=new Set(purchaseableAugs.map(a=>a.name));
+                const available=new Set([...ownedAugmentations,...planned]);
+                const candidates=Object.values(augmentationData).filter(a=>a.name!==strNF&&!a.owned&&
+                    !planned.has(a.name)&&isPurchaseTargetAug(a)&&a.prereqs.every(p=>available.has(p))&&
+                    a.joinedFactionsWithAug().length>0);
+                const ready=candidates.filter(a=>a.canAfford()||a.canAffordWithDonation());
+                const next=(ready.length?ready:candidates).map(a=>a.price+(a.canAffordWithDonation()&&!a.canAfford()?getReqDonationForAug(a):0))
+                    .filter(c=>Number.isFinite(c)&&c>0).sort((a,b)=>a-b)[0]??0;
+                const batch=output.total_aug_cost+output.total_rep_cost;
+                ns.write("/Temp/hybrid-cash-goal.txt",JSON.stringify({ts:Date.now(),nodeStart:resetInfo.lastNodeReset,
+                    augStart:resetInfo.lastAugReset,stocks:Math.max(0,stockValue),cashRequired:Math.max(0,batch+next+getReservedCash()),
+                    batch,next,reason:ready.length?"cash-ready-augmentation":candidates.length?"upcoming-augmentation":"current-batch"}),"w");
+            }catch{}
+        }
+        if (options['manage-installs']) {
+>>>>>>> origin/main
             try {
                 const now = Date.now();
                 const file = "/Temp/benchmark-company-snapshot.txt";
@@ -789,10 +880,20 @@ function readInstallState(ns, resetInfo) {
 function writeInstallState(ns, state) {
     ns.write(installStateFile, JSON.stringify(state), "w");
 }
+<<<<<<< HEAD
+=======
+
+function hasRecentFactionWorkTimestamp(status, maxAgeMs) {
+    const ageMs = Date.now() - Number(status.updated);
+    return ageMs >= 0 && ageMs <= maxAgeMs;
+}
+
+>>>>>>> origin/main
 function getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs = 10 * 60 * 1000) {
     if (!resetInfo)
         return null;
     let status = null;
+<<<<<<< HEAD
     try {
         status = JSON.parse(ns.read(factionWorkIdleStatusFile) || "null");
     }
@@ -806,6 +907,15 @@ function getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs = 10 * 60 * 1000
         return null;
     if (Date.now() - Number(status.updated || 0) > maxAgeMs)
         return null;
+=======
+    try { status = JSON.parse(ns.read(factionWorkIdleStatusFile) || "null"); }
+    catch { return null; }
+    if(inspectionPauseRemaining()>0)return null;
+    const noProgressReasons = new Set(["nothing-actionable"]);
+    if (!status || !noProgressReasons.has(status.reason)) return null;
+    if (status.lastAugReset != resetInfo.lastAugReset) return null;
+    if (!hasRecentFactionWorkTimestamp(status, maxAgeMs)) return null;
+>>>>>>> origin/main
     return status;
 }
 function getRecentFactionRepTarget(ns, resetInfo = currentResetInfo, maxAgeMs = activeFactionRepTargetMaxAge) {
@@ -819,6 +929,7 @@ function getRecentFactionRepTarget(ns, resetInfo = currentResetInfo, maxAgeMs = 
     return isRecentFactionRepTarget(target, resetInfo, maxAgeMs) ? target : null;
 }
 function isRecentFactionRepTarget(target, resetInfo = currentResetInfo, maxAgeMs = activeFactionRepTargetMaxAge) {
+<<<<<<< HEAD
     if (!isFactionRepTargetShape(target))
         return false;
     if (target.lastAugReset != resetInfo?.lastAugReset)
@@ -828,6 +939,13 @@ function isRecentFactionRepTarget(target, resetInfo = currentResetInfo, maxAgeMs
     if (Date.now() - Number(target.updated || 0) > maxAgeMs)
         return false;
     return true;
+=======
+    if (!target || !["active", "complete"].includes(target.status)) return null;
+    if (target.lastAugReset != resetInfo?.lastAugReset) return null;
+    if (!Number.isFinite(Number(target.targetRep)) || Number(target.targetRep) <= 0) return null;
+    if (!hasRecentFactionWorkTimestamp(target, maxAgeMs)) return null;
+    return target;
+>>>>>>> origin/main
 }
 function getRecentFactionRepTargets(ns, resetInfo = currentResetInfo, maxAgeMs = activeFactionRepTargetMaxAge) {
     const targets = [];
@@ -851,7 +969,12 @@ function getRecentFactionRepTargets(ns, resetInfo = currentResetInfo, maxAgeMs =
 }
 function getRecentActiveFactionRepTarget(ns, resetInfo = currentResetInfo, maxAgeMs = activeFactionRepTargetMaxAge) {
     const target = getRecentFactionRepTarget(ns, resetInfo, maxAgeMs);
-    return target?.status == "active" ? target : null;
+    const idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo, maxAgeMs);
+    return target?.status == "active" && !isFactionRepTargetSuperseded(target, idleStatus) ? target : null;
+}
+
+function isFactionRepTargetSuperseded(target, idleStatus) {
+    return idleStatus && Number(target.updated) < Number(idleStatus.updated);
 }
 function getCashStocksAugBudget() {
     return Math.max(0, getPlayerData().money + stockValue - getReservedCash());
@@ -1057,8 +1180,15 @@ function getConcreteFactionRepTargetBlockerForTarget(ns, target) {
     const missingBudget = Math.max(0, Math.min(...missingCandidates.map(candidate => candidate.budgetGap)));
     return { ...target, targetRep, missingTargets, budget, currentBatchCost: totalAugCost + totalRepCost, missingBudget };
 }
+<<<<<<< HEAD
 function getRecentConcreteFactionRepTargetBlockers(ns, resetInfo = currentResetInfo) {
+=======
+
+function getRecentConcreteFactionRepTargetBlockers(ns, resetInfo = currentResetInfo,
+    idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo)) {
+>>>>>>> origin/main
     return getRecentFactionRepTargets(ns, resetInfo)
+        .filter(target => !isFactionRepTargetSuperseded(target, idleStatus))
         .map(target => getConcreteFactionRepTargetBlockerForTarget(ns, target))
         .filter((blocker) => blocker !== null)
         .sort((a, b) => {
@@ -1072,9 +1202,7 @@ function getRecentConcreteFactionRepTargetBlockers(ns, resetInfo = currentResetI
     });
 }
 function getShortRecentFactionRepTargetBlocker(ns, resetInfo = currentResetInfo) {
-    const idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     return getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
-        .filter(blocker => !idleStatus || Number(idleStatus.updated || 0) <= Number(blocker.updated || 0))
         .find(blocker => isShortFactionRepTarget(blocker));
 }
 function formatActiveFactionRepTargetBlocker(blocker) {
@@ -1088,9 +1216,7 @@ function formatActiveFactionRepTargetBlocker(blocker) {
         (blocker.missingBudget > 0 ? `, ${formatMoney(blocker.missingBudget)} short` : "") + `).`;
 }
 function getRecentFactionProgressBlocker(ns, resetInfo = currentResetInfo) {
-    const idleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
-    const blockers = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
-        .filter(blocker => !idleStatus || Number(idleStatus.updated || 0) <= Number(blocker.updated || 0));
+    const blockers = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo);
     const activeConcreteBlocker = blockers
         .find(blocker => blocker.status == "active");
     if (activeConcreteBlocker)
@@ -1139,8 +1265,12 @@ async function checkIfGrafting(ns) {
 }
 // Consult only when the ordinary policy is otherwise ready to actually install.
 async function getCompanyResetHoldReason(ns, state, resetInfo, status, summary, priorityReset) {
+<<<<<<< HEAD
     if (!usesDaedalusVictoryPriority(bitNode) || installedAugmentations.includes(augTRP))
         return null;
+=======
+    if ((!usesDaedalusVictoryPriority(bitNode) && bitNode!==10) || installedAugmentations.includes(augTRP)) return null;
+>>>>>>> origin/main
     const prior = state.companyResetHold;
     if (prior?.closed)
         return null;
@@ -1209,6 +1339,7 @@ async function getCompanyResetHoldReason(ns, state, resetInfo, status, summary, 
         "hard deadline in " + formatDuration(Math.max(0, plan.hold.deadline - now)) + ".";
 }
 async function shouldDelayAutomatedInstall(ns, resetInfo, status, augsNeeded, augsNeededInclNf, ignoreFactionProgressBlocker = false) {
+    if(inspectionPauseRemaining()>0)return '[MANUAL INSPECTION] Automatic reset paused.';
     if (await checkIfGrafting(ns))
         return `Grafting in progress. Not installing augmentations.`;
     if (!ignoreFactionProgressBlocker) {
@@ -1437,6 +1568,7 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
     return { faction: augNfFaction.name, currentRep: augNfFaction.reputation, nextRep: nextNfRep, repGap, nextCost: nextNfCost, remainingBudget, budget };
 }
 async function launchAscendForManagedInstall(ns, status, summary, resetInfo, minimumNeuroFlux = 0) {
+    if(inspectionPauseRemaining()>0)return '[MANUAL INSPECTION] Reset handoff postponed.';
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', getOptions()['on-reset-script']];
     const exclusions = getOptions()['omit-aug'].map(a => a.replaceAll("_", " "));
@@ -1446,7 +1578,12 @@ async function launchAscendForManagedInstall(ns, status, summary, resetInfo, min
     ascendArgs.push("--sweep-exclusions", JSON.stringify({ augs: exclusions, factions: getOptions()['ignore-faction'].map(f => f.replaceAll("_", " ")) }));
     if (usesDaedalusVictoryPriority(bitNode) && !["cashroot-only", "soa-only"].includes(getOptions()['purchase-mode'] ?? "")) {
         ascendArgs.push("--managed-reset-sweep");
+<<<<<<< HEAD
         if (getOptions()['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
+=======
+        if(bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&!ownedAugmentations.includes(augTRP))ascendArgs.push('--disable-reset-sweep');
+        if(options['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
+>>>>>>> origin/main
             ascendArgs.push("--disable-reset-sweep");
     }
     if (minimumNeuroFlux)
@@ -1544,9 +1681,43 @@ function getDaedalusFavorObservation(ns, resetInfo, daedalus) {
     catch { }
     return observation;
 }
+<<<<<<< HEAD
 async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf11Level) {
     const state = readInstallState(ns, resetInfo);
     if (getOptions()['money-focus-active']) {
+=======
+
+// Keep the funding target current even while a manual UI inspection pauses resets.
+function publishRedPillFundingGoal(ns,resetInfo,daedalus,trp,observation){
+    if(!usesRedPillPriority(bitNode)||!trp||installedAugmentations.includes(augTRP)||
+        !(daedalus?.joined||ownedAugmentations.includes(augTRP))||
+        options["money-focus-active"]||options["bn10-sleeves-incomplete"])return;
+    const unlocked=canDonateToFaction(daedalus);
+    const donation=getReqDonationForAug(trp,daedalus);
+    try{
+        ns.write(infrastructureGoalFile,JSON.stringify({
+            ts:Date.now(),nodeStart:resetInfo.lastNodeReset,augStart:resetInfo.lastAugReset,
+            cashRequired:ownedAugmentations.includes(augTRP)?0:Math.max(0,trp.price+(unlocked?donation:0)),
+            kind:"red-pill",donationUnlocked:unlocked,stocks:Math.max(0,stockValue),
+            remainingRep:Math.max(0,trp.reputation-daedalus.reputation),
+            netMoneyRate:observation?.netMoneyRate??null
+        }),"w");
+    }catch{}
+}
+
+async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf11Level) {
+    const state = readInstallState(ns, resetInfo);
+    const inspection=inspectionPauseRemaining();
+    if(inspection>0){
+        const daedalus=factionData["Daedalus"],trp=augmentationData[augTRP];
+        if(usesRedPillPriority(bitNode)&&daedalus?.joined&&trp&&!installedAugmentations.includes(augTRP))
+            publishRedPillFundingGoal(ns,resetInfo,daedalus,trp,getDaedalusFavorObservation(ns,resetInfo,daedalus));
+        state.installCountdown=0;
+        writeInstallState(ns,state);
+        return {status:'[MANUAL INSPECTION] Automatic reset paused for '+formatDuration(inspection)+'.'};
+    }
+    if (options['money-focus-active']) {
+>>>>>>> origin/main
         state.reservedPurchase = 0;
         state.installCountdown = 0;
         writeInstallState(ns, state);
@@ -1578,10 +1749,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     // Ordinary hacking victory path: preserve reputation and purchase the Red Pill first.
     const daedalus = factionData["Daedalus"];
     const trp = augmentationData[augTRP];
-    const favorObservation = usesDaedalusVictoryPriority(bitNode) && !installedAugmentations.includes(augTRP)
+    const favorObservation = usesRedPillPriority(bitNode) && !installedAugmentations.includes(augTRP)
         ? getDaedalusFavorObservation(ns, resetInfo, daedalus) : null;
-    if (usesDaedalusVictoryPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
+    if (usesRedPillPriority(bitNode) && trp && !installedAugmentations.includes(augTRP) &&
         (daedalus?.joined || ownedAugmentations.includes(augTRP))) {
+<<<<<<< HEAD
         if (await checkIfGrafting(ns))
             return { status: "Daedalus priority: waiting for grafting to finish." };
         const trpDonation = daedalus ? getReqDonationForAug(trp, daedalus) : 0;
@@ -1595,6 +1767,10 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             }), "w");
         }
         catch { }
+=======
+        const trpDonation = getReqDonationForAug(trp, daedalus);
+        publishRedPillFundingGoal(ns,resetInfo,daedalus,trp,favorObservation);
+>>>>>>> origin/main
         const trpReady = (trp.canAfford() || trp.canAffordWithDonation()) &&
             trp.prereqs.every(a => ownedAugmentations.includes(a)) &&
             trp.price + trpDonation <= getPlayerData().money + stockValue;
@@ -1604,6 +1780,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             cash: getPlayerData().money, stocks: stockValue, ready: trpReady,
             queued: ownedAugmentations.includes(augTRP)
         });
+        const graftActive=await checkIfGrafting(ns);
+        if (graftActive) {
+            // Keep the Pill reserve and rep observations fresh during grafting;
+            // the faction worker may continue infiltration without changing focus.
+            return { status: trpReady || ownedAugmentations.includes(augTRP)?
+                "Daedalus priority: Red Pill ready, waiting for the existing paid graft to finish.":
+                "Daedalus priority: continue Red Pill infiltration while grafting in the background." };
+        }
         if (trpReady || ownedAugmentations.includes(augTRP)) {
             if (!ownedAugmentations.includes(augTRP)) {
                 purchaseableAugs = [trp];
@@ -1624,7 +1808,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         const targetRate = target ? 1000 * Number(target.remainingRep) / Number(target.etaMs) : 0;
         const observedRate = favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000
             ? favorObservation.repRate : 0;
-        const repRate = Math.max(0, targetRate || 0, observedRate || 0);
+        // A short probe can capture multiple simulation ticks after a stall.
+        // Prefer sustained wall-clock throughput, not the optimistic probe maximum.
+        const observedFresh = Number.isFinite(favorObservation?.repRate) &&
+            favorObservation?.repRateAt != null && now - favorObservation.repRateAt <= 300000;
+        // Compare a reset with the best credible no-reset route, not just a slow active job.
+        // Discount estimated infiltration throughput for travel, claiming and solver overhead.
+        const alternateRate = target?.method==="direct-work" ? .85*Math.max(0,Number(target.alternativeInfiltrationRate)||0) : 0;
+        const repRate = Math.max(0, observedFresh ? observedRate : targetRate || 0, alternateRate);
         const rejoinMs = favorObservation?.joinedAt == null ? null :
             Math.max(60000, favorObservation.joinedAt - resetInfo.lastAugReset);
         const netMoneyRate = favorObservation?.netMoneyRate ?? null;
@@ -1635,8 +1826,13 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             donationPermitted: !!daedalus && gangFaction !== "Daedalus" && shouldAllowDonationForAug(trp)
         });
         benchmarkPurchase(ns, "favor_reset_evaluation", {
+<<<<<<< HEAD
             faction: "Daedalus", rep: daedalus?.reputation ?? 0, favor: daedalus?.favor ?? 0,
             threshold, targetRep: trp.reputation, repRate, observedRate, targetRate,
+=======
+            faction: "Daedalus", rep: daedalus.reputation, favor: daedalus.favor,
+            threshold, targetRep: trp.reputation, repRate, observedRate, targetRate, rateSource:alternateRate>Math.max(0,observedFresh?observedRate:targetRate||0)?"infiltration-alternative":observedFresh?"observed":"target", alternateRate,
+>>>>>>> origin/main
             rejoinMs, netMoneyRate, donationMultiplier, ...plan
         });
         if (plan.decision === "reset") {
@@ -1663,10 +1859,70 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.installCountdown = 0;
         writeInstallState(ns, state);
         // Only on the continue-grinding branch, never when the Red Pill or favour reset is ready.
+<<<<<<< HEAD
         const soaBought = await tryOpportunisticSoa(ns, resetInfo, ownedSourceFiles, trp, trpDonation);
         return { status: `Daedalus priority: continuing current reset (${plan.reason}).` +
                 (soaBought ? ` Purchased ${soaBought} surplus SoA augmentation(s); no extra reset.` : "") };
+=======
+        const soaBought=bitNode===10?0:await tryOpportunisticSoa(ns,resetInfo,ownedSourceFiles,trp,trpDonation);
+        return { status: `Daedalus priority: continuing current reset (${plan.reason}).`+
+            (soaBought? ` Purchased ${soaBought} surplus SoA augmentation(s); no extra reset.`:"") };
+>>>>>>> origin/main
     }
+    // The Red Pill is not the finish line in nodes with a large daemon skill penalty.
+    // Replace generic augmentation-count resets with an actual hacking completion estimate.
+    if(usesDaedalusVictoryPriority(bitNode)&&installedAugmentations.includes(augTRP)&&
+        !['cashroot-only','soa-only','any'].includes(options['purchase-mode'])){
+        let target=0;
+        try{target=ns.getServerRequiredHackingLevel("w0r1d_d43m0n");}catch{}
+        let snap=null;try{snap=JSON.parse(ns.read(infrastructureSnapshotFile)||"null");}catch{}
+        const now=Date.now(),ageMs=now-resetInfo.lastAugReset;
+        const fresh=snap?.nodeStart===resetInfo.lastNodeReset&&snap?.augStart===resetInfo.lastAugReset&&
+            now>=snap.ts&&now-snap.ts<=180000;
+        const xpRate=fresh&&snap.xpRate>0?snap.xpRate:0;
+        const input={target,hacking:playerData.skills.hacking,xp:playerData.exp.hacking,
+            mult:playerData.mults.hacking*bitNodeMults.HackingLevelMultiplier,xpRate,ageMs};
+        const names=[...status.awaiting_install_augs,...status.affordable_augs];
+        const gain=(list,k)=>list.reduce((n,name)=>n*Number(augmentationData[name]?.stats?.[k]||1),1);
+        const uniquePlan=worldDaemonResetValue({...input,levelGain:gain(names,"hacking"),expGain:gain(names,"hacking_exp")});
+        const nf=augmentationData[strNF];
+        const quote=options['neuroflux-disabled']||explicitNoNeuroFlux||
+            options['omit-aug'].some(a=>a.replaceAll("_"," ")===strNF)?{levels:0,cost:0}:
+            quoteNeuroFluxLevels({budget:Math.max(0,playerData.money+stockValue-getReservedCash()),
+                price:nf?.price,repRequired:nf?.reputation,supplierRep:factionData[nf?.getFromJoined()]?.reputation,
+                queuePriceMultiplier:augCountMult});
+        const nfLevelGain=Number(nf?.stats?.hacking??1),nfExpGain=Number(nf?.stats?.hacking_exp??1);
+        const nfQueued=status.awaiting_install_count_nf||0;
+        const nfPlan=worldDaemonResetValue({...input,
+            levelGain:gain(status.awaiting_install_augs.filter(n=>n!==strNF),"hacking")*nfLevelGain**(quote.levels+nfQueued),
+            expGain:gain(status.awaiting_install_augs.filter(n=>n!==strNF),"hacking_exp")*nfExpGain**(quote.levels+nfQueued)});
+        const useNf=nfPlan.allow&&quote.levels>0&&(!uniquePlan.allow||nfPlan.resetSeconds<uniquePlan.resetSeconds);
+        const plan=useNf?nfPlan:uniquePlan;
+        benchmarkPurchase(ns,"world_daemon_reset_evaluation",{...plan,uniquePlan,nfPlan,nfQuote:quote,useNf,names});
+        // Let the other managers distinguish a near-term XP finish from a
+        // multiplier-limited run. No generic cash goal should override a final XP rush.
+        try{ns.write("/Temp/world-daemon-plan.txt",JSON.stringify({ts:now,nodeStart:resetInfo.lastNodeReset,
+            augStart:resetInfo.lastAugReset,target,hacking:input.hacking,
+            currentSeconds:Number.isFinite(plan.currentSeconds)?plan.currentSeconds:null,
+            resetApproved:plan.allow,mode:Number.isFinite(plan.currentSeconds)&&plan.currentSeconds<=3600?
+                "finish-xp":"multipliers",nfLevels:quote.levels}),"w");}catch{}
+
+        state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);
+        if(!plan.allow)return {status:"[WORLD DAEMON] "+playerData.skills.hacking+"/"+target+
+            " hacking; "+plan.reason+(Number.isFinite(plan.currentSeconds)?"; direct XP ETA "+formatDuration(plan.currentSeconds*1000):"")};
+        const intent=readResetIntent(ns,resetInfo);
+        if(intent&&now-intent.requestedAt<Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1))))
+            return {status:"[WORLD DAEMON] Waiting for reset retry cooldown."};
+        const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
+        if(delay)return {status:delay};
+        if(!useNf&&status.affordable_augs.length>0&&!(await purchaseManagedAugs(ns,state,null,true)))
+            return {status:"[WORLD DAEMON] Approved hacking batch purchase failed; retrying."};
+        if(!useNf&&!numAugsAwaitingInstall)return {status:"[WORLD DAEMON] No purchased hacking batch to install."};
+        return {status:await launchAscendForManagedInstall(ns,status,{...summary,augSummary:
+            "[WORLD DAEMON] "+plan.reason+"; "+formatDuration(plan.currentSeconds*1000)+" -> "+formatDuration(plan.resetSeconds*1000)},
+            resetInfo,useNf?quote.levels+nfQueued:0),installing:true};
+    }
+
     const factionWorkIdleStatus = getRecentFactionWorkIdleStatus(ns, resetInfo);
     const inFirstBn9Aug = bitNode == 9 && Math.abs(resetInfo.lastNodeReset - resetInfo.lastAugReset) < 1000;
     let reducedAugReq = Math.floor(getOptions()['reduced-aug-requirement-per-hour'] * (Date.now() - resetInfo.lastAugReset) / 3.6E6);
@@ -1683,7 +1939,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const cashRootPriorityEligible = bitNode == 3 && status.installed_count_ex_nf > 0;
     const cashRootReady = cashRootPriorityEligible && !installedAugmentations.includes(augCashRoot) &&
         (status.affordable_augs.includes(augCashRoot) || status.awaiting_install_augs.includes(augCashRoot));
-    const cashRootGateActive = !soaPriorityMode && cashRootPriorityEligible && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
+    const cashRootGateActive = options['purchase-mode']==='cashroot-only' && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
     const bn3FirstInstallNfFallback = bn3FirstInstall && status.affordable_count_ex_nf == 0 &&
         status.awaiting_install_count_ex_nf == 0 && (status.affordable_count_nf > 0 || status.awaiting_install_count_nf > 0);
     if (bn8RedPillMode && getPlayerData().factions.includes("Daedalus") && !bn8TrpReady) {
@@ -1726,8 +1982,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         leftoverOnly: nfLeftoverOnly, unique: summary.pendingAugCount, total: summary.pendingAugInclNfCount,
         uniqueThreshold: augsNeeded, totalThreshold: augsNeededInclNf
     });
+<<<<<<< HEAD
     let installCountdown = Number(getOptions()['install-countdown']) || 0;
     const progressionOrdinary = ![3, 8, 10].includes(bitNode) &&
+=======
+    let installCountdown = Number(options['install-countdown']) || 0;
+
+    const progressionOrdinary = ![8, 10].includes(bitNode) &&
+>>>>>>> origin/main
         !inFirstBn9Aug && !installedAugmentations.includes(augTRP);
     const progressionPending = new Set([...status.purchased_augs, ...status.affordable_augs]
         .filter(a => a !== strNF && !status.installed_augs.includes(a)));
@@ -1750,7 +2012,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     }
     if (countRoute) {
         const xpHold = evaluateDaedalusXpHold({ now: Date.now(), priorDeadline: state.daedalusXpHoldDeadline,
-            action: eligibility.action, pendingUnique: progressionPending.size });
+            action: bitNode===3&&progressionPending.size>0?"skills":eligibility.action, pendingUnique: progressionPending.size });
         if (xpHold.deadline !== state.daedalusXpHoldDeadline) {
             state.daedalusXpHoldDeadline = xpHold.deadline;
             writeInstallState(ns, state);
@@ -1767,6 +2029,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     // same cycle with a real queued batch, after the existing victory/XP checks above.
     const intent = readResetIntent(ns, resetInfo);
     const intentMinimum = intent?.minimumNeuroFlux || 0;
+<<<<<<< HEAD
     const backoff = intent ? Math.min(900000, 120000 * 2 ** Math.min(3, Math.max(0, intent.attempts - 1))) : 0;
     if (intent && !intentMinimum && numAugsAwaitingInstall === 0)
         ns.rm("reset-intent.txt");
@@ -1782,6 +2045,19 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         const queuedStatus = buildAugmentationStatus();
         benchmarkPurchase(ns, "reset_resume", { attempts: intent.attempts, queued: numAugsAwaitingInstall });
         return { status: await launchAscendForManagedInstall(ns, queuedStatus, getPendingAugmentationSummary(queuedStatus), resetInfo, intentMinimum), installing: true };
+=======
+    const backoff = intent ? Math.min(900000,120000*2**Math.min(3,Math.max(0,intent.attempts-1))) : 0;
+    if(intent && !intentMinimum && numAugsAwaitingInstall===0)ns.rm("reset-intent.txt");
+    if(intent && numAugsAwaitingInstall>0 && status.awaiting_install_count_nf>=intentMinimum && bitNode!==8 && !inFirstBn9Aug){
+        const active=await getNsDataThroughFile(ns,'ns.ps("home").some(p=>p.filename.split("/").pop()==="ascend.js")','/Temp/reset-intent-ascend-active.txt');
+        if(active||Date.now()-intent.requestedAt<backoff)return {status:"Committed reset: waiting for ascend handoff/retry cooldown."};
+        const delay=await shouldDelayAutomatedInstall(ns,resetInfo,status,0,0,true);
+        if(delay)return {status:"Committed reset postponed: "+delay};
+        purchaseableAugs=[];purchaseFactionRepCosts=[];
+        const queuedStatus=buildAugmentationStatus();
+        benchmarkPurchase(ns,"reset_resume",{attempts:intent.attempts,queued:numAugsAwaitingInstall});
+        return {status:await launchAscendForManagedInstall(ns,queuedStatus,getPendingAugmentationSummary(queuedStatus),resetInfo,intentMinimum),installing:true};
+>>>>>>> origin/main
     }
     // Keep specialist routes, gang batching, explicit priority installs and established economies unchanged.
     const earlyInput = {
@@ -1814,6 +2090,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         progressionPending.size >= 4;
     const forcedInstallMin = countCrossing || (earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null);
     const progressionForceDue = forcedInstallMin !== null;
+<<<<<<< HEAD
     const adaptive = evaluateCurrentReset(ns, resetInfo, status);
     if (adaptive.eligible)
         benchmarkPurchase(ns, "adaptive_reset_evaluation", { ...adaptive });
@@ -1828,16 +2105,26 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                     getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary) ||
                     (adaptive.install ? "[ADAPTIVE RESET] " + adaptive.reason : null);
     if (earlyInstallReason && (!shouldReset || progressionForceDue)) {
+=======
+    const adaptive=await evaluateCurrentReset(ns,resetInfo,status,factionWorkIdleStatus);
+    if(adaptive.eligible)benchmarkPurchase(ns,"adaptive_reset_evaluation",adaptive);
+    let earlyInstallReason = countCrossing ? "[DAEDALUS ELIGIBILITY] Batch closes the installed count gate (" +
+        new Set(status.installed_augs).size + "/" + requiredCount + "); installing without normal batch delay."
+        : earlyCycle.decision === "install"
+        ? "[EARLY CYCLE] " + progressionPending.size + " unique augmentations ready; timed minimum " +
+            forcedInstallMin + " after " + formatDuration(earlyInput.ageMs) + "."
+        : legacyForceDue
+            ? "[PROGRESSION] Timed reset safeguard: " + progressionPending.size + " unique augmentations ready."
+            : getLongFactionRepGrindEarlyInstallReason(ns, status, summary) ||
+                getImpracticalRepBlockedEarlyInstallReason(ns, resetInfo, summary) ||
+                (adaptive.install ? "[ADAPTIVE RESET] "+adaptive.reason : null);
+    if (earlyInstallReason && (!shouldReset || progressionForceDue || adaptive.install)) {
+>>>>>>> origin/main
         shouldReset = true;
         installCountdown = 0;
         resetStatus = `${earlyInstallReason}\n${resetStatus}`;
     }
-    if (!shouldReset && !adaptive.eligible && factionWorkIdleStatus && summary.pendingAugCount > 0) {
-        shouldReset = true;
-        installCountdown = 0;
-        resetStatus = `Faction work made no progress recently (${factionWorkIdleStatus.reason}), so installing the currently available batch instead of waiting for ` +
-            `${augsNeeded} new augs.\n${resetStatus}`;
-    }
+    // Idle or interrupted faction work alone is not a reason to reset.
     if (bn3FirstInstall) {
         resetStatus = (bn3FirstInstallNfFallback ?
             `BN3 first-install mode: no non-NeuroFlux augmentation is ready; installing maximum affordable NeuroFlux Governor levels instead.` :
@@ -1886,14 +2173,46 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         shouldReset = false;
         state.installCountdown = 0;
     }
+<<<<<<< HEAD
+=======
+
+    // Post-count BN3: override ordinary count shortcuts with a value/recovery gate.
+    const lateBn3=bn3VictoryPreparation(bitNode,new Set(status.installed_augs).size,requiredCount)&&!installTargetReady&&!countCrossing&&progressionOrdinary&&!['cashroot-only','soa-only'].includes(options['purchase-mode']);
+    if(lateBn3){
+        const names=[...progressionPending];
+        const gain=names.reduce((g,name)=>g*bn3ProgressionGain(augmentationData[name]?.stats),1);
+        let snap=null;try{snap=JSON.parse(ns.read(infrastructureSnapshotFile)||"null");}catch{}
+        const now=Date.now(),age=now-resetInfo.lastAugReset;
+        const fresh=snap?.nodeStart===resetInfo.lastNodeReset&&snap?.augStart===resetInfo.lastAugReset&&now-snap.ts>=0&&now-snap.ts<180000;
+        const product=k=>names.reduce((n,name)=>n*(augmentationData[name]?.stats?.[k]||1),1);
+        // Derive effective multiplier from the live stat and XP as a cross-check:
+        // player.mults excludes the BitNode hacking penalty.
+        const effectiveMult=playerData.mults.hacking*bitNodeMults.HackingLevelMultiplier;
+        const averageXpRate=age>0?playerData.exp.hacking/(age/1000):0;
+        const xpRate=fresh&&snap.xpRate>0?snap.xpRate:averageXpRate;
+        // Use a conservative realized cycle-income rate excluding casino and
+        // stock cash-flow (liquidation is not profit). Do not count principal twice.
+        const sources=ns.getMoneySources().sinceInstall;
+        const passive=["darknet","hacking","hacknet","corporation","infiltration","gang","work","codingcontract","sleeves"]
+            .reduce((n,k)=>n+Math.max(0,Number(sources[k])||0),0);
+        const moneyRate=age>0?passive/(age/1000)*.7:0;
+        const value=bn3ResetValue({ageMs:age,wealth:playerData.money+stockValue,cost:totalCost,hacking:playerData.skills.hacking,
+            queued:status.awaiting_install_count_ex_nf,xp:playerData.exp.hacking,mult:effectiveMult,xpRate,
+            levelGain:product("hacking"),expGain:product("hacking_exp"),moneyRate,
+            skillReady:eligibility.skillReady,joined:playerData.factions.includes("Daedalus")});
+        benchmarkPurchase(ns,'bn3_reset_value',{...value,gain,effectiveMult,names});
+        if(!value.allow){state.installCountdown=0;state.reservedPurchase=0;writeInstallState(ns,state);return {status:'[BN3 VICTORY] '+value.reason+'; hacking multiplier gain '+product("hacking").toFixed(3)+'x.'};}
+        shouldReset=true;earlyInstallReason='[BN3 VICTORY] '+value.reason;installCountdown=0;
+        resetStatus=earlyInstallReason+"; projected hacking multiplier "+product("hacking").toFixed(3)+"x.\n"+baseResetStatus;
+    }
+>>>>>>> origin/main
     // Repeatable-only installs have their own break-even decision.
     if (nfLeftoverOnly && !installTargetReady && summary.pendingAugCount === 0)
         shouldReset = false;
     if (!shouldReset && adaptive.eligible && summary.pendingAugCount === 0 && !getOptions()['neuroflux-disabled'] &&
         !getOptions()['omit-aug'].some(aug => aug.replaceAll("_", " ") === strNF) &&
         !installedAugmentations.includes(augTRP) && !daedalus?.joined && getReservedCash() <= 0) {
-        const targetEtas = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo)
-            .filter(target => !factionWorkIdleStatus || target.updated >= factionWorkIdleStatus.updated)
+        const targetEtas = getRecentConcreteFactionRepTargetBlockers(ns, resetInfo, factionWorkIdleStatus)
             .map(target => target.status === "active" && Number(target.etaMs) > 0 ? Number(target.etaMs) : 0);
         const nf = augmentationData[strNF];
         const plan = evaluateNeuroFluxReset({
@@ -1934,11 +2253,19 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                 ` (\`run faction-manager.js --purchase-mode no-neuroflux\` for details)`
         };
     }
+<<<<<<< HEAD
     if (adaptive.waitNear && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall) {
         state.reservedPurchase = Math.max(0, totalCost);
         state.installCountdown = 0;
         writeInstallState(ns, state);
         return { status: "[ADAPTIVE RESET] " + adaptive.reason };
+=======
+    if(adaptive.waitNear && !earlyInstallReason && !installTargetReady && !countCrossing && !progressionForceDue && !bn8FrequentInstall){
+        state.reservedPurchase=Math.max(0,totalCost);
+        state.installCountdown=0;
+        writeInstallState(ns,state);
+        return {status:"[ADAPTIVE RESET] "+adaptive.reason};
+>>>>>>> origin/main
     }
     if (!shouldReset) {
         state.reservedPurchase = 0;
@@ -1972,8 +2299,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         writeInstallState(ns, state);
         return { status: delayReason };
     }
+<<<<<<< HEAD
     const deferredTopUps = usesDaedalusVictoryPriority(bitNode) && !["cashroot-only", "soa-only"].includes(getOptions()['purchase-mode'] ?? "");
     const addedConcrete = deferredTopUps ? 0 : appendAffordableConcreteAugsForInstallBatch(ns);
+=======
+
+    const deferredTopUps=(adaptive.install||usesDaedalusVictoryPriority(bitNode))&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    const addedConcrete = deferredTopUps?0:appendAffordableConcreteAugsForInstallBatch(ns);
+>>>>>>> origin/main
     const addedNf = bn3FirstInstallNfFallback ? appendAffordableNeuroFluxForInstallBatch(ns) : 0;
     if (addedConcrete > 0 || addedNf > 0) {
         const refreshedStatus = buildAugmentationStatus();
@@ -2020,14 +2353,14 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         state.reservedPurchase = finalTotalCost;
         writeInstallState(ns, state);
     }
-    if (!progressionForceDue && state.installCountdown > Date.now()) {
+    if (!progressionForceDue && !adaptive.install && state.installCountdown > Date.now()) {
         resetStatus += `\n  Waiting for ${formatDuration(installCountdown)} (--install-countdown) ` +
             `to elapse before we install, in case we're close to being able to purchase more augmentations...`;
         ns.toast(`Heads up: faction-manager plans to reset in ${formatDuration(state.installCountdown - Date.now())}`, 'info');
         writeInstallState(ns, state);
         return { status: resetStatus, install_countdown: state.installCountdown };
     }
-    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0);
+    const companyHoldReason = await getCompanyResetHoldReason(ns, state, resetInfo, status, summary, installTargetReady || countCrossing > 0 || (lateBn3 && shouldReset));
     if (companyHoldReason) {
         // Keep the selected augmentation budget reserved, but keep all normal progression running.
         state.reservedPurchase = finalTotalCost;
@@ -2426,9 +2759,26 @@ function getBudgetProtectedPriorityAugs(augs) {
 }
 function getBudgetDropCandidate(augs) {
     const neuroFlux = augs.filter(a => a.name == strNF).slice().sort((a, b) => b.price - a.price)[0];
+<<<<<<< HEAD
     if (neuroFlux)
         return getAugmentationBudgetDropCandidate(augs, [], strNF);
     return getAugmentationBudgetDropCandidate(augs, getBudgetProtectedPriorityAugs(augs), strNF);
+=======
+    if (neuroFlux) return neuroFlux;
+    const protectedPriorityAugs = getBudgetProtectedPriorityAugs(augs);
+    const unprotected = augs.filter(a => !protectedPriorityAugs.includes(a.name));
+    const plannedPrereqs = new Set(augs.flatMap(aug => aug.prereqs || []));
+    const unprotectedLeafAugs = unprotected.filter(aug => !plannedPrereqs.has(aug.name));
+    const dropCandidates = unprotectedLeafAugs.length > 0 ? unprotectedLeafAugs : unprotected;
+    if (dropCandidates.length > 0){
+        const late=bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement);
+        const value=a=>Math.log(bn3ProgressionGain(a.stats))/Math.max(1,a.price);
+        return dropCandidates.slice().sort((a,b)=>(late?value(a)-value(b):0)||
+            (a.reputation-b.reputation)||(a.price-b.price)||b.name.localeCompare(a.name))[0];
+    }
+    const prioritizedInOrder = protectedPriorityAugs.filter(name => augs.some(a => a.name == name));
+    return prioritizedInOrder.length == 0 ? null : augs.find(a => a.name == prioritizedInOrder[prioritizedInOrder.length - 1]);
+>>>>>>> origin/main
 }
 /** @param {NS} ns
  * @param {string[]} ignoredAugs a list of augmentation names to ignore
@@ -2556,8 +2906,16 @@ async function manageFilteredSubset(ns, outputRows, subsetName, subset, printLis
 async function managePurchaseableAugs(ns, outputRows, accessibleAugs) {
     // Refresh player data to get an accurate read of current money
     playerData = await getPlayerInfo(ns);
+<<<<<<< HEAD
     const budget = Math.max(0, getPlayerData().money + stockValue - getReservedCash());
     if (shouldOnlyBuyTrpInBn8() || (getOptions()['manage-installs'] && shouldPrioritizeDaedalus(bitNode, getPlayerData().factions, ownedAugmentations.includes(augTRP)))) {
+=======
+    let budget = Math.max(0, playerData.money + stockValue - getReservedCash());
+    if(options['manage-installs']&&bn3VictoryPreparation(bitNode,new Set(installedAugmentations).size,bitNodeMults.DaedalusAugsRequirement)&&
+        !playerData.factions.includes("Daedalus")&&!['cashroot-only','soa-only','any'].includes(options['purchase-mode']))
+        budget=Math.min(budget,bn3AugmentationBudget(playerData.money+stockValue));
+    if (shouldOnlyBuyTrpInBn8() || (options['manage-installs'] && shouldPrioritizeDaedalus(bitNode, playerData.factions, ownedAugmentations.includes(augTRP)))) {
+>>>>>>> origin/main
         const trp = augmentationData[augTRP];
         accessibleAugs = accessibleAugs.filter(aug => aug.name == augTRP);
         if (accessibleAugs.length == 0 && trp?.getFromJoined() != null && trp.canAfford())
@@ -2762,7 +3120,11 @@ async function purchaseDesiredAugs(ns, ignoreFactionProgressBlocker = false) {
         stockValue = 0;
         settled = true;
     }
+<<<<<<< HEAD
     const victoryOnly = getOptions()['manage-installs'] && usesDaedalusVictoryPriority(bitNode) &&
+=======
+    const victoryOnly = options['manage-installs'] && usesRedPillPriority(bitNode) &&
+>>>>>>> origin/main
         !installedAugmentations.includes(augTRP) &&
         purchaseableAugs.length === 1 && purchaseableAugs[0]?.name === augTRP;
     if (deferTopUps) {
@@ -3128,6 +3490,7 @@ function readResetIntent(ns, reset) {
 function adaptiveResetDecision(input) {
     return adaptiveResetDecisionPolicy(input);
 }
+<<<<<<< HEAD
 function evaluateCurrentReset(ns, reset, status) {
     const eligible = ![3, 6, 7, 8, 9].includes(bitNode) && !getOptions()['disable-early-cycle-policy'] &&
         !getOptions()['reserving-money-for-daedalus'] && !["cashroot-only", "soa-only"].includes(getOptions()['purchase-mode'] ?? "");
@@ -3146,4 +3509,114 @@ function evaluateCurrentReset(ns, reset, status) {
     return adaptiveResetDecision({ ageMs: Date.now() - reset.lastAugReset,
         queued: status.awaiting_install_augs.filter(n => names.includes(n)).length,
         ready: names.length, gain: Math.exp(logGain), nextEtaMs, eligible });
+=======
+async function evaluateCurrentReset(ns,reset,status,idleStatus){
+    const eligible=![6,7,8].includes(bitNode)&&!(bitNode===9&&Math.abs(reset.lastNodeReset-reset.lastAugReset)<1000)&&!options['disable-early-cycle-policy']&&
+        !options['reserving-money-for-daedalus']&&!options['bn10-sleeves-incomplete']&&
+        !installedAugmentations.includes(augTRP)&&!["cashroot-only","soa-only"].includes(options['purchase-mode']);
+    const names=[...new Set([...status.awaiting_install_augs,...status.affordable_augs])].filter(n=>n!==strNF&&!n.startsWith("SoA - "));
+    const weights={hacking:.20,hacking_exp:.18,hacking_money:.12,hacking_speed:.10,hacking_grow:.05,
+        hacking_chance:.03,faction_rep:.15,company_rep:.12,charisma:.02,charisma_exp:.01,
+        strength:.005,defense:.005,dexterity:.005,agility:.005};
+    let logGain=0;
+    for(const name of names)for(const [key,w] of Object.entries(weights)){
+        const v=augmentationData[name]?.stats?.[key]??1;
+        if(Number.isFinite(v)&&v>0)logGain+=w*Math.log(v);
+    }
+    const gain=Math.exp(logGain),now=Date.now(),ageMs=now-reset.lastAugReset;
+    const input={eligible,ageMs,ready:names.length,gain,queued:status.awaiting_install_augs.filter(n=>names.includes(n)).length};
+    if(!eligible)return evaluateEconomicReset(input);
+    const file="/Temp/economic-reset-observation.txt";
+    let prior=null;try{prior=JSON.parse(ns.read(file)||"null");}catch{}
+    const factions=Object.values(factionData).filter(f=>f.joined);
+    const observation=observeEconomicCycle(prior,{nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,
+        now,wealth:Math.max(0,playerData.money+stockValue),joined:factions.map(f=>f.name)});
+    const companies=Object.entries(corporateFactions).filter(([c,f])=>factionData[f]?.joined);
+    if(companies.length&&(!Number.isFinite(observation.companySampleAt)||now-observation.companySampleAt>=60000||
+        companies.some(([c])=>!observation.companies?.[c]))){
+        try{
+            observation.companies=await getNsDataThroughFile(ns,
+                'Object.fromEntries(ns.args.map(c=>[c,{rep:ns.singularity.getCompanyRep(c),favor:ns.singularity.getCompanyFavor(c)}]))',
+                '/Temp/economic-reset-company-input.txt',companies.map(([c])=>c),false,1,50,true);
+            observation.companySampleAt=now;
+        }catch{}
+    }
+    try{ns.write(file,JSON.stringify(observation),"w");}catch{}
+    const rate=Number.isFinite(observation.rate)&&now-observation.rateAt<=300000?observation.rate:null;
+    if(!names.length)return {...evaluateEconomicReset(input),netMoneyRate:rate};
+    const planned=new Set(purchaseableAugs.map(a=>a.name)),available=new Set([...ownedAugmentations,...planned]);
+    const remaining=Object.values(augmentationData).filter(a=>a.name!==strNF&&!a.name.startsWith("SoA - ")&&
+        !a.owned&&!planned.has(a.name)&&isPurchaseTargetAug(a)&&a.prereqs.every(p=>available.has(p)));
+    const remainingFor=f=>remaining.filter(a=>f.augmentations.includes(a.name));
+    const companyMilestone=companies.map(([company,faction])=>{
+        const c=observation.companies?.[company],f=factionData[faction];
+        const after=favorAfterInstall(c?.favor,c?.rep);
+        const usable=f.augmentations.some(n=>names.includes(n)||remaining.some(a=>a.name===n));
+        return after!==null&&usable&&after-c.favor>=20?{company,faction,rep:c.rep,favor:c.favor,after,
+            observedJoinedAt:observation.joinedAt[faction]}:null;
+    }).filter(Boolean).sort((a,b)=>(b.after-b.favor)-(a.after-a.favor))[0]??null;
+    const threshold=getFavorToDonate();
+    const favorMilestone=factions.map(f=>{
+        const after=favorAfterInstall(f.favor,f.reputation);
+        const useful=remainingFor(f).some(a=>a.reputation>f.reputation&&shouldAllowDonationForAug(a));
+        return useful&&![gangFaction,...factionsWithoutDonation].includes(f.name)&&after!==null&&
+            f.favor<threshold&&after>=threshold?{faction:f.name,rep:f.reputation,favor:f.favor,after,threshold}:null;
+    }).filter(Boolean)[0]??null;
+    const targets=getRecentFactionRepTargets(ns,reset,120000).filter(t=>t.status==="active"&&
+        !isFactionRepTargetSuperseded(t,idleStatus)&&Number(t.remainingRep)>0&&Number(t.etaMs)>0);
+    const repRates=new Map(targets.map(t=>[t.factionName,1000*Number(t.remainingRep)/Number(t.etaMs)]));
+    const budget=getCashStocksAugBudget(),batchCost=status.total_rep_cost+status.total_aug_cost;
+    const queued=status.awaiting_install_augs.filter(n=>!n.startsWith("SoA - ")).length;
+    const candidates=[];
+    for(const aug of remaining){
+        const providers=aug.joinedFactionsWithAug();
+        if(!providers.length)continue;
+        let best=null;
+        for(const f of providers){
+            const repRate=repRates.get(f.name),gap=Math.max(0,aug.reputation-f.reputation);
+            const donationNow=shouldAllowDonationForAug(aug)&&canDonateToFaction(f);
+            const repEtaMs=gap===0||donationNow?0:repRate>0?1000*gap/repRate:null;
+            if(repEtaMs===null)continue;
+            const sorted=normalizePurchaseOrderPrereqs(ns,[...purchaseableAugs,aug],"economic marginal candidate");
+            if(!sorted.includes(aug)||sorted.length!==purchaseableAugs.length+1)continue;
+            const [,repCost,augCost]=computeCosts(sorted);
+            // computeCosts chooses the real best joined supplier. Do not claim an
+            // instant donation when the chosen provider is not donation eligible.
+            const totalCost=repCost+augCost;
+            const after=favorAfterInstall(f.favor,f.reputation);
+            const favorBoost=after===null?1:(1+after/100)/(1+f.favor/100);
+            const rejoinMs=Number.isFinite(observation.joinedAt[f.name])?
+                Math.max(120000,observation.joinedAt[f.name]-reset.lastAugReset):null;
+            const resetRepEta=repRate>0?1000*aug.reputation/(repRate*Math.max(1,gain)*favorBoost):null;
+            const row=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate,repEtaMs,
+                queueMultiplier:augCountMult,queued,postResetRepEtaMs:resetRepEta,rejoinMs,gain});
+            if(!best||(row.waitMs!==null&&(best.waitMs===null||row.waitMs<best.waitMs)))best=row;
+            if(after!==null&&after>=threshold&&shouldAllowDonationForAug(aug)&&
+                ![gangFaction,...factionsWithoutDonation].includes(f.name)){
+                const d=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate,repEtaMs,
+                    queueMultiplier:augCountMult,queued,postResetRepEtaMs:0,rejoinMs,gain,
+                    postResetDonation:getCostOfReputation(aug.reputation)});
+                if(best&&d.afterResetMs!==null&&(best.afterResetMs===null||d.afterResetMs<best.afterResetMs))
+                    best={...best,afterResetMs:d.afterResetMs,postResetMethod:"donation"};
+            }
+        }
+        if(best)candidates.push(best);
+    }
+    const nextActiveEtaMs=targets.length?Math.min(...targets.map(t=>Number(t.etaMs))):null;
+    let plan=evaluateEconomicReset({...input,candidates,companyMilestone,favorMilestone,nextActiveEtaMs});
+    // One fixed grace per augmentation cycle, not a rolling five-minute delay
+    // whenever a different target becomes close.
+    if(plan.waitNear){
+        observation.nearGraceDeadline??=now+300000;
+        try{ns.write(file,JSON.stringify(observation),"w");}catch{}
+        if(now>=observation.nearGraceDeadline)
+            plan=evaluateEconomicReset({...input,candidates,companyMilestone,favorMilestone,nextActiveEtaMs,allowNearWait:false});
+    }
+    // Keep the prior conservative adaptive fallback for non-economic cases, but
+    // never let it veto an explicit economic decision.
+    const fallback=adaptiveResetDecision({...input,nextEtaMs:nextActiveEtaMs});
+    return {...plan,install:plan.install||(!plan.waitNear&&fallback.install),
+        reason:!plan.install&&!plan.waitNear&&fallback.install?fallback.reason:plan.reason,
+        netMoneyRate:rate,batchCost,budget,candidatesEvaluated:candidates.length,nextActiveEtaMs};
+>>>>>>> origin/main
 }

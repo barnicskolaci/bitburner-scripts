@@ -1,6 +1,6 @@
 import type { NS } from '@ns';
 import { devConsole, formatMoney, getFilePath } from './helpers.js'
-import { readDemand, recordDemand, chooseRewardLocation } from './infiltration-reward-policy.js';
+import { readDemand, recordDemand, chooseRewardLocation, inspectionPauseRemaining } from './infiltration-reward-policy.js';
 import { infiltrationCombatFloor } from './progression-investment-policy.js';
 const observed: Record<string, number | undefined> = {};
 
@@ -63,6 +63,7 @@ export async function main(ns: NS): Promise<boolean | undefined> {
 }
 
 async function runMoneyInfiltrationOnce(ns: NS, options: MoneyInfiltrationOptions): Promise<boolean> {
+    if (inspectionPauseRemaining() > 0) { await ns.sleep(Math.min(5000, inspectionPauseRemaining())); return finish(ns, options, { success: false, reason: 'manual-inspection-pause' }); }
     if (ns.ps('home').some(process => process.filename == getFilePath('infiltration-runner.js') || process.filename == 'infiltration-runner.js'))
         return finish(ns, options, { success: false, reason: 'runner-already-active' });
 

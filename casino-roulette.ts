@@ -662,8 +662,9 @@ async function killAllOtherScripts(ns: NS, removeRemoteFiles: boolean): Promise<
   log(ns, `INFO: Killed other scripts running on home...`, true);
 
   const serversExceptHome = scanAllServers(ns).filter(s => s != "home");
+  // Reuse kill/ps instead of adding killall's RAM cost.
   for (const host of serversExceptHome)
-    ns.killall(host);
+    for (const script of ns.ps(host)) ns.kill(script.pid);
   log(ns, 'INFO: Killed all scripts running on other hosts...', true);
 
   if (removeRemoteFiles)

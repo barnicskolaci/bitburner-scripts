@@ -128,11 +128,14 @@ export async function main(ns: NS): Promise<unknown> {
 
         const nextRam = currentRam * 2;
         let roi=null;
-        if (options['roi-gate']) {
+        if (options['roi-gate']||cashFraction>0) {
             if(currentRam>=8192)ns.rm("/Temp/home-ram-priority.txt");
-            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam});
+            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction,homeRamTarget:options['priority-target']});
             record("infrastructure_roi_evaluation", {kind:"home",currentRam,nextRam,cost,...roi});
-            if (!roi.allow) return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
+            if (!roi.allow && (options['roi-gate']||roi.reason==='sleeve-purchase-fundable')) {
+                explain(roi,cost,currentRam);
+                return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
+            }
         }
         record("home_ram_evaluation", {
             currentRam, nextRam, cost, spendable,
@@ -172,7 +175,7 @@ export async function main(ns: NS): Promise<unknown> {
             log(ns, `WARNING: Expected to upgrade ${upgradeDesc}, but new home ram is ${newMaxRam}`, true, 'warning');
         // Only loop again if we successfully upgraded home ram, to see if we can upgrade further
         spendable -= cost;
-        if (options['roi-gate'] && currentRam >= 8192) return; // Observe one expansion at a time.
+        if (options['roi-gate'] && !["cash-fraction-purchase","home-bootstrap"].includes(roi?.reason)) return; // Observe one expansion at a time at every RAM tier.
         await ns.sleep(100); // On the off-chance we have an infinite loop bug, this makes us killable.
-    } while (spendable > 0)
+    } while (spendable > 0 || cashFraction>0)
 }

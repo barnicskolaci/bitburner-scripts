@@ -15,10 +15,11 @@ function makeNs(options = {}, state = {}) {
         getServerMaxRam: host => state.maxRam?.[host] ?? 20,
         getServerUsedRam: host => state.usedRam?.[host] ?? 0,
         scan: host => host === 'home' ? ['n00dles'] : ['home'],
-        fileExists: () => false,
+        fileExists: file => ['corporation.js', 'helpers.js', 'corporation-options.js', 'victory-policy.js'].includes(file),
+        hasRootAccess: () => true,
         read: file => files.get(file) ?? '',
         write: (file, data) => { files.set(file, data); },
-        scp: async (file, destination, source) => events.push(['scp', file, destination, source]),
+        scp: async (file, destination, source) => { events.push(['scp', file, destination, source]); return true; },
         ps: () => [],
         sleep: async ms => events.push(['sleep', ms]),
         exec: (file, host, options, ...args) => {
@@ -72,4 +73,18 @@ function makeNs(options = {}, state = {}) {
     assert.ok(!events.some(event => event[0] === 'openTail'));
 }
 
-console.log('3 corporation launcher capacity, funding, and launch checks passed');
+{
+    const { ns, events } = makeNs();
+    ns.fileExists = file => file !== 'victory-policy.js';
+    await main(ns);
+    assert.ok(events.some(event => event[0] === 'tprint' && event[1].includes('victory-policy.js')));
+    assert.ok(!events.some(event => event[0] === 'exec'));
+}
+{
+    const { ns, events } = makeNs();
+    ns.ps = () => [{ filename: 'corporation.js', pid: 9 }];
+    await main(ns);
+    assert.ok(events.some(event => event[0] === 'print' && event[1].includes('already running')));
+    assert.ok(!events.some(event => event[0] === 'exec'));
+}
+console.log('5 corporation launcher capacity, funding, launch, dependency, and duplicate checks passed');

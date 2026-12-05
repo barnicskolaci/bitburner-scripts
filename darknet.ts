@@ -95,7 +95,7 @@ export async function main(ns: NS): Promise<void> {
         try{
             if(launch.pid>0){
                 // Pull as well as relying on the worker's push. Reject stale or previous-worker status.
-                transfer=await ns.scp(darknetStockStatusFile,"home",darkweb);
+                try{transfer=await ns.scp(darknetStockStatusFile,"home",launch.host??darkweb);}catch(e){transfer="push-only: "+formatError(e);}
                 worker=freshPromotionStatus(ns.read(darknetStockStatusFile),launch.pid,Date.now(),
                     Math.max(180000,3*Number(options["stock-promotion-interval"]||60000)));
             }
@@ -111,6 +111,7 @@ export async function main(ns: NS): Promise<void> {
 
     while (true) {
         try {
+            await collectKarma(ns);
             if (!ns.dnet.isDarknetServer(darkweb)) {
                 terminalLog(ns, options, "INFO: Darknet is not unlocked yet. Buy DarkscapeNavigator.exe and rerun.");
                 return;
@@ -124,7 +125,9 @@ export async function main(ns: NS): Promise<void> {
                 continue;
             }
 
-            await ns.scp(worker, darkweb, "home");
+            const rootCrawler=findRunningProcess(ns,darkweb,worker);
+            if(rootCrawler&&workerGeneration(rootCrawler)>generation){await ns.sleep(interval);continue;}
+            if(!await ns.scp(worker, darkweb, "home"))throw Error("Could not copy crawler to darkweb");
             if (phishingWorker && ns.fileExists(phishingWorker, "home")) await ns.scp(phishingWorker, darkweb, "home");
             if (!options["disable-migration"] && ns.fileExists(migrationWorker, "home")) await ns.scp(migrationWorker, darkweb, "home");
             let stockCopy=null;
@@ -137,19 +140,35 @@ export async function main(ns: NS): Promise<void> {
             const workerArgs = [
                 "--origin", "home",
                 "--dedicated-phishing",
+                "--karma-v1",
+                "--promotion-relay-v1", REFRESH_GENERATION,generation,
             ];
             if(!options["legacy-resource-allocation"])workerArgs.push("--resource-v1");
             if (options["verbose-terminal"]) workerArgs.push("--verbose-terminal");
+            // Stop old-generation workers only after copying the updated root files.
+
+            if(rootCrawler&&workerGeneration(rootCrawler)<generation){
+                const names=new Set([worker,phishingWorker,migrationWorker,stockWorker,stormWorker,stasis,"share-home-worker.js"]);
+                for(const p of ns.ps(darkweb))if(names.has(p.filename.split("/").pop()))ns.kill(p.pid);
+            }
             // Launch stock helper before the crawler/phishing can occupy the available RAM.
             const crawlerReserve=findRunningProcess(ns,darkweb,worker)?0:ns.getScriptRam(worker,darkweb);
-            const stockLaunch=await launchStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
+            const stockLaunch=await launchReachableStockHelper(ns,options,darkweb,stockWorker,stockCopy,loggedHelperStatus,crawlerReserve);
+            const relayFile="/Temp/darknet-promotion-relay.txt";
+            const reset=ns.getResetInfo();
+            ns.write(relayFile,JSON.stringify({ts:Date.now(),nodeStart:reset.lastNodeReset,augStart:reset.lastAugReset,
+                enabled:stockLaunch.reason==="no-reachable-promotion-capacity",script:stockWorker,generation,
+                explicit:String(options["promote-stock"]||""),interval:Math.max(1000,Number(options["stock-promotion-interval"])||60000)}),"w");
+            await ns.scp(relayFile,darkweb,"home");
             await reportPromotion(stockLaunch);
             const runningWorker = findRunningProcess(ns, darkweb, worker);
             if (runningWorker && phishingWorker && ns.fileExists(phishingWorker, darkweb) &&
                 (!runningWorker.args.includes("--dedicated-phishing") ||
+                    !runningWorker.args.includes("--karma-v1") ||
+                    !runningWorker.args.includes("--promotion-relay-v1") ||
                     (!options["legacy-resource-allocation"] && !runningWorker.args.includes("--resource-v1")))) {
                 ns.kill(runningWorker.pid);
-                terminalLog(ns, options, `INFO: Restarting ${worker} on ${darkweb} to enable dedicated phishing.`);
+                terminalLog(ns, options, `INFO: Restarting ${worker} on ${darkweb} to enable current Darknet karma/resource policy.`);
                 await ns.sleep(100);
             } else if (runningWorker) {
                 if (!loggedWorkerAlreadyRunning)

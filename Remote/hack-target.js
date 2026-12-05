@@ -10,7 +10,10 @@ export async function main(ns) {
     const loopingMode = Boolean(ns.args[6] ?? false);
     const suppressMisfireToasts = silentMisfires || description == "FarmXP";
     // We may need to sleep before we start the operation to align ourselves properly with other batch cycle (HGW) operations
-    let sleepDuration = start_time - Date.now();
+    // Hybrid batches use an absolute completion deadline. Account for skill
+    // changes between planning and execution, rather than reusing stale duration.
+    let sleepDuration = description.startsWith("Batch hybrid-") ?
+        start_time + duration - Date.now() - ns.getHackTime(target) : start_time - Date.now();
     if (sleepDuration < 0) {
         if (!suppressMisfireToasts)
             ns.toast(`Misfire: Hack started ${-sleepDuration} ms too late. ${JSON.stringify(ns.args)}`, 'warning');

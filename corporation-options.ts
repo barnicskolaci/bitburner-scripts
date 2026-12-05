@@ -3,6 +3,7 @@ type CorporationOption = [name: string, defaultValue: CorporationOptionDefault];
 
 export const argsSchema: CorporationOption[] = [
     ['corporation-name', 'Forge'], // Corporation name, if we have to create a new one.
+    ['legacy-growth', false], // Opt out of the focused BN3 Agriculture/Chemical/Tobacco route.
     ['no-expansion', false], // If this flag is set, do not expand to new industries. Just work on what we have.
     ['reserve-amount', 1e9], // Don't spend the corporation's last $billion if we can help it.
     ['verbose', false], // Print extra log messages.

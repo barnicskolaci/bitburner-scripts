@@ -1,0 +1,30 @@
+diff a/infiltration-runner.ts b/infiltration-runner.ts	(rejected hunks)
+@@ -1,5 +1,5 @@
+ import { returnToTerminal, dismissSafeNotification } from './ui-idle.js';
+-import { parseRewardQuote } from './infiltration-reward-policy.js';
++import { parseRewardQuote, inspectionPauseRemaining, pauseForInspection, isManualInfiltrationCancel } from './infiltration-reward-policy.js';
+ 
+ const argsSchema = [
+     ['company', ''],
+@@ -75,7 +75,12 @@ export async function main(ns) {
+     ns.disableLog('sleep');
+     ns.write(options['result-file'], JSON.stringify({ success: false, reason: 'started' }), 'w');
+     let finalResult;
++    const doc=getDocument();
++    const manualCancel=event=>{if(isManualInfiltrationCancel(event))pauseForInspection();};
++    doc.addEventListener('click',manualCancel,true);
++    ns.atExit(()=>doc.removeEventListener('click',manualCancel,true));
+     try {
++        if(inspectionPauseRemaining()>0)finalResult={success:false,reason:'manual-inspection-pause'};
+         if (!options.city || !options.company || (!options.cash && !options.faction))
+             finalResult = { success: false, reason: 'missing-args' };
+ 
+@@ -416,7 +428,7 @@ async function ensureInfiltrationAutomationStarted(ns, singleKey = false) {
+ }
+ 
+ async function ensureInfiltrationAutomationStopped(ns) {
+-    ns.run('infiltrate.js', 1, "--stop", "--quiet");
++    ns.run('infiltrate.js', 1, "--stop", "--quiet", "--internal-stop");
+     const start = Date.now();
+     while (Date.now() - start < 5000) {
+         if (!await isInfiltrationAutomationActive(ns))

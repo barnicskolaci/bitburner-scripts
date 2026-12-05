@@ -1,0 +1,438 @@
+diff a/daemon.ts b/daemon.ts	(rejected hunks)
+@@ -1,5 +1,7 @@
+ import { writeBenchmark } from './benchmark-policy.js';
+-import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget } from './infrastructure-policy.js';
++import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, remainingIncomeBudget, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan, readSleeveFunding } from './infrastructure-policy.js';
++import { automatedProfitReportFile } from './profit-analysis-policy.js';
++import { progressionHomeRamFloor } from './victory-policy.js';
+ // INFRASTRUCTURE-ECONOMY-V1
+ import {
+     formatMoney, formatRam, formatDuration,
+@@ -95,7 +103,7 @@ const argsSchema = [
+ ];
+ 
+ const hackForwardedOptionNames = new Set([
+-    'xp-only', 'money-focus', 'initial-study-time', 'initial-hack-xp-time', 'money-focus-max-loop-time',
++    'disable-hybrid-rolling', 'disable-hybrid-allocation', 'xp-only', 'money-focus', 'initial-study-time', 'initial-hack-xp-time', 'money-focus-max-loop-time',
+     'money-focus-cycle-window-multiplier', 'money-focus-min-batches', 'money-focus-initial-batches',
+     'money-focus-max-top-up-batches-per-target', 'money-focus-spare-xp-utilization', 'preserve-hacknet-servers', 'money-focus-cycle-timing-delay',
+     'reserved-ram', 'double-reserve-threshold',
+@@ -170,8 +177,11 @@ export async function main(ns) {
+     // be reset in the main method of this script (and if they aren't it's likely to manifest as a bug.)
+ 
+     let loopInterval = 1000; //ms
++    let nextPeriodicLaunchAt = 0;
++    let periodicCursor = 0;
+     // Allows some home ram to be reserved for ad-hoc terminal script running and when home is explicitly set as the "preferred server" for starting a helper
+     let homeReservedRam = 0; // (Set in command line args)
++    let lastHomeShareCheck = 0, lastHomeShareSignature = "";
+ 
+     let allHostNames = (/**@returns {string[]}*/() => [])(); // simple name array of servers that have been discovered
+     let _allServers = (/**@returns{Server[]}*/() => [])(); // Array of Server objects - our internal model of servers for hacking
+@@ -202,6 +212,8 @@ export async function main(ns) {
+     let playerInGang = false;
+     let corporationLaunchGateStatus = null;
+     let corporationLaunchGateStatusTime = 0;
++    let lastBn3CorpAdmission = 0, lastCorpSnapshot = 0, directCorpFailures = 0;
++    const corpLeaseFile = '/Temp/corporation-home-lease.txt';
+     let hacknetHashStatus = null;
+     let hacknetHashStatusTime = 0;
+ 
+@@ -319,6 +331,52 @@ export async function main(ns) {
+         return ram;
+     }
+ 
++    async function reconcileHomeFactionShare(ns) {
++        if(daemonHost!=="home"||Date.now()-lastHomeShareCheck<10000)return;
++        lastHomeShareCheck=Date.now();
++        const file=getFilePath("share-home-worker.js"), tag="--home-faction-lease";
++        const processes=ns.ps("home").filter(p=>p.filename===file);
++        const managed=processes.filter(p=>p.args.includes(tag));
++        const stopManaged=()=>{for(const p of managed)ns.kill(p.pid);};
++        const release=()=>{stopManaged();if(ns.fileExists(homeShareLeaseFile,"home"))ns.rm(homeShareLeaseFile,"home");};
++        let target=null;
++        try{target=JSON.parse(ns.read("/Temp/work-for-factions-rep-target.txt")||"null");}catch{}
++        const fraction=Number(options['home-faction-share-fraction']);
++        if(!(fraction>0)||options['money-focus']||isScriptDisabled(file)||!activeDirectRepTarget(target,Date.now())){
++            release();lastHomeShareSignature="";return;
++        }
++        // Check actual player focus, not just the worker's most recent requested activity.
++        let work=null;
++        try{work=await getCurrentWorkInfo(ns);}catch{}
++        if(work?.type!=="FACTION"||work.factionName!==target.factionName){
++            release();lastHomeShareSignature="";return;
++        }
++        const workerRam=ns.getScriptRam(file,"home"),homeRam=ns.getServerMaxRam("home");
++        const manualThreads=processes.filter(p=>!p.args.includes(tag)).reduce((n,p)=>n+p.threads,0);
++        let existingThreads=managed.reduce((n,p)=>n+p.threads,0);
++        const makePlan=()=>homeSharePlan({homeRam,workerRam,fraction,existingThreads,manualThreads,
++            freeRam:homeRam-ns.getServerUsedRam("home"),
++            helperReserve:homeReservedRam+(options['autopilot-mode']&&!options['disable-darknet']?darknetPendingHomeRam(ns):0)});
++        let plan=makePlan();
++        if(existingThreads>plan.targetThreads){stopManaged();existingThreads=0;plan=makePlan();}
++        if(plan.targetThreads===0){release();lastHomeShareSignature="";return;}
++        // Announce pending RAM before launching so the hack scheduler leaves it available.
++        const publish=()=>ns.write(homeShareLeaseFile,JSON.stringify({faction:target.factionName,
++            updated:Date.now(),targetThreads:plan.targetThreads,pendingRam:plan.pendingRam}),"w");
++        await publish();
++        if(plan.launchThreads>0){
++            const pid=ns.exec(file,"home",plan.launchThreads,tag,ns.pid,Date.now());
++            if(pid>0){existingThreads+=plan.launchThreads;plan=makePlan();await publish();}
++        }
++        const signature=JSON.stringify([target.factionName,plan.targetThreads,existingThreads,manualThreads,plan.pendingRam]);
++        if(signature!==lastHomeShareSignature){
++            lastHomeShareSignature=signature;
++            writeBenchmark(ns,{event:"home_faction_share",faction:target.factionName,homeRam,fraction,workerRam,
++                targetThreads:plan.targetThreads,managedThreads:existingThreads,manualThreads,pendingRam:plan.pendingRam,
++                sharingRam:(existingThreads+manualThreads)*workerRam},"daemon",benchmarkResetInfo);
++        }
++    }
++
+     function getManagedHackArgs(ns) {
+         let args = getHackArgs(ns.args);
+         const pending = options['autopilot-mode'] &&
+@@ -488,16 +629,35 @@ export async function main(ns) {
+         await establishMultipliers(ns); // figure out the various bitNode and player multipliers
+ 
+         // Helper to determine whether we meed a given home RAM requirement (To avoid wasting precious early-BN RAM, many scripts don't launch unless we have more than a certain amount)
+-        const reqRam = (ram) => homeServer.totalRam(/*ignoreReservedRam:*/true) >= ram;
++        // Helper registration happens before buildServerList initialises homeServer.
++        // Query installed home capacity directly; this check never depends on cached server objects.
++        const reqRam = (ram) => ns.getServerMaxRam("home") >= ram;
+         // Helper to decide whether we should launch one of the hacknet upgrade manager scripts.
+         const ordinaryHacknetRoiArgs=()=>options['money-focus']?[]:
+             ["--calibrated-roi","--max-upgrades-per-run",32,"--hash-servers",bitNodeN===9||9 in dictSourceFiles,
+                 "--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
++        const useIncomePurchasePolicy = () => !options['money-focus'] && bitNodeN!==8;
++        const cashFraction = () => Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0));
++        const hardCashReserve = () => reservedMoney(ns,false);
++        const hacknetIncomeCap = () => remainingIncomeBudget(
++            Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['hacknet-income-fraction']),getPlayerMoney(ns)*cashFraction()),
++            Math.max(0,-(moneySources?.sinceInstall?.hacknet_expenses||0)));
++        // BN3 uses a simple one-hour ROI rule, independent of gross income.
++        const hacknetPurchaseArgs = (horizon,legacyFraction) => bitNodeN===3 ?
++            ["--max-payoff-time","1h","--max-spend",Math.max(0,getPlayerMoney(ns)-hardCashReserve())*.005,
++                "--reserve",hardCashReserve(),"--hash-servers",9 in dictSourceFiles,
++                "--node-money-multiplier",bitNodeMults.HacknetNodeMoney] : useIncomePurchasePolicy() ?
++            ["--max-payoff-time",horizon,"--max-spend",hacknetIncomeCap(),"--income-cap",hacknetIncomeCap(),"--cash-fraction",0,
++                "--reserve",hardCashReserve(),...ordinaryHacknetRoiArgs()] :
++            ["--max-payoff-time",horizon,"--max-spend",getPlayerMoney(ns)*legacyFraction,"--reserve",hacknetReserve(ns),
++                "--cash-fraction",cashFraction(),"--cash-only",true,"--calibrated-roi","--max-upgrades-per-run",32,
++                "--hash-servers",bitNodeN===9||9 in dictSourceFiles,"--node-money-multiplier",bitNodeMults.HacknetNodeMoney];
+         const shouldUpgradeHacknet = () =>
+-            options['enable-hacknet-upgrade-manager'] && !options['money-focus'] &&
+-            bitNodeMults.HacknetNodeMoney > 0 && // Ensure hacknet is not disabled in this BN
++            options['enable-hacknet-upgrade-manager'] &&
++            (bitNodeMults.HacknetNodeMoney > 0 || cashFraction()>0) && // Cheap infrastructure also supports non-cash hash uses.
+             reqRam(Math.min(64, homeReservedRam + 6.1)) && // These scripts consume 6.1 GB and keep running a long time, so we want to ensure we have more than the home reservered RAM amount available if home reserved RAM is a small number
+-            getPlayerMoney(ns) > hacknetReserve(ns); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
++            (bitNodeN===3?getPlayerMoney(ns)>hardCashReserve():useIncomePurchasePolicy()?hacknetIncomeCap()>0&&(!!readSleeveFunding(ns)||getPlayerMoney(ns)>hardCashReserve()):
++                (cashFraction()>0?getPlayerMoney(ns)>hardCashReserve():getPlayerMoney(ns)>hacknetReserve(ns))); // Player money exceeds the hacknet reserve (which may intentionally allow a small late-game bootstrap budget)
+         if (options['enable-hacknet-upgrade-manager']) {
+             const fullReserve = reservedMoney(ns);
+             const effectiveReserve = hacknetReserve(ns);
+@@ -543,16 +703,15 @@ export async function main(ns) {
+         }
+ 
+         function shouldBypassCorporationHomeRamGate() {
+-            return options['money-focus'] && bitNodeN == 3;
++            return bitNodeN === 3; // Seed-funded corporation is a priority, regardless of home capacity.
+         }
+ 
+         async function shouldRunCorporationAutomation(ns) {
+             if (!options['casino-complete'] || options['disable-corporation']) return false;
+             if (!(bitNodeN == 3 || (dictSourceFiles[3] ?? 0) >= 3)) return false;
+             if (whichServerIsRunning(ns, 'corporation.js', false)[0] != null) return false;
+-            if (!shouldBypassCorporationHomeRamGate() && !reqRam(corporationMinHomeRam)) return false;
+             if (!hasFreeRamForScript(ns, getFilePath('corporation.js'), shouldBypassCorporationHomeRamGate())) return false;
+-            if (bitNodeN == 3) return true; // BN3 can seed-fund a corporation.
++            if (bitNodeN == 3) return !canAdmitBn3CorpOnHome(ns) || directCorpFailures>=2; // Retain diagnostic/remote fallback.
+             const status = await getCorporationLaunchGateStatus(ns);
+             if (!status) return true; // If the lightweight preflight fails, let run-corporation.js perform its own startup checks.
+             return status.hasCorporation || status.netWorth >= corporationSelfFundingCost;
+@@ -590,24 +749,16 @@ export async function main(ns) {
+             return Math.max(0, dictSourceFiles[4] || (options['singularity-confirmed'] ? 3 : 0));
+         }
+ 
+-        async function isPlayerInGang(ns) {
+-            if (playerInGang) return true;
+-            if (!(2 in dictSourceFiles)) return false;
+-            try {
+-                return playerInGang = await getNsDataThroughFile(ns, 'ns.gang.inGang()');
+-            } catch {
+-                return false;
+-            }
+-        }
+-
+         async function getAutopilotStockmasterArgs() {
+             if (options['force-stock-liquidate'])
+                 return ["--liquidate"];
+-            if (Number(options['bn10-sleeve-reserve']) > 0) {
++            const sleeveGoal=readSleeveFunding(ns);
++            if (sleeveGoal || Number(options['bn10-sleeve-reserve']) > 0) {
+                 try {
+                     const stockValue = await getStocksValue(ns);
+                     const cash = getPlayerMoney(ns);
+-                    if (cash < options['bn10-sleeve-reserve'] && cash + stockValue >= options['bn10-sleeve-reserve'])
++                    const target=sleeveGoal?.target??Number(options['bn10-sleeve-reserve']);
++                    if (cash < target && cash + stockValue >= target)
+                         return ["--liquidate"];
+                 } catch { }
+             }
+@@ -648,8 +801,10 @@ export async function main(ns) {
+         function getAutopilotWorkForFactionsArgs() {
+             const args = ["--fast-crimes-only"];
+             if (hasSingularityAccess()) args.push("--singularity-confirmed");
+-            if (!options['late-company-work']) args.push("--no-company-work");
+-            if (![3,6,7,8,10].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
++            if (!options['late-company-work'] || bitNodeN===3&&_cachedPlayerInfo?.factions?.includes("Daedalus")) args.push("--no-company-work");
++            if (![6,7,8].includes(bitNodeN) && !options["money-focus"]) args.push("--parallel-progression","--bounded-background-combat");
++            // BN10 retains its sleeve/Covenant strategy; pursue Syndicate before new company grinds.
++            if (bitNodeN === 10 && !options["money-focus"]) args.push("--first", "The_Syndicate");
+             if (!options['late-netburners'] && !_cachedPlayerInfo?.factions?.includes("Netburners")) args.push("--skip", "Netburners");
+             if (options['cashroot-priority'] || options['bn3-first-install']) args.push("--first", "Sector-12");
+             if (options['disable-bladeburner']) args.push("--no-bladeburner-check");
+@@ -679,7 +834,7 @@ export async function main(ns) {
+         }
+ 
+         async function shouldRunAutopilotGrafting(ns) {
+-            if (bitNodeN == 3) return false;
++            // Grafting has its own live price, usefulness, duration and focus checks.
+             if (bitNodeN == 8 && getPlayerMoney(ns) < 100e9) return false;
+             try {
+                 return (await getCurrentWorkInfo(ns))?.type != "GRAFTING";
+@@ -752,15 +907,17 @@ export async function main(ns) {
+             shouldRun: shouldRunWorkForFactions,
+             restartOnArgsChange: true,
+             relaunchIfExited: true,
+-            cooldownMs: shouldPrioritizeFactionWork() ? 60 * 1000 : 5 * 60 * 1000,
++            cooldownMs: 60 * 1000,
+             ignoreReservedRam: shouldPrioritizeFactionWork(),
+         };
+         asynchronousHelpers = [
+-            ...(shouldPrioritizeFactionWork() ? [workForFactionsHelper] : []),
++            ...((shouldPrioritizeFactionWork() || reqRam(64)) ? [workForFactionsHelper] : []),
+             { name: "hack.js", args: () => getManagedHackArgs(ns), shouldTail: false, restartOnArgsChange: true, relaunchIfExited: true, ignoreReservedRam: false }, // Dedicated hacking/prep/targeting runner split out from daemon orchestration.
+             { name: "stats.js", shouldRun: () => reqRam(64), shouldTail: false }, // Adds stats not usually in the HUD (nice to have)
+-            ...(!shouldPrioritizeFactionWork() ? [workForFactionsHelper] : []),
+-            { name: "go.js", shouldRun: async () => !isMoneyFocusSpendingLocked() && !(await isWorkForFactionsPending()) && reqRam(64) && homeServer.ramAvailable(/*ignoreReservedRam:*/true) >= 20, minRamReq: 20.2, shouldTail: options['tail-go'] }, // Play go.js (various multipliers, but large dynamic ram requirements)
++            ...(!shouldPrioritizeFactionWork() && !reqRam(64) ? [workForFactionsHelper] : []),
++            { name: "go.js", shouldRun: () => !isMoneyFocusSpendingLocked() && reqRam(64) &&
++                homeServer.ramAvailable(true) >= Math.max(20.2, ns.getScriptRam(getFilePath("go.js"), "home")),
++                minRamReq: 20.2, shouldTail: options['tail-go'], relaunchIfExited: true, cooldownMs: 60000 }, // Go API does not require player focus or the infiltration UI.
+             {
+                 name: "stockmaster.js",
+                 shouldRun: () => options['autopilot-mode'] ? options['casino-complete'] && reqRam(32) : reqRam(64),
+@@ -935,47 +1097,49 @@ export async function main(ns) {
+             },
+             { interval: 27000, name: "/Tasks/contractor.js", minRamReq: 14.2 }, // Periodically look for coding contracts that need solving
+             // Ordinary routes use tighter finite Hacknet horizons. Specialist routes retain their existing policy.
+-            { interval: 28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--max-payoff-time", "30m", "--max-spend", getPlayerMoney(ns) * 0.1, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
+-            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => ["--max-payoff-time", "1h", "--max-spend", getPlayerMoney(ns) * 0.01, "--reserve", hacknetReserve(ns), ...ordinaryHacknetRoiArgs()] },
++            { interval: bitNodeN===3?120000:28000, name: "hacknet-upgrade-manager.js", shouldRun: shouldUpgradeHacknet, args: () => hacknetPurchaseArgs("30m",0.1) },
++            { interval: 28500, name: "hacknet-upgrade-manager.js", shouldRun: () => bitNodeN!==3 && !useIncomePurchasePolicy() && cashFraction()===0 && shouldUpgradeHacknet(), args: () => hacknetPurchaseArgs("1h",0.01) },
+             // Automatic upgrades always have a finite calibrated payoff horizon.
+             {   // Spend about 50% of un-reserved cash on home RAM upgrades (permanent) when they become available
+                 interval: 30000, name: "/Tasks/ram-manager.js", args: () => {
+-                    const bn3Bootstrap = bitNodeN == 3;
+-                    const priority = ![3, 8].includes(bitNodeN) &&
+-                        (bitNodeN!==10||have4sApi) &&
+-                        ns.getServerMaxRam("home") < priorityHomeRam;
++                    const priorityHomeRam = getPriorityHomeRam();
++                    const priority = ns.getServerMaxRam("home") < priorityHomeRam;
+ 
+                     return [
+-                        '--budget', bn3Bootstrap || priority ? 1 : 0.5,
+-                        '--reserve', bn3Bootstrap ? 0 : priority ?
++                        '--budget', priority ? 1 : 0.5,
++                        '--reserve', priority ?
+                             Number(ns.read("reserve.txt") || 0) :
+                             reservedMoney(ns,false),
+                         '--priority-target',
+                             priority ? priorityHomeRam : 0,
+-                        '--adaptive-upgrades', ![3, 8, 10].includes(bitNodeN) && have4sApi,
+-                        '--roi-gate', ![3, 6, 7, 8].includes(bitNodeN) && !options['money-focus']
++                        '--cash-fraction', cashFraction(),
++                        '--adaptive-upgrades', false,
++                        // BN8 uses RAM to influence stock prices, not to earn direct hack income.
++                        '--roi-gate', bitNodeN!==8
+                     ];
+                 },
+                 ignoreReservedRam: true,
+-                shouldRun: () => hasSingularityAccess() && shouldImproveHacking()
++                shouldRun: () => hasSingularityAccess() && (shouldImproveHacking()||cashFraction()>0||xpOnly||ns.getServerMaxRam("home")<getPriorityHomeRam())
+             },
+             {   // Periodically check for new faction invites and join if deemed useful to be in that faction. Also determines how many augs we could afford if we installed right now
+                 interval: 31000, name: "faction-manager.js", args: ['--verbose', 'false'],
+                 // Don't start auto-joining factions until we're holding 1 billion (so coding contracts returning money is probably less critical) or we've joined one already
+-                shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && (_cachedPlayerInfo.factions.length > 0 || getPlayerMoney(ns) > 1e9) &&
+-                    reqRam(128 / (2 ** dictSourceFiles[4])) // Uses singularity functions, and higher SF4 levels result in lower RAM requirements
++                shouldRun: () => !isMoneyFocusSpendingLocked() && hasSingularityAccess() &&
++                    hasFreeRamForScript(ns,getFilePath('faction-manager.js')) // Uses singularity functions, and higher SF4 levels result in lower RAM requirements
+             },
+             {   // Periodically look to purchase new servers, but note that these are often not a great use of our money (hack income isn't everything) so we may hold-back.
+                 interval: 32000, name: "host-manager.js", minRamReq: 6.55, ignoreReservedRam: true,
+                 // Restrict spending on new servers (i.e. temporary RAM for the current augmentation only) to be a % of total earned hack income.
+-                shouldRun: () => shouldImproveHacking() && getHostManagerBudget() > 0,
+-                args: () => ['--budget', getHostManagerBudget(), '--absolute-reserve', reservedMoney(ns),
++                shouldRun: () => (shouldImproveHacking()||cashFraction()>0) && getHostManagerBudget() > 0,
++                args: () => useIncomePurchasePolicy() ?
++                    ['--cycle-income-cap',Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['cloud-income-fraction']),getPlayerMoney(ns)*cashFraction()),'--cash-fraction',0,'--absolute-reserve',hardCashReserve(),'--min-ram-exponent',1] :
++                    ['--budget', remainingCloudBudget(moneySources?.sinceInstall,getTrackedCloudSpend(ns),options['max-purchased-server-spend'],bitNodeN), '--cash-fraction',cashFraction(),'--legacy-budget-fallback',true,'--absolute-reserve', reservedMoney(ns),
+                     // Mechanic to reserve more of our money the longer we've been in the BN. Starts at 0%, after 24h we should be reserving 92%.
+                     '--reserve-by-time', true, '--reserve-by-time-decay-factor', 0.1, '--reserve-percent', 0,
+                     '--utilization-trigger', [3, 8].includes(bitNodeN) ? 0 : 0.85,
+                     '--compare-to-home-threshold', [3, 8, 10].includes(bitNodeN) ? 0.25 : 0.0625,
+                     '--compare-to-network-ram-threshold', [3, 8, 10].includes(bitNodeN) ? 0.02 : 0.01,
+-                    '--roi-gate', ![3, 6, 7, 8].includes(bitNodeN) && !options['money-focus']],
++                    '--roi-gate', ![6, 7, 8].includes(bitNodeN) && !options['money-focus']],
+             },
+             // Check if any new servers can be backdoored. If there are many, this can eat up a lot of RAM, so make this the last script scheduled at startup.
+             { interval: 33000, name: "/Tasks/backdoor-all-servers.js", shouldRun: () => !isMoneyFocusSpendingLocked() && 4 in dictSourceFiles && playerHackSkill() > 10 }, // Don't do this until we reach hack level 10. If we backdoor too early, it's very slow and eats up RAM for a long time,
+@@ -1009,8 +1173,10 @@ export async function main(ns) {
+ 
+     /** Periodic scripts helper function: Get how much we're willing to spend on new servers (host-manager.js budget) */
+     function getHostManagerBudget() {
+-        return remainingCloudBudget(moneySources?.sinceInstall, getTrackedCloudSpend(ns),
+-            options['max-purchased-server-spend'], bitNodeN);
++        if (!options['money-focus'] && bitNodeN!==8)
++            return remainingIncomeBudget(Math.max(incomePurchaseCap(moneySources?.sinceInstall,options['cloud-income-fraction']),getPlayerMoney(ns)*Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0))),getTrackedCloudSpend(ns));
++        return Math.max(getPlayerMoney(ns)*Math.max(0,Math.min(1,Number(options['infrastructure-cash-fraction'])||0)),
++            remainingCloudBudget(moneySources?.sinceInstall, getTrackedCloudSpend(ns),options['max-purchased-server-spend'], bitNodeN));
+     }
+ 
+     /** Check running status of scripts on servers
+@@ -1048,14 +1224,32 @@ export async function main(ns) {
+     /** Checks whether it's time for any scheduled tasks to run
+      * @param {NS} ns */
+     async function runPeriodicScripts(ns) {
+-        let launched = 0;
+-        for (const script of periodicScripts) {
++        const now = Date.now();
++        let infiltrating = false;
++        try {
++            const game = eval("window");
++            const solverTickAge = now - game.bbInfPerformance?.lastTick;
++            infiltrating = Boolean(game.tmrAutoInf) && solverTickAge >= 0 && solverTickAge < 2_000;
++        } catch {}
++        for (let offset = 0; now >= nextPeriodicLaunchAt && offset < periodicScripts.length; offset++) {
++            const index = (periodicCursor + offset) % periodicScripts.length;
++            const script = periodicScripts[index];
++            if (infiltrating && script.name !== "faction-manager.js") continue;
+             // Only run this tool if it's been more than <task.interval> milliseconds since it was last run
+             const timeSinceLastRun = Date.now() - (script.lastRun || 0);
+-            if (timeSinceLastRun <= script.interval) continue;
++            const funding=readSleeveFunding(ns);
++            const interval=funding&&["host-manager.js","/Tasks/ram-manager.js","hacknet-upgrade-manager.js"].includes(script.name)?8000:script.interval;
++            if (timeSinceLastRun <= interval) continue;
+             script.lastRun = Date.now(); // Update the last run date whether we successfully ran it or not           
+-            if (await tryRunTool(ns, getTool(script))) // Try to run the task
+-                if (++launched > 1) await ns.sleep(1); // If we successfully launch more than 1 script at a time, yeild execution a moment to give them a chance to complete, so many aren't all fighting for temp RAM at the same time.
++            try {
++                if (await tryRunTool(ns, getTool(script))) {
++                    nextPeriodicLaunchAt = Date.now() + 1000;
++                    periodicCursor = (index + 1) % periodicScripts.length;
++                    break;
++                }
++            } catch (error) {
++                log(ns, "WARN: Periodic helper " + script.name + " deferred: " + getErrorInfo(error), false, "warning");
++            }
+         }
+ 
+         // Hack: this doesn't really belong here, but is essentially a "temp script" we periodically run when needed
+@@ -1082,7 +1276,11 @@ export async function main(ns) {
+      * @param {NS} ns
+      * @param {Tool} tool */
+     async function tryRunTool(ns, tool) {
+-        if (isScriptDisabled(tool.name)) { // Ensure the script hasn't been disabled
++        // Daedalus cash hold disables ordinary trading, not the explicit one-shot
++        // liquidation that funds the invitation. No other disabled tool is exempt.
++        const forcedStockSale=scriptBaseName(tool.name)==="stockmaster.js" &&
++            options['autopilot-mode'] && options['force-stock-liquidate'];
++        if (isScriptDisabled(tool.name) && !forcedStockSale) {
+             if (verbose) log(ns, `Tool ${tool.name} was not launched as it was specified with --disable-script`);
+             return false;
+         }
+@@ -1108,14 +1306,16 @@ export async function main(ns) {
+                 return true;
+             }
+         }
+-        if (tool.cooldownMs && Date.now() - tool.lastLaunchAttempt < tool.cooldownMs) {
++        if (Date.now() - tool.lastLaunchAttempt < Math.max(5000, tool.cooldownMs || 0)) {
+             if (verbose) log(ns, `INFO: Tool ${tool.name} was not launched because it is within its ${formatDuration(tool.cooldownMs)} launch cooldown.`);
+             return false;
+         }
+         // If all criteria pass, launch the script on home, or wherever we have space for it.
+         tool.lastLaunchAttempt = Date.now();
+         const lowHomeRam = homeServer.totalRam(true) < 32; // Special-case. In early BN1.1, when home RAM is <32 GB, allow certain scripts to be run on any host
+-        if (!lowHomeRam && !hasHomeRamAfterLaunch(tool)) {
++        // The one-shot sale is a progression-critical burst, so it may use the
++        // reserved helper RAM. Normal stock trading still obeys the RAM floor.
++        if (!lowHomeRam && !forcedStockSale && !hasHomeRamAfterLaunch(tool)) {
+             if (verbose)
+                 log(ns, `INFO: Tool ${tool.name} was not launched because daemon is preserving ${formatRam(homeReservedRam)} home RAM.`);
+             return false;
+@@ -1195,6 +1395,17 @@ export async function main(ns) {
+         return pid; // Caller is responsible for handling errors if final pid returned is 0 (indicating failure)
+     }
+ 
++    // Shared by startup helper admission and the ongoing orchestration loop.
++    async function isPlayerInGang(ns) {
++        if (playerInGang) return true;
++        if (!(2 in dictSourceFiles)) return false;
++        try {
++            return playerInGang = await getNsDataThroughFile(ns, 'ns.gang.inGang()');
++        } catch {
++            return false;
++        }
++    }
++
+     // Daemon orchestration loop. Hacking/prep/targeting is handled by hack.js.
+     /** @param {NS} ns **/
+     async function doDaemonOrchestrationLoop(ns) {
+@@ -1257,9 +1475,12 @@ export async function main(ns) {
+         dictServerMinSecurityLevels = await getServersDict(ns, 'getServerMinSecurityLevel');
+         // Get relative profitability for hash spending. If RAM is tight, fall back rather than crashing orchestration.
+         try {
+-            const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, '--all', '--silent');
++            const includeHacknetRam = options['money-focus'] && !options['preserve-hacknet-servers'];
++            const analyzeHackArgs = ['--all', '--silent', '--automated'];
++            if (includeHacknetRam) analyzeHackArgs.push('--include-hacknet-ram');
++            const pid = await exec(ns, getFilePath('analyze-hack.js'), null, null, ...analyzeHackArgs);
+             await waitForProcessToComplete_Custom(ns, getHomeProcIsAlive(ns), pid);
+-            const analyzeHackResult = dictServerProfitInfo = ns.read('/Temp/analyze-hack.txt');
++            const analyzeHackResult = dictServerProfitInfo = ns.read(automatedProfitReportFile(includeHacknetRam));
+             if (!analyzeHackResult)
+                 log(ns, "WARNING: analyze-hack info unavailable. Will use fallback approach.");
+             else
+@@ -1276,6 +1497,30 @@ export async function main(ns) {
+         moneySources = await getNsDataThroughFile(ns, 'ns.getMoneySources()');
+         try { await refreshCloudSpending(ns, getNsDataThroughFile); }
+         catch (err) { log(ns, `WARNING: Could not refresh cloud spending. ${getErrorInfo(err)}`, false, 'warning'); }
++        // Compare observed hacking economics against cash-equivalent hash production.
++        // This is diagnostic only; a hash can have higher progression value than cash.
++        if(9 in dictSourceFiles){
++            try{
++                const hash=await getHacknetHashStatus(ns);
++                const sample=JSON.parse(ns.read('/Temp/infrastructure-roi.txt')||'null');
++                const now=Date.now();
++                if(hash?.capacity>0&&sample?.nodeStart===resetInfo.lastNodeReset&&sample?.augStart===resetInfo.lastAugReset&&now>=sample.ts&&now-sample.ts<=150000){
++                    // Keep optional diagnostic RAM requirements separate from the
++                    // existing hash-status helper, so hash spending cannot be blocked.
++                    const fleet=await getNsDataThroughFile(ns,`Array.from({length:ns.hacknet.numNodes()},(_,i)=>{
++                        const n=ns.hacknet.getNodeStats(i);
++                        return {ram:n.ram,ramUsed:n.ramUsed??0,production:n.production};
++                    })`,'/Temp/hacknet-ram-opportunity.txt',[],false,1,0,true);
++                    if(!Array.isArray(fleet))throw Error("Hacknet fleet diagnostic unavailable");
++                    const ram=fleet.reduce((n,v)=>n+Math.max(0,Number(v.ram)||0),0);
++                    const used=fleet.reduce((n,v)=>n+Math.max(0,Number(v.ramUsed)||0),0);
++                    const hashesPerSecond=fleet.reduce((n,v)=>n+Math.max(0,Number(v.production)||0),0);
++                    const hashCashPerFreeGbSecond=ram>used?hashesPerSecond*250000/(ram-used):null;
++                    const hackingCashPerProductiveGbSecond=sample.productiveRam>0&&Number.isFinite(sample.conservativeIncomeRate)?sample.conservativeIncomeRate/sample.productiveRam:null;
++                    writeBenchmark(ns,{event:'hacknet_ram_opportunity',ram,used,hashesPerSecond,hashCashPerFreeGbSecond,hackingCashPerProductiveGbSecond,productiveUtilization:sample.productiveUtilization,estimated:true},'daemon',resetInfo);
++                }
++            }catch{}
++        }
+         // BENCHMARK-V2: record the spending allowance even when no purchasing manager launches.
+         try {
+             writeBenchmark(ns, {

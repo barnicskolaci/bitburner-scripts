@@ -7,7 +7,7 @@ assert.deepEqual(autocomplete({}, ['run', 'casino.js', '--other']), []);
 const roulette = [];
 await main({
     args: [
-        '--game', 'roulette', '--click-sleep-time', 200, '--unknown', 'discard-me',
+        '--game', 'roulette', '--click-sleep-time', 200, '--disable-gym-training', '--disable-darknet', '--unknown', 'discard-me',
         '--on-completion-script', 'autopilot.js', '--on-completion-script-args', '--resume',
     ],
     spawn: (...args) => roulette.push(args),
@@ -17,6 +17,7 @@ assert.deepEqual(roulette, [[
     'casino-roulette.js',
     { threads: 1, spawnDelay: 100 },
     '--click-sleep-time', 200,
+    '--disable-gym-training', '--disable-darknet',
     '--on-completion-script', 'autopilot.js',
     '--on-completion-script-args',
 ]]);

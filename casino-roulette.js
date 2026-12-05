@@ -1,5 +1,12 @@
+<<<<<<< HEAD
 import { getConfiguration, log, getErrorInfo, tail, optionalStringOption } from './helpers.js';
 import { checkForKickedOut, ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame } from './casino-lib.js';
+=======
+import { getConfiguration, log, getErrorInfo, tail } from './helpers.js';
+import { writeBenchmark } from './benchmark-policy.js';
+import { checkForKickedOut, ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap, createCasinoXpBootstrap } from './casino-lib.js';
+
+>>>>>>> origin/main
 const chipGraphic = "data:image/svg+xml;base64,PD94bWwgdmVyc2lvbj0iMS4wIiBzdGFuZGFsb25lPSJubyI/PjwhLS0gR2VuZXJhdG9yOiBHcmF2aXQuaW8gLS0+PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiBzdHlsZT0iaXNvbGF0aW9uOmlzb2xhdGUiIHZpZXdCb3g9IjAgMCAzMDMuODI3IDMwMy44MjciIHdpZHRoPSIzMDMuODI3IiBoZWlnaHQ9IjMwMy44MjciPjxkZWZzPjxjbGlwUGF0aCBpZD0iX2NsaXBQYXRoX1F3ZDVKdFNJOWxpRXpSUGlLdGRBTElySmJFY1pNend4Ij48cmVjdCB3aWR0aD0iMzAzLjgyNyIgaGVpZ2h0PSIzMDMuODI3Ii8+PC9jbGlwUGF0aD48L2RlZnM+PGcgY2xpcC1wYXRoPSJ1cmwoI19jbGlwUGF0aF9Rd2Q1SnRTSTlsaUV6UlBpS3RkQUxJckpiRWNaTXp3eCkiPjxjbGlwUGF0aCBpZD0iX2NsaXBQYXRoX0J2c1FWeDczdVI5ejE3UmtRODZLNHBtMFEyQ3JRTUt0Ij48cmVjdCB4PSI3LjI0MSIgeT0iNy4yNDEiIHdpZHRoPSIyODkuMzQ1IiBoZWlnaHQ9IjI4OS4zNDUiIHRyYW5zZm9ybT0ibWF0cml4KDEsMCwwLDEsMCwwKSIgZmlsbD0icmdiKDI1NSwyNTUsMjU1KSIvPjwvY2xpcFBhdGg+PGcgY2xpcC1wYXRoPSJ1cmwoI19jbGlwUGF0aF9CdnNRVng3M3VSOXoxN1JrUTg2SzRwbTBRMkNyUU1LdCkiPjxnIGlkPSJHcm91cCI+PHBhdGggZD0iIE0gNDUuNDE0IDE1MS4yNDEgQyA0NS40MTQgOTIuNDYyIDkzLjEzNSA0NC43NDEgMTUxLjkxNCA0NC43NDEgQyAyMTAuNjkzIDQ0Ljc0MSAyNTguNDE0IDkyLjQ2MiAyNTguNDE0IDE1MS4yNDEgQyAyNTguNDE0IDIxMC4wMiAyMTAuNjkzIDI1Ny43NDEgMTUxLjkxNCAyNTcuNzQxIEMgOTMuMTM1IDI1Ny43NDEgNDUuNDE0IDIxMC4wMiA0NS40MTQgMTUxLjI0MSBaICIgZmlsbD0icmdiKDgsMTA4LDgpIi8+PHBhdGggZD0iIE0gMTUxLjI0MSAyNTguNDE0IEMgOTIuNDYyIDI1OC40MTQgNDQuNzQxIDIxMC42OTMgNDQuNzQxIDE1MS45MTQgQyA0NC43NDEgOTMuMTM1IDkyLjQ2MiA0NS40MTQgMTUxLjI0MSA0NS40MTQgQyAyMTAuMDIgNDUuNDE0IDI1Ny43NDEgOTMuMTM1IDI1Ny43NDEgMTUxLjkxNCBDIDI1Ny43NDEgMjEwLjY5MyAyMTAuMDIgMjU4LjQxNCAxNTEuMjQxIDI1OC40MTQgWiAiIGZpbGw9InJnYig4LDEwOCw4KSIvPjxwYXRoIGQ9IiBNIDIyNi43NDUgMjI3LjY5NiBDIDE4NS4xODIgMjY5LjI1OSAxMTcuNjk0IDI2OS4yNTkgNzYuMTMxIDIyNy42OTYgQyAzNC41NjggMTg2LjEzMyAzNC41NjggMTE4LjY0NSA3Ni4xMzEgNzcuMDgyIEMgMTE3LjY5NCAzNS41MTkgMTg1LjE4MiAzNS41MTkgMjI2Ljc0NSA3Ny4wODIgQyAyNjguMzA4IDExOC42NDUgMjY4LjMwOCAxODYuMTMzIDIyNi43NDUgMjI3LjY5NiBaICIgZmlsbD0icmdiKDgsMTA4LDgpIi8+PHBhdGggZD0iIE0gMjI3LjIyMSAyMjcuNjk2IEMgMTg1LjY1OCAyNjkuMjU5IDExOC4xNyAyNjkuMjU5IDc2LjYwNyAyMjcuNjk2IEMgMzUuMDQ0IDE4Ni4xMzMgMzUuMDQ0IDExOC42NDUgNzYuNjA3IDc3LjA4MiBDIDExOC4xNyAzNS41MTkgMTg1LjY1OCAzNS41MTkgMjI3LjIyMSA3Ny4wODIgQyAyNjguNzg0IDExOC42NDUgMjY4Ljc4NCAxODYuMTMzIDIyNy4yMjEgMjI3LjY5NiBaICIgZmlsbD0icmdiKDgsMTA4LDgpIi8+PHBhdGggZD0iIE0gMTg0LjkyMyA3LjI0MSBMIDExOC45MDQgNy4yNDEgTCAxMTguOTA0IDY1LjQ2OSBMIDE1MS4xNCA4NC45MzIgTCAxODQuOTIzIDY1LjQ2OSBMIDE4NC45MjMgNy4yNDEgWiAiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZmlsbD0icmdiKDIzLDgzLDIzKSIvPjxwYXRoIGQ9IiBNIDcuMjQxIDExOC45MDQgTCA3LjI0MSAxODQuOTIzIEwgNjUuNDY5IDE4NC45MjMgTCA4NC45MzIgMTUyLjY4NyBMIDY1LjQ2OSAxMTguOTA0IEwgNy4yNDEgMTE4LjkwNCBaICIgZmlsbC1ydWxlPSJldmVub2RkIiBmaWxsPSJyZ2IoMjMsODMsMjMpIi8+PHBhdGggZD0iIE0gMjYuMjczIDIzMC44NzEgTCA3Mi45NTYgMjc3LjU1NCBMIDExNC4xMjkgMjM2LjM4MSBMIDEwNS4wOTcgMTk5LjgyNCBMIDY3LjQ0NyAxODkuNjk4IEwgMjYuMjczIDIzMC44NzEgWiAiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZmlsbD0icmdiKDIzLDgzLDIzKSIvPjxwYXRoIGQ9IiBNIDcyLjk1NiAyNi4yNzMgTCAyNi4yNzMgNzIuOTU2IEwgNjcuNDQ3IDExNC4xMjkgTCAxMDQuMDAzIDEwNS4wOTcgTCAxMTQuMTI5IDY3LjQ0NyBMIDcyLjk1NiAyNi4yNzMgWiAiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZmlsbD0icmdiKDIzLDgzLDIzKSIvPjxwYXRoIGQ9IiBNIDExOC45MDQgMjk2LjU4NiBMIDE4NC45MjMgMjk2LjU4NiBMIDE4NC45MjMgMjM4LjM1OCBMIDE1Mi42ODcgMjE4Ljg5NiBMIDExOC45MDQgMjM4LjM1OCBMIDExOC45MDQgMjk2LjU4NiBaICIgZmlsbC1ydWxlPSJldmVub2RkIiBmaWxsPSJyZ2IoMjMsODMsMjMpIi8+PHBhdGggZD0iIE0gMjk2LjU4NiAxODQuOTIzIEwgMjk2LjU4NiAxMTguOTA0IEwgMjM4LjM1OCAxMTguOTA0IEwgMjE4Ljg5NiAxNTEuMTQgTCAyMzguMzU4IDE4NC45MjMgTCAyOTYuNTg2IDE4NC45MjMgWiAiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZmlsbD0icmdiKDIzLDgzLDIzKSIvPjxwYXRoIGQ9IiBNIDI3Ny41NTQgNzIuOTU2IEwgMjMwLjg3MSAyNi4yNzMgTCAxODkuNjk4IDY3LjQ0NyBMIDE5OC43MyAxMDQuMDAzIEwgMjM2LjM4MSAxMTQuMTI5IEwgMjc3LjU1NCA3Mi45NTYgWiAiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZmlsbD0icmdiKDIzLDgzLDIzKSIvPjxwYXRoIGQ9IiBNIDIzMC44NzEgMjc3LjU1NCBMIDI3Ny41NTQgMjMwLjg3MSBMIDIzNi4zODEgMTg5LjY5OCBMIDE5OS44MjQgMTk4LjczIEwgMTg5LjY5OCAyMzYuMzgxIEwgMjMwLjg3MSAyNzcuNTU0IFogIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGZpbGw9InJnYigyMyw4MywyMykiLz48L2c+PC9nPjxwYXRoIGQ9IiBNIDE1MS45MTMgMCBDIDIzNS43NTYgMCAzMDMuODI3IDY4LjA3MSAzMDMuODI3IDE1MS45MTMgQyAzMDMuODI3IDIzNS43NTYgMjM1Ljc1NiAzMDMuODI3IDE1MS45MTMgMzAzLjgyNyBDIDY4LjA3MSAzMDMuODI3IDAgMjM1Ljc1NiAwIDE1MS45MTMgQyAwIDY4LjA3MSA2OC4wNzEgMCAxNTEuOTEzIDAgWiAgTSAxNTEuOTEzIDEyLjMyOSBDIDIyNy45NDkgMTIuMzI5IDI4OS42ODUgNzQuODc2IDI4OS42ODUgMTUxLjkxMyBDIDI4OS42ODUgMjI4Ljk1NiAyMjcuOTQ5IDI5MS40OTggMTUxLjkxMyAyOTEuNTA0IEMgNzUuODc3IDI5MS41MDQgMTQuMTQyIDIyOC45NTYgMTQuMTQyIDE1MS45MTMgQyAxNC4xNDIgNzQuODc2IDc1Ljg3NyAxMi4zMjkgMTUxLjkxMyAxMi4zMjkgWiAgTSAxNTEuOTEzIDIxLjU2MyBDIDIyMy44NTQgMjEuNTYzIDI4Mi4yNjMgNzkuOTczIDI4Mi4yNjMgMTUxLjkxMyBDIDI4Mi4yNjMgMjIzLjg1NCAyMjMuODU0IDI4Mi4yNjMgMTUxLjkxMyAyODIuMjYzIEMgNzkuOTczIDI4Mi4yNjMgMjEuNTYzIDIyMy44NTQgMjEuNTYzIDE1MS45MTMgQyAyMS41NjMgNzkuOTczIDc5Ljk3MyAyMS41NjMgMTUxLjkxMyAyMS41NjMgWiAiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZmlsbD0icmdiKDgsMTA4LDgpIi8+PHBhdGggZD0iIE0gMTUxLjkxMyAzNS42OTUgQyAyMTYuMDU1IDM1LjY5NSAyNjguMTMyIDg3Ljc3MSAyNjguMTMyIDE1MS45MTMgQyAyNjguMTMyIDIxNi4wNTUgMjE2LjA1NSAyNjguMTMyIDE1MS45MTMgMjY4LjEzMiBDIDg3Ljc3MSAyNjguMTMyIDM1LjY5NSAyMTYuMDU1IDM1LjY5NSAxNTEuOTEzIEMgMzUuNjk1IDg3Ljc3MSA4Ny43NzEgMzUuNjk1IDE1MS45MTMgMzUuNjk1IFogIE0gMTUxLjkxMyA0NS4xMjcgQyAyMTAuMDgzIDQ1LjEyNyAyNTcuMzEzIDkyLjk3OCAyNTcuMzEzIDE1MS45MTMgQyAyNTcuMzEzIDIxMC44NTQgMjEwLjA4MyAyNTguNyAxNTEuOTEzIDI1OC43MDUgQyA5My43NDMgMjU4LjcwNSA0Ni41MTQgMjEwLjg1NCA0Ni41MTQgMTUxLjkxMyBDIDQ2LjUxNCA5Mi45NzggOTMuNzQzIDQ1LjEyNyAxNTEuOTEzIDQ1LjEyNyBaICBNIDE1MS45MTMgNTIuMTkyIEMgMjA2Ljk1IDUyLjE5MiAyNTEuNjM1IDk2Ljg3NyAyNTEuNjM1IDE1MS45MTMgQyAyNTEuNjM1IDIwNi45NSAyMDYuOTUgMjUxLjYzNSAxNTEuOTEzIDI1MS42MzUgQyA5Ni44NzcgMjUxLjYzNSA1Mi4xOTIgMjA2Ljk1IDUyLjE5MiAxNTEuOTEzIEMgNTIuMTkyIDk2Ljg3NyA5Ni44NzcgNTIuMTkyIDE1MS45MTMgNTIuMTkyIFogIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGZpbGw9InJnYigwLDAsMCkiLz48L2c+PC9zdmc+";
 const cell = "_cell_1k64z_1";
 const table = "_table_1k64z_14";
@@ -366,6 +373,7 @@ class RoulettePlaythrough {
     }
 }
 const argsSchema = [
+<<<<<<< HEAD
     ['click-sleep-time', 5],
     ['find-sleep-time', 0],
     ['enable-logging', false],
@@ -374,6 +382,18 @@ const argsSchema = [
     ['no-deleting-remote-files', false],
     optionalStringOption('on-completion-script'),
     ['on-completion-script-args', []],
+=======
+  ['click-sleep-time', 5],
+  ['find-sleep-time', 0],
+  ['enable-logging', false],
+  ['training-bet', 1],
+  ['disable-gym-training', false],
+  ['disable-darknet', false],
+  ['kill-all-scripts', false],
+  ['no-deleting-remote-files', false],
+  ['on-completion-script', null],
+  ['on-completion-script-args', []],
+>>>>>>> origin/main
 ];
 const CASINO_EARNINGS_LIMIT = 10e9;
 const ROULETTE_STRAIGHT_BET_PAYOUT = 36;
@@ -393,12 +413,92 @@ export function autocomplete(data, args) {
         return data.scripts;
     return [];
 }
+<<<<<<< HEAD
 export async function main(ns) {
     const configuredOptions = getConfiguration(ns, argsSchema);
     if (!configuredOptions)
         return;
     options = configuredOptions;
     verbose = getOptions()['enable-logging'];
+=======
+
+async function main(ns) {
+  options = getConfiguration(ns, argsSchema);
+  if (!options) return;
+  verbose = options['enable-logging'];
+  if (verbose) tail(ns);
+  else ns.disableLog("ALL");
+  await startAutoRoulette(ns);
+}
+
+async function startAutoRoulette(ns) {
+  await navigateToRoulette(ns);
+  const clickElement = async (button) => await click(ns, button);
+  const checkRouletteKickedOut = async (retries = 10) =>
+    await checkForKickedOut(
+      async (xpath, retryCount) => await tryfindElement(ns, xpath, retryCount),
+      clickElement,
+      ns,
+      retries);
+  if (options['kill-all-scripts']) {
+    await killAllOtherScripts(ns, !options['no-deleting-remote-files']);
+  }
+  if (hasReachedCasinoLimit(ns))
+    return await onCompletion(ns, false);
+  const btnSaveGame = await findCasinoSaveButton((xpath, retries, customErrorMessage) =>
+    findRequiredElement(ns, xpath, retries, customErrorMessage)
+  );
+  const gym = createCasinoGymRotation(ns, !options['disable-gym-training']);
+  const darknet=createCasinoDarknetBootstrap(ns,!options['disable-darknet']);
+  const xp = createCasinoXpBootstrap(ns,!options['disable-darknet']);
+  const playthrough = new RoulettePlaythrough();
+  let lastHeartbeat=0;
+  let rounds=0,wins=0;
+  function heartbeat(phase){
+    try{
+      const player=ns.getPlayer(),now=Date.now();
+      lastHeartbeat=now;
+      writeBenchmark(ns,{event:"casino_bootstrap_progress",phase,rounds,wins,
+        cash:player.money,casinoEarnings:ns.getMoneySources().sinceInstall.casino,
+        hacking:player.skills.hacking,hackingXp:player.exp.hacking,
+        xpThreads:ns.ps("home").filter(p=>p.args.includes("casino-bootstrap")).reduce((n,p)=>n+p.threads,0),
+        darknetRunning:ns.ps("home").some(p=>p.filename==="darknet.js")},"casino",ns.getResetInfo());
+    }catch{}
+  }
+  heartbeat("start");
+  while (true) {
+    if (checkRouletteKickedOutFast(ns) || hasReachedCasinoLimit(ns))
+      return await onCompletion(ns, true, gym, xp);
+    await gym.sync();
+    await darknet();
+    xp.sync();
+    if(Date.now()-lastHeartbeat>=60000)heartbeat("playing");
+    const wagerInput = await findRequiredElement(ns, "//input[@type='number']");
+    const guess = playthrough.predictedWinner >= 0 ? playthrough.predictedWinner : 0;
+    const maxSafeBet = Math.floor(getCasinoEarningsRemaining(ns) / ROULETTE_STRAIGHT_BET_PAYOUT);
+    if (maxSafeBet <= 0)
+      return await onCompletion(ns, true, gym, xp);
+    const bet = playthrough.predictedWinner >= 0 ?
+      Math.min(1e7, maxSafeBet, Math.floor(ns.getPlayer().money * 0.9)) :
+      Math.min(options['training-bet'], maxSafeBet);
+    if (bet <= 0) {
+      log(ns, "WARNING: Not enough money to continue roulette automation. Reloading previous save...", true, 'warning');
+      return await reloadGame(ns);
+    }
+    await setText(ns, wagerInput, `${bet}`);
+    await click(ns, await findRequiredElement(ns, `//button[normalize-space(text())='${guess}']`));
+    const result = await waitForRoundResult(ns, guess, checkRouletteKickedOut);
+    if (result === null)
+      return await onCompletion(ns, true, gym, xp);
+    playthrough.addRound({ guess, result });
+    rounds++;
+    if(result===guess)wins++;
+    if (result === guess) {
+      await gym.onWin(); // Persist rotation before the existing win-save.
+      if (playthrough.predictedWinner >= 0)
+        await saveCasinoGame(ns, clickElement, btnSaveGame);
+    }
+>>>>>>> origin/main
     if (verbose)
         tail(ns);
     else
@@ -536,6 +636,7 @@ function getCurrentNumber() {
     const match = text.match(/^(\d+)/);
     return match ? Number(match[1]) : null;
 }
+<<<<<<< HEAD
 async function onCompletion(ns, kickedOutAfterPlaying = true) {
     if (hasReachedCasinoLimit(ns))
         log(ns, "SUCCESS: Casino earnings limit reached. Stopping roulette before exceeding $10.000b.", true);
@@ -555,6 +656,29 @@ async function onCompletion(ns, kickedOutAfterPlaying = true) {
         threads: 1,
         spawnDelay: 100,
     }, ...completionArgs);
+=======
+
+async function onCompletion(ns, kickedOutAfterPlaying = true, gym = null, xp = null) {
+  xp?.stop();
+  await gym?.stop();
+  if (hasReachedCasinoLimit(ns))
+    log(ns, "SUCCESS: Casino earnings limit reached. Stopping roulette before exceeding $10.000b.", true);
+  else if (kickedOutAfterPlaying)
+    log(ns, "SUCCESS: We've been kicked out of roulette.", true);
+  else
+    log(ns, "INFO: We appear to have been previously kicked out of roulette. Continuing without playing...", true);
+  markCasinoComplete(ns, hasReachedCasinoLimit(ns) ? 'earnings-limit' :
+    kickedOutAfterPlaying ? 'kicked-out' : 'previously-kicked-out');
+  dismissFactionInvitationModal(ns);
+  const completionScript = options['on-completion-script'];
+  if (!completionScript) return;
+  const completionArgs = options['on-completion-script-args'];
+  log(ns, `INFO: casino-roulette.js shutting down and spawning ${completionScript}...`, false, 'info');
+  ns.spawn(completionScript, {
+    threads: 1,
+    spawnDelay: 100,
+  }, ...completionArgs);
+>>>>>>> origin/main
 }
 function markCasinoComplete(ns, reason) {
     const resetInfo = ns.getResetInfo();
@@ -596,6 +720,7 @@ async function reloadGame(ns) {
     throw new Error(`${errMessage} Giving up.`);
 }
 async function killAllOtherScripts(ns, removeRemoteFiles) {
+<<<<<<< HEAD
     for (const script of ns.ps().filter(s => s.filename != ns.getScriptName()))
         ns.kill(script.pid);
     log(ns, `INFO: Killed other scripts running on home...`, true);
@@ -605,6 +730,20 @@ async function killAllOtherScripts(ns, removeRemoteFiles) {
     log(ns, 'INFO: Killed all scripts running on other hosts...', true);
     if (removeRemoteFiles)
         log(ns, 'INFO: Skipping remote file cleanup in low-RAM roulette handoff mode.', true);
+=======
+  for (const script of ns.ps().filter(s => s.filename != ns.getScriptName()))
+    ns.kill(script.pid);
+  log(ns, `INFO: Killed other scripts running on home...`, true);
+
+  const serversExceptHome = scanAllServers(ns).filter(s => s != "home");
+  // Reuse kill/ps instead of adding killall's RAM cost.
+  for (const host of serversExceptHome)
+    for (const script of ns.ps(host)) ns.kill(script.pid);
+  log(ns, 'INFO: Killed all scripts running on other hosts...', true);
+
+  if (removeRemoteFiles)
+    log(ns, 'INFO: Skipping remote file cleanup in low-RAM roulette handoff mode.', true);
+>>>>>>> origin/main
 }
 function scanAllServers(ns) {
     const discovered = new Set(["home"]);

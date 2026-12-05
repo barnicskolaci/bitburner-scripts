@@ -10,7 +10,10 @@ interface GateCacheEntry {
     prior: BenchmarkMarker | null;
 }
 
-export const benchmarkRevision = "optimized-v2";
+export const benchmarkRevision = "segmented-v1";
+function nestedField(value: unknown, key: string): unknown {
+    return value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
+}
 export function benchmarkClock() {
     try { return typeof performance !== "undefined" ? performance.now() : Date.now(); }
     catch { return Date.now(); }
@@ -73,6 +76,8 @@ export function benchmarkGate(r: BenchmarkRecord): BenchmarkGate | null {
         case "daedalus_eligibility_evaluation": return {ms:120000,key:[r.action,r.installed,r.required,r.skillReady,r.cashReady,r.worthReady]};
         case "daedalus_victory_evaluation": return {ms:120000,key:[r.ready,r.queued,r.targetRep]};
         case "company_reset_evaluation": return {ms:120000,key:[r.company,r.faction,r.decision,r.reason]};
+        case "adaptive_reset_evaluation": return {ms:120000,key:[r["batch"]??"economic",r["install"],r["waitNear"],r.reason,r.ready,r.queued,
+            nestedField(r["companyMilestone"], "company"),nestedField(r["favorMilestone"], "faction"),nestedField(r["next"], "name")]};
         case "favor_reset_evaluation": return {ms:120000,key:[r.decision,r.reason,r.threshold]};
         case "spending_snapshot": return {ms:120000,key:[r.have4sApi,r.haveTixApi,r.homePriorityTarget,r.hacknetEnabled,r.hackingInvestmentEnabled]};
         case "faction_idle": return {ms:120000,key:[r.reason,normalizedReason(r.detail)]};
@@ -124,7 +129,7 @@ export function writeBenchmark(ns: NS, fields: BenchmarkFields, source: string, 
         const includeProfile=p.calls>0&&(critical||priorProfile==null||r.ts<priorProfile||r.ts-priorProfile>=60000);
         if(includeProfile)r.benchmarkOverhead={...p};
         const line=JSON.stringify(r)+"\n",appendStart=benchmarkClock();
-        try{ns.write("benchmark.txt",line,"a");}
+        try{appendBenchmark(ns,r,line);}
         finally{p.appendMs+=Math.max(0,benchmarkClock()-appendStart);}
         p.appendWrites++;p.recordChars+=line.length;p.written++;accepted=true;
         if(includeProfile)lastProfileAt.set(profileKey,r.ts);
@@ -141,5 +146,66 @@ export function writeBenchmark(ns: NS, fields: BenchmarkFields, source: string, 
             p.calls++;p.totalMs+=elapsed;p.maxMs=Math.max(p.maxMs,elapsed);
             if(accepted)p.lastWriteMs=elapsed;
         }
+    }
+}
+
+export const benchmarkSegmentLimit = 1_000_000;
+const benchmarkActiveFile = '/Temp/benchmark-active.txt';
+const benchmarkPersistentActiveFile = 'benchmark-active-state.txt';
+const benchmarkSegmentPattern = /^(benchmark-(?:bn\d+-\d+|unscoped))-(\d+)\.txt$/;
+export function getActiveBenchmarkFile(ns: NS): string | null {
+    const name = ns.read(benchmarkActiveFile).trim();
+    if (benchmarkSegmentPattern.test(name)) return name;
+    const persistent = ns.read(benchmarkPersistentActiveFile).trim();
+    return benchmarkSegmentPattern.test(persistent) ? persistent : null;
+}
+interface BenchmarkWindow extends Window { electronBridge?: unknown; Blob: typeof Blob; URL: typeof URL }
+function requestBenchmarkDownload(ns: NS, file: string): boolean {
+    try {
+        if (!benchmarkSegmentPattern.test(file)) return false;
+        const win: BenchmarkWindow = eval('window');
+        const protocol = win.location?.protocol;
+        if (win.electronBridge || /\bElectron\//i.test(win.navigator?.userAgent || '') ||
+            (protocol !== 'https:' && protocol !== 'http:')) return false;
+        if (ns.read('benchmark-auto-download.txt').trim().toLowerCase() !== 'enabled') return false;
+        const content = ns.read(file);
+        if (!content) return false;
+        const doc: Document = eval('document');
+        const url = win.URL.createObjectURL(new win.Blob([content], { type: 'text/plain' }));
+        try {
+            const anchor = doc.createElement('a');
+            anchor.href = url; anchor.download = file; anchor.click();
+        } finally { win.setTimeout(() => win.URL.revokeObjectURL(url), 0); }
+        return true;
+    } catch (error) {
+        try { ns.print('WARN: Automatic benchmark download request failed for ' + file +
+            '. Retained in-game; use download ' + file + '. ' + String(error)); } catch {}
+        return false;
+    }
+}
+let persistentMarkerChecked: string | null = null;
+function appendBenchmark(ns: NS, record: BenchmarkRecord & { node: number | null; nodeStart: number | null }, line: string): void {
+    const active = getActiveBenchmarkFile(ns);
+    const previous = active?.match(benchmarkSegmentPattern);
+    const scoped = record.node !== null && Number.isSafeInteger(record.node) && record.node > 0 &&
+        record.nodeStart !== null && Number.isSafeInteger(record.nodeStart) && record.nodeStart > 0;
+    const prefix = scoped ? `benchmark-bn${record.node}-${record.nodeStart}` : previous?.[1] ?? 'benchmark-unscoped';
+    let part = previous?.[1] === prefix ? Number(previous[2]) : 1;
+    let file = `${prefix}-${part}.txt`;
+    for (;;) {
+        const length = ns.read(file).length;
+        if (length === 0 || length + line.length <= benchmarkSegmentLimit) break;
+        file = `${prefix}-${++part}.txt`;
+    }
+    ns.write(file, line, 'a');
+    if (file !== active) {
+        ns.write(benchmarkActiveFile, file, 'w');
+        ns.write(benchmarkPersistentActiveFile, file, 'w');
+        persistentMarkerChecked = file;
+        if (active) requestBenchmarkDownload(ns, active);
+    } else if (persistentMarkerChecked !== file) {
+        if (ns.read(benchmarkPersistentActiveFile).trim() !== file) ns.write(benchmarkPersistentActiveFile, file, 'w');
+        if (ns.read(benchmarkActiveFile).trim() !== file) ns.write(benchmarkActiveFile, file, 'w');
+        persistentMarkerChecked = file;
     }
 }

@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import { graftVictoryBlocked, progressionHomeRamFloor, bn3VictoryPreparation, bn3ProgressionGain, bn3RequiredXp, bn3ResetValue, bn3EarlyIpo, bn3AugmentationBudget, bn3GangBudget, worldDaemonResetValue } from '../victory-policy.js';
+assert.equal(graftVictoryBlocked(10, [], true), true);
+assert.equal(graftVictoryBlocked(3, ['Daedalus'], false), true);
+assert.equal(progressionHomeRamFloor([10, 20], 3), 64);
+assert.equal(bn3VictoryPreparation(3, 29), false);
+assert.equal(bn3VictoryPreparation(3, 30), true);
+assert.equal(bn3ProgressionGain({}), 1);
+assert.equal(bn3RequiredXp(1, 0), Infinity);
+assert.equal(bn3AugmentationBudget(20e9), 5e9);
+assert.equal(bn3GangBudget({ hacking: 10000, gang_expenses: -10, total: 10000 }, 100000), 40);
+assert.equal(bn3EarlyIpo({ round: 3, profit: 1e9, funds: 30e9, reserve: 1e9, offerFunds: 1e9, ownership: 0.5, stableMs: 300000, backlog: false }).ready, true);
+assert.equal(bn3ResetValue({ ageMs: 0, wealth: 10e9, cost: 1e9, hacking: 10, queued: 1, xp: 1, mult: 1, xpRate: 1, moneyRate: 1, joined: true }).allow, false);
+assert.equal(worldDaemonResetValue({ target: 100, hacking: 10, xp: 0, mult: 1, xpRate: 1, ageMs: 0 }).reason, 'observe-post-install-recovery');
+console.log('Victory policy budget, reset, progression and RAM checks passed');

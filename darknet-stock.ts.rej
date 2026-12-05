@@ -1,0 +1,10 @@
+diff a/darknet-stock.ts b/darknet-stock.ts	(rejected hunks)
+@@ -41,7 +42,7 @@ export async function main(ns) {
+             }
+         }catch(e){reason="error: "+formatError(e);}
+         try{
+-            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),symbol,position,forecast,value,reason,attempts,successes,threads,heldCount}),"w");
++            await ns.write(darknetStockStatusFile,JSON.stringify({ts:Date.now(),pid:ns.pid,host:ns.getHostname(),generation:Number(options["refresh-generation"])||0,symbol,position,forecast,value,reason,attempts,successes,threads,heldCount}),"w");
+             if(ns.getHostname()!=="home")await ns.scp(darknetStockStatusFile,"home",ns.getHostname());
+         }catch(e){ns.print("WARN: Promotion status publication failed: "+formatError(e));}
+         await ns.sleep(interval);

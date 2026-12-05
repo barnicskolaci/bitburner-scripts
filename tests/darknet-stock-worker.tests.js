@@ -12,7 +12,7 @@ function createNs({ options = {}, host = 'home', positions = '', outcomes = [], 
     const ns = {
         args: [],
         pid: 12,
-        flags: () => ({ origin: 'home', 'promotion-v2': false, interval: 60000, 'promote-stock': '', 'verbose-terminal': false, help: false, ...options }),
+        flags: () => ({ origin: 'home', 'promotion-v2': false, 'refresh-generation': 7, interval: 60000, 'promote-stock': '', 'verbose-terminal': false, help: false, ...options }),
         tprint: message => events.push(['tprint', message]),
         print: message => events.push(['print', message]),
         getScriptName: () => 'darknet-stock.js',
@@ -57,6 +57,7 @@ const explicit = createNs({
 await assert.rejects(main(explicit.ns), /stop/);
 assert.deepEqual(explicit.promotions, ['AAA', 'BBB'], 'deduplicate and round-robin explicit symbols');
 assert.equal(explicit.statuses[0].symbol, 'AAA');
+assert.equal(explicit.statuses[0].generation, 7);
 assert.equal(explicit.statuses[0].reason, 'promoted-volatility');
 assert.equal(explicit.statuses[0].successes, 1);
 assert.equal(explicit.statuses[0].threads, 4);

@@ -69,7 +69,7 @@ try {
         disableLog: value => assert.equal(value, 'ALL'),
         tprint: message => output.push(message),
         atExit: callback => { exitHandler = callback; },
-        read: name => name === 'benchmark-backup.txt' ? '' : liveLog,
+        read: name => name === '/Temp/benchmark-active.txt' || name === 'benchmark-active-state.txt' ? 'benchmark-bn1-100-1.txt' : name === 'benchmark-bn1-100-1.txt' ? liveLog : '',
         async sleep(ms) {
             assert.equal(ms, 30000);
             sleeps += 1;

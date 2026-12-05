@@ -1,0 +1,62 @@
+diff a/stats.ts b/stats.ts	(rejected hunks)
+@@ -34,23 +34,29 @@ export async function main(ns) {
+     progressionAt = 0;
+     progressionFaction = "";
+     doc = eval('document');
++    // Remove any leftover popup from a previously installed HUD version.
++    doc.getElementById('progression-task-popup')?.remove();
+     hook0 = doc.getElementById('overview-extra-hook-0');
+     hook1 = doc.getElementById('overview-extra-hook-1');
+ 
+     // Hook script exit to clean up after ourselves.
+-    ns.atExit(() => hook1.innerHTML = hook0.innerHTML = "")
++    ns.atExit(() => { if(hook0)hook0.innerHTML=""; if(hook1)hook1.innerHTML=""; });
+ 
+     addCSS(doc);
+ 
+-    prepareHudElements(await getHudData(ns, bitNode, dictSourceFiles, options))
+-
+     // Main stats update loop
+     while (true) {
+         try {
+             const hudData = await getHudData(ns, bitNode, dictSourceFiles, options)
+ 
++            // React can recreate the overview hooks when changing game pages.
++            const h0=doc.getElementById("overview-extra-hook-0"), h1=doc.getElementById("overview-extra-hook-1");
++            if (h0 && h1 && (h0!==hook0 || h1!==hook1 || !nodeMap[makeID(hudData[0][0])+"-title"]?.[2]?.isConnected)) {
++                hook0=h0; hook1=h1; hook0.innerHTML=""; hook1.innerHTML=""; nodeMap={};
++                prepareHudElements(hudData);
++            }
+             // update HUD elements with info collected above.
+-            for (const [header, show, formattedValue, toolTip] of hudData) {
++            for (const [header, show, formattedValue, toolTip] of (h0&&h1?hudData:[])) {
+                 // Ensure values are never shown glued to the header by adding a non-breaking space to the left of each. 
+                 const paddedValue = formattedValue == null ? null : ' ' + formattedValue?.trim();
+                 updateHudElement(header, show, paddedValue, toolTip)
+@@ -331,6 +337,7 @@ async function getHudData(ns, bitNode, dictSourceFiles, options) {
+     return hudData
+ }
+ 
++
+ // PROGRESSION-HUD-V1
+ 
+ let progressionSample = null;
+@@ -339,7 +346,7 @@ let progressionFaction = "";
+ 
+ function progressionJson(ns, file) {
+     try {
+-        return JSON.parse(ns.read(file));
++        return JSON.parse(ns.read(file)) ?? {};
+     } catch {
+         return {};
+     }
+@@ -511,7 +531,8 @@ function addCSS(doc) {
+     let priorCss = doc.getElementById("statsCSS");
+     if (priorCss) priorCss.parentNode.removeChild(priorCss); // Remove old CSS to facilitate tweaking css above
+     // Hopefully this logic remains valid for detecting which element is the HUD draggable window
+-    const hudParent = doc.getElementsByClassName(`MuiCollapse-root`)[0].parentElement;
++    const hudParent = doc.getElementById("overview-extra-hook-0")?.closest(".MuiCollapse-root")?.parentElement ??
++        doc.querySelector('[aria-label="expand or collapse character overview"]')?.closest(".MuiPaper-root");
+     if (hudParent) hudParent.style.zIndex = 1E4; // Tail windows start around 1500, this should keep the HUD above them
+     doc.head.insertAdjacentHTML('beforeend', css(hudParent ? eval('window').getComputedStyle(hudParent) : null));
+ }

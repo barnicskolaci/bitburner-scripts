@@ -37,7 +37,9 @@ try {
         tprint: () => {},
     });
 
+    window.bbInspectionPauseUntil = Date.now() + 60000;
     await main(makeNs({ start: true, stop: false, status: false, quiet: true, debug: false, 'single-key': false }));
+    assert.equal(window.bbInspectionPauseUntil, undefined);
     assert.equal(window.tmrAutoInf, 73);
     assert.equal(window.bbInfPerformance.version, 'v3');
     assert.equal(typeof document.__bbInfKeyShim?.restore, 'function');
@@ -57,6 +59,10 @@ try {
     assert.equal(document.__bbInfKeyShim.count(), 0);
 
     await main(makeNs({ start: false, stop: true, status: false, quiet: true, debug: false, 'single-key': false }));
+    assert.ok(window.bbInspectionPauseUntil > Date.now());
+    const pausedUntil = window.bbInspectionPauseUntil;
+    await main(makeNs({ stop: true, 'internal-stop': true, quiet: true }));
+    assert.equal(window.bbInspectionPauseUntil, pausedUntil);
     assert.deepEqual(cleared, [73]);
     assert.equal(window.tmrAutoInf, undefined);
     assert.equal(document.__bbInfKeyShim, undefined);

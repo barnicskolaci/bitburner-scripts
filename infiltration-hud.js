@@ -1,3 +1,4 @@
+import { getActiveBenchmarkFile } from './benchmark-policy.js';
 function isInfiltrationAttempt(value) {
     return typeof value === 'object' && value !== null &&
         Reflect.get(value, 'event') === 'infiltration_attempt';
@@ -163,13 +164,23 @@ export async function main(ns) {
         if (!paused && body.textContent !== summary)
             body.textContent = summary;
     }
-    readFile("benchmark-backup.txt");
-    readFile("benchmark.txt");
+    let activeFile = getActiveBenchmarkFile(ns);
+    if (activeFile)
+        readFile(activeFile);
     render();
     status.textContent = "Live: refresh every 30s.";
     while (!closed && root.isConnected) {
         await ns.sleep(30000);
-        if (!paused && !closed && root.isConnected && readFile("benchmark.txt"))
+        if (paused || closed || !root.isConnected)
+            continue;
+        const currentFile = getActiveBenchmarkFile(ns);
+        if (!currentFile)
+            continue;
+        if (currentFile !== activeFile) {
+            sources.clear();
+            activeFile = currentFile;
+        }
+        if (readFile(activeFile))
             render();
     }
 }

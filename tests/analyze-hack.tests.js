@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { autocomplete, main } from '../analyze-hack.js';
 
 const expectedFlags = [
-    'all', 'silent', 'at-hack-level', 'hack-percent', 'include-hacknet-ram', 'disable-formulas-api',
+    'all', 'silent', 'at-hack-level', 'hack-percent', 'include-hacknet-ram', 'disable-formulas-api', 'automated',
 ];
 let autocompleteSchema;
 assert.deepEqual(autocomplete({ flags: schema => { autocompleteSchema = schema; } }, []), []);

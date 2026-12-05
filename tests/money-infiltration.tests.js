@@ -56,4 +56,16 @@ function makeNs(overrides = {}) {
     assert.equal(JSON.parse(writes.at(-1)[1]).reason, 'no-feasible-target');
 }
 
-console.log('3 money infiltration admission, stop-threshold, and retry checks passed');
+{
+    const originalNow = Date.now;
+    Date.now = () => 1000;
+    globalThis.window = { bbInspectionPauseUntil: 11000 };
+    try {
+        const delays = [];
+        const { ns, writes } = makeNs({ ns: { sleep: async ms => delays.push(ms), ps: () => assert.fail('pause should precede admission') } });
+        await main(ns);
+        assert.deepEqual(delays, [5000]);
+        assert.equal(JSON.parse(writes.at(-1)[1]).reason, 'manual-inspection-pause');
+    } finally { delete globalThis.window; Date.now = originalNow; }
+}
+console.log('4 money infiltration admission, pause, stop-threshold, and retry checks passed');

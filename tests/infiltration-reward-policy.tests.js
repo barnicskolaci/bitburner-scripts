@@ -1,4 +1,5 @@
 import {parseRewardQuote,demandMultiplier,decayFloors,readDemand,observeDemand,recordDemand,rankRewardPlan,chooseRewardLocation,allowSpareXp,recoverSpareCeiling} from "../infiltration-reward-policy.js";
+import * as worker from "../work-for-factions.js";
 let n=0;const eq=(a,b)=>{if(JSON.stringify(a)!==JSON.stringify(b))throw Error(JSON.stringify([a,b]));n++;};const ok=a=>{if(!a)throw Error("assertion "+n);n++;};
 eq(parseRewardQuote("$3.08b"),3.08e9);eq(parseRewardQuote("92.6k"),92600);eq(parseRewardQuote("1,234.50"),1234.5);eq(parseRewardQuote("1.2e+6"),1.2e6);eq(parseRewardQuote("n/a"),null);
 eq(demandMultiplier(0),1);eq(demandMultiplier(40),0);ok(decayFloors(20,50000)<8);
@@ -40,4 +41,12 @@ eq(extreme.waitMs,30000);eq(extreme.nextReward,0);ok(Number.isFinite(extreme.eta
 eq(rankRewardPlan({base:100,clearance:5,runMs:10000,remaining:0}),null);
 ok(rankRewardPlan({base:100,clearance:5,runMs:10000,successRate:NaN}).rate>0);
 eq(parseRewardQuote("1.2Q"),1.2e18);eq(parseRewardQuote("12,34"),null);
+const selectLocations = (preferred, isCoolingDown = () => false) => {
+    ok(typeof worker.selectRepInfiltrationLocations === "function");
+    return worker.selectRepInfiltrationLocations([fast, slow], preferred, isCoolingDown);
+};
+eq(selectLocations("A|slow"), [slow]);
+eq(selectLocations("A|slow", name => name === "slow"), [slow]);
+eq(selectLocations("B|unreachable", name => name === "slow"), [fast]);
+eq(selectLocations("", name => name === "fast"), [slow]);
 console.log(n+" reward and spare RAM tests passed");
