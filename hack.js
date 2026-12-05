@@ -1,7 +1,7 @@
 import { allowSpareXp, recoverSpareCeiling } from './infiltration-reward-policy.js';
 import { writeBenchmark, benchmarkClock } from './benchmark-policy.js';
 import { formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort, hashCode, disableLogs, log, getFilePath, getConfiguration, getNsDataThroughFile_Custom, runCommand_Custom, waitForProcessToComplete_Custom, tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom, getFnRunViaNsExec, tail, autoRetry, getErrorInfo } from './helpers.js';
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan, fitHybridBatches } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan, fitHybridBatches, hybridXpLaunchDue } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 import { buildHackBatchTiming, getDescendingThreadOrder, getFullStealGrowPlan, getGrowThreadsNeededAfterTheft, getHackPerformanceSnapshot, getHackThreadAdjustment, getHackThreadsNeeded, getOptimalPacedCycles, getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy, getWeakenThreadsNeededAfterGrowth, getWeakenThreadsNeededAfterTheft, isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads, } from './hack-schedule-policy.js';
 let options;
@@ -200,7 +200,7 @@ export async function main(ns) {
     let homeSharePendingRam = 0;
     let hybridEnabled = false, hybridMoneyPhase = false, hybridAllocation = null, hybridBudget = null;
     let hybridXpTarget = null, hybridXpTargets = new Set(), hybridMoneyTargets = new Set();
-    let hybridSampleAt = 0, hybridPassiveSample = null, hybridLastXpLaunch = 0;
+    let hybridSampleAt = 0, hybridPassiveSample = null, hybridLastXpLaunch = 0, hybridXpWaveEnd = 0;
     let hybridRolling = false, hybridDensity = null, hybridPipelines = new Map(), hybridActive = new Map(), hybridOwnedXp = [], hybridLate = 0, hybridLastTune = 0, hybridReclaimed = 0, hybridLastReclaim = 0, hybridFailures = 0, hybridRegressions = 0, hybridExplicitSpacing = null, hybridExplicitCap = null;
     let hybridLaunchPids = null, hybridSeq = 0, hybridLoopDeadline = 0, hybridPriorMoneyDemand = false;
     // Limit game-engine process overhead, not only in-game RAM usage.
@@ -396,6 +396,7 @@ export async function main(ns) {
         hybridSampleAt = 0;
         hybridPassiveSample = null;
         hybridLastXpLaunch = 0;
+        hybridXpWaveEnd = 0;
         hybridPriorMoneyDemand = false;
         hybridRolling = false;
         hybridDensity = null;
@@ -2425,7 +2426,7 @@ export async function main(ns) {
         return hybridBudget && hybridBudget.moneyTarget > 0 ? hybridMoneyAfter() / hybridBudget.moneyTarget : 0;
     }
     async function farmHybridXp(ns, moneyDemand) {
-        if (!hybridXpTarget || !hybridBudget || Date.now() - hybridLastXpLaunch < 5000)
+        if (!hybridXpTarget || !hybridBudget || !hybridXpLaunchDue({ now: Date.now(), lastLaunch: hybridLastXpLaunch, waveEnd: hybridXpWaveEnd }))
             return;
         const target = getServerByName(hybridXpTarget);
         if (!target || !target.hasRoot() || !target.canHack() || await target.isTargeting(false) || await target.isPrepping(false))
@@ -2441,6 +2442,7 @@ export async function main(ns) {
             return;
         hybridLastXpLaunch = Date.now();
         const start = Date.now() + queueDelay;
+        hybridXpWaveEnd = start + target.timeToWeaken();
         if (!hybridRolling) {
             await arbitraryExecution(ns, weak, threads, [target.name, start, target.timeToWeaken(), "weakenForXp",
                 ...getFlagsArgs("weak", target.name, false, true)], null, true, true);

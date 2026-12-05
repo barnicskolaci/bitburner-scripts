@@ -8,7 +8,7 @@ import {
     tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom,
     getFnRunViaNsExec, tail, autoRetry, getErrorInfo
 } from './helpers.js'
-import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan, fitHybridBatches } from './infrastructure-policy.js';
+import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan, fitHybridBatches, hybridXpLaunchDue } from './infrastructure-policy.js';
 import type { InfrastructureSnapshot, HybridAllocation, HybridRamBudget, HybridDensity } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
 import {
@@ -287,7 +287,7 @@ export async function main(ns: NS): Promise<void> {
     type HybridActiveTarget = { ids: Set<string>; lastEnd: number; late?: boolean };
     let hybridEnabled=false, hybridMoneyPhase=false, hybridAllocation: HybridAllocation | null=null, hybridBudget: HybridRamBudget | null=null;
     let hybridXpTarget: string | null=null, hybridXpTargets=new Set<string>(), hybridMoneyTargets=new Set<string>();
-    let hybridSampleAt=0, hybridPassiveSample: Record<string, number> | null=null, hybridLastXpLaunch=0;
+    let hybridSampleAt=0, hybridPassiveSample: Record<string, number> | null=null, hybridLastXpLaunch=0, hybridXpWaveEnd=0;
     let hybridRolling=false, hybridDensity: HybridDensity | null=null, hybridPipelines=new Map<string, HybridPipeline>(), hybridActive=new Map<string, HybridActiveTarget>(), hybridOwnedXp: { pid: number; ram: number }[]=[], hybridLate=0, hybridLastTune=0, hybridReclaimed=0, hybridLastReclaim=0, hybridFailures=0, hybridRegressions=0, hybridExplicitSpacing: number | null=null, hybridExplicitCap: number | null=null;
     let hybridLaunchPids: number[] | null=null, hybridSeq=0,hybridLoopDeadline=0,hybridPriorMoneyDemand=false;
     // Limit game-engine process overhead, not only in-game RAM usage.
@@ -482,7 +482,7 @@ export async function main(ns: NS): Promise<void> {
         hybridEnabled=!options['disable-hybrid-allocation']&&!xpOnly&&!moneyFocus&&!hackOnly&&!loopingMode&&!options.i&&
             bitNodeN!==8&&ns.getServerMaxRam("home")>=32;
         hybridMoneyPhase=false;hybridAllocation=null;hybridBudget=null;hybridXpTarget=null;
-        hybridSampleAt=0;hybridPassiveSample=null;hybridLastXpLaunch=0;
+        hybridSampleAt=0;hybridPassiveSample=null;hybridLastXpLaunch=0;hybridXpWaveEnd=0;
         hybridPriorMoneyDemand=false;hybridRolling=false;hybridDensity=null;hybridPipelines=new Map<string, HybridPipeline>();hybridActive=new Map<string, HybridActiveTarget>();hybridOwnedXp=[];hybridLate=0;hybridLastTune=0;hybridReclaimed=0;hybridLastReclaim=0;hybridFailures=0;hybridRegressions=0;hybridLaunchPids=null;hybridSeq=0;
         recoveryThreadPadding = options['recovery-thread-padding'];
         maxLoopTime = moneyFocus ? Math.max(defaultMaxLoopTime, options['money-focus-max-loop-time']) : defaultMaxLoopTime;
@@ -2398,7 +2398,7 @@ export async function main(ns: NS): Promise<void> {
         return hybridBudget&&hybridBudget.moneyTarget>0?hybridMoneyAfter()/hybridBudget.moneyTarget:0;
     }
     async function farmHybridXp(ns: NS,moneyDemand: boolean): Promise<void> {
-        if(!hybridXpTarget||!hybridBudget||Date.now()-hybridLastXpLaunch<5000)return;
+        if(!hybridXpTarget||!hybridBudget||!hybridXpLaunchDue({now:Date.now(),lastLaunch:hybridLastXpLaunch,waveEnd:hybridXpWaveEnd}))return;
         const target=getServerByName(hybridXpTarget);
         if(!target||!target.hasRoot()||!target.canHack()||await target.isTargeting(false)||await target.isPrepping(false))return;
         const weak=getTool("weak");
@@ -2411,6 +2411,7 @@ export async function main(ns: NS): Promise<void> {
         if(threads<=0||threads*weak.cost<Math.max(weak.cost,hybridBudget.capacity*.005))return;
         hybridLastXpLaunch=Date.now();
         const start=Date.now()+queueDelay;
+        hybridXpWaveEnd=start+target.timeToWeaken();
         if(!hybridRolling){
             await arbitraryExecution(ns,weak,threads,[target.name,start,target.timeToWeaken(),"weakenForXp",
                 ...getFlagsArgs("weak",target.name,false,true)],null,true,true);return;

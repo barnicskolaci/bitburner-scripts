@@ -4,7 +4,7 @@ Project guidance for coding agents in `bitburner-scripts`.
 
 ## Core Rules
 
-- Reply to the user in Ukrainian. Keep responses concise and direct.
+- Reply in the user's language. Keep responses concise and direct.
 - Prefer minimal, targeted patches; preserve the script-oriented Bitburner architecture and do not rewrite working subsystems for cleanup alone.
 - Verify behavior, state, and root cause from code or runtime evidence before changing anything. Favor pragmatic fixes over theoretical refactors.
     - Use `apply_patch` for file edits. After JS edits, run `node --check` on each edited script.

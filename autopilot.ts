@@ -578,6 +578,7 @@ export async function main(ns: NS): Promise<void> {
             }
         } catch {}
         if (!options['no-tail-windows']) applyAutopilotTailLayout(ns);
+        ensureAutoUpdater(ns);
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
         if (handlePreCasinoBootstrap(ns, player)) {
@@ -1895,6 +1896,15 @@ export async function main(ns: NS): Promise<void> {
 
     /** Helper to launch a script and log whether if it succeeded or failed
      * @param {NS} ns */
+    function ensureAutoUpdater(ns: NS) {
+        try {
+            const cfg = JSON.parse(ns.read("auto-update.txt") || "{}");
+            if (!cfg.enabled || ns.getServerMaxRam("home") < 64) return;
+            if (ns.ps("home").some(p => p.filename === "auto-update.js")) return;
+            if (ns.run("auto-update.js", 1)) log(ns, "INFO: Relaunched auto-update.js");
+        } catch { }
+    }
+
     function launchScriptHelper(ns: NS, baseScriptName: string, args: AutopilotScriptArgument[] = [], convertFileName = true, { silentSuccess = false } = {}) {
         if (!options['no-tail-windows']) {
             tail(ns); // If we're going to be launching scripts, show our tail window so that we can easily be killed if the user wants to interrupt.
@@ -1954,13 +1964,19 @@ export async function main(ns: NS): Promise<void> {
             } catch { /* Keep manual defaults if the game UI is not mounted. */ }
         }
         if (![width,height,x,y].every(Number.isFinite) || width <= 0 || height <= 0 || x < 0 || y < 0) return;
-        const key = [width,height,x,y].join(":");
+        const workPid = ns.ps("home").find(p => /(?:^|\/)work-for-factions\.js$/.test(p.filename))?.pid ?? 0;
+        const key = [width,height,x,y,workPid].join(":");
         if (!force && key === lastTailLayout) return;
         try {
             ns.ui.resizeTail(width, height, ns.pid);
             ns.ui.moveTail(x, y, ns.pid);
             lastTailLayout = key;
         } catch { /* Tail may not yet be open. */ }
+        if (workPid) try {
+            const workHeight = Number(options['work-tail-height']) > 0 ? Number(options['work-tail-height']) : height;
+            ns.ui.resizeTail(width, workHeight, workPid);
+            ns.ui.moveTail(x, y + height, workPid);
+        } catch { /* Work tail may not be open. */ }
     }
 
     function isRecord(value: unknown): value is Record<string, unknown> {

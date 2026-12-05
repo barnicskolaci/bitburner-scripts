@@ -25,6 +25,17 @@ export function progressionHomeRamFloor(scriptRam: readonly number[], reserve = 
     (Number.isFinite(reserve) && reserve > 0 ? reserve : 0);
   return Math.max(32, 2 ** Math.ceil(Math.log2(Math.max(1, required))));
 }
+export function hackRunnerHomeRamFloor({running, homeMaxRam, homeUsedRam, hackRam, reserve=0}: {running: boolean; homeMaxRam: number; homeUsedRam: number; hackRam: number; reserve?: number}): number {
+    if(running||![homeMaxRam,homeUsedRam,hackRam].every(Number.isFinite)||hackRam<=0||homeMaxRam<=0)return 0;
+    const keep=Number.isFinite(reserve)&&reserve>0?reserve:0;
+    if(homeMaxRam-homeUsedRam-hackRam>=keep)return 0;
+    return progressionHomeRamFloor([homeUsedRam,hackRam],keep);
+}
+export function workForFactionsHomeSlot({enabled, homeMaxRam, reserve=0, wffRam, hackRam}: {enabled: boolean; homeMaxRam: number; reserve?: number; wffRam: number; hackRam: number}): number {
+    if(!enabled||![homeMaxRam,wffRam,hackRam].every(Number.isFinite)||wffRam<=0||homeMaxRam<=0)return 0;
+    const keep=Number.isFinite(reserve)&&reserve>0?reserve:0;
+    return homeMaxRam>=2*(keep+wffRam+Math.max(0,hackRam))?wffRam:0;
+}
 export function bn3VictoryPreparation(node: number, installed: number, required = 30): boolean {
   return node === 3 && Number.isFinite(required) && required > 0 && installed >= required;
 }
