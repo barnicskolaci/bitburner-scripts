@@ -443,6 +443,26 @@ async function mainLoop(ns) {
         writeBenchmark(ns, { event: "sleeve_progress", sleeves: sleeveInfo.map((s, i) => ({ i, shock: s.shock, sync: s.sync, skills: s.skills, task: task[i] })) }, "sleeve", resetInfo);
     }
     const shockPlan = await getGangShockPlan(ns, resetInfo, sleeveInfo, playerInfo, trainingReserve);
+    sleeveRepFactions = [];
+    if (gangHasNoValue() && (4 in ownedSourceFiles) && !options.crime) {
+        try {
+            const found = await getNsDataThroughFile(ns, `(() => {
+                const owned = new Set(ns.singularity.getOwnedAugmentations(true)), skip = new Set(JSON.parse(ns.args[0]));
+                return ns.getPlayer().factions.filter(f => !skip.has(f)).map(f => {
+                    const rep = ns.singularity.getFactionRep(f);
+                    const gaps = ns.singularity.getAugmentationsFromFaction(f)
+                        .filter(a => a !== "NeuroFlux Governor" && !owned.has(a))
+                        .map(a => ns.singularity.getAugmentationRepReq(a) - rep).filter(g => g > 0);
+                    return { f, gap: gaps.length ? Math.min(...gaps) : -1 };
+                }).filter(x => x.gap > 0).sort((a, b) => a.gap - b.gap).map(x => x.f);
+            })()`, '/Temp/sleeve-rep-factions.txt', [JSON.stringify(["Shadows of Anarchy", "Bladeburners", playerWorkInfo.type == "FACTION" ? playerWorkInfo.factionName : ""])]);
+            if (Array.isArray(found))
+                sleeveRepFactions = found.filter((f) => typeof f === 'string');
+        }
+        catch {
+            sleeveRepFactions = [];
+        }
+    }
     for (let i = 0; i < numSleeves; i++) {
         let sleeve = sleeveInfo[i]; // For convenience, merge all sleeve stats/info into one object
         if (!sleeve)
@@ -641,9 +661,15 @@ export function chooseGangProgression({ sleeves, karma, node = {}, crimes = fall
         alternatives: alternatives.map(({ recovery, training, portion, etaSeconds, earned }) => ({ recovery, training, portion, etaSeconds, earned })) };
 }
 let gangShockSample = null, gangShockPlan = null, gangNodeMults = {};
+/** BN8 (GangSoftcap 0, GangUniqueAugs 0): a gang earns nothing and offers no augs, so gang karma is wasted sleeve time. */
+function gangHasNoValue() {
+    return Number(gangNodeMults['GangSoftcap'] ?? 1) <= 0 && Number(gangNodeMults['GangUniqueAugs'] ?? 1) <= 0;
+}
+/** Joined factions with unowned augs, nearest rep gap first (excluding the player's own work faction). Refreshed each loop. */
+let sleeveRepFactions = [];
 async function getGangShockPlan(ns, reset, sleeves, player, trainingReserve) {
     if (!sleeves.length || reset.currentNode === 2 || playerInGang || !(2 in ownedSourceFiles) || options.crime ||
-        options["disable-gang-homicide-priority"] || ns.heart.break() <= -54000) {
+        options["disable-gang-homicide-priority"] || ns.heart.break() <= -54000 || gangHasNoValue()) {
         gangShockSample = gangShockPlan = null;
         return null;
     }
@@ -771,7 +797,7 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
     }
     // Gang karma survives augmentation installs; use ready sleeves before optional training.
     // Leave low-chance sleeves training, and respect shock/sync and explicit crime overrides.
-    const needsGangKarma = resetInfo.currentNode !== 2 && !playerInGang &&
+    const needsGangKarma = resetInfo.currentNode !== 2 && !playerInGang && !gangHasNoValue() &&
         !options['disable-gang-homicide-priority'] && !options.crime &&
         (2 in ownedSourceFiles) && ns.heart.break() > -54000;
     if (needsGangKarma && (!canTrain ||
@@ -812,6 +838,17 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
             }
             return ["study hacking (" + univ + ")", "ns.sleeve.setToUniversityCourse(ns.args[0], ns.args[1], ns.args[2])",
                 [i, univ, ns.enums.UniversityClassType.algorithms], "contributing synchronized hacking XP to player"];
+        }
+    }
+    // BN8 short install cycles: sleeve stats reset at every install, so rep toward the next batch beats training.
+    // Each synchronized sleeve takes its own faction (one sleeve per faction); the follow sleeve keeps helping the player.
+    if (gangHasNoValue() && sleeveRepFactions.length && !(i == followPlayerSleeve && playerWorkInfo.type == "FACTION")) {
+        const slot = playerWorkInfo.type == "FACTION" && followPlayerSleeve !== undefined && followPlayerSleeve >= 0 && i > followPlayerSleeve ? i - 1 : i;
+        const faction = sleeveRepFactions[slot];
+        if (faction) {
+            const work = works[workByFaction[faction] || 0];
+            return [`work for faction '${faction}' (${work})`, `ns.sleeve.setToFactionWork(ns.args[0], ns.args[1], ns.args[2])`,
+                [i, faction, work], `earning rep with ${faction} for the next short install cycle (${work} work).`];
         }
     }
     // Train if our sleeve's physical stats aren't where we want them
