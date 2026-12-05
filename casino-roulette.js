@@ -162,9 +162,6 @@ function __wbindgen_number_new(arg0) {
     const ret = arg0;
     return addHeapObject(ret);
 }
-function isIterable(value) {
-    return typeof value === 'object' && value !== null && Symbol.iterator in value;
-}
 function isNumberSet(value) {
     if (!(value instanceof Set))
         return false;
@@ -174,61 +171,35 @@ function isNumberSet(value) {
             return false;
     return true;
 }
+const glue = (idx) => getObject(idx);
 function __wbg_new_d3f5e2455fbcbc40(arg0) {
-    const source = getObject(arg0);
-    // wasm-bindgen calls `new Set()` with undefined for an empty set (the original JS was `new Set(getObject(arg0))`).
-    // Throwing here killed roulette on its first spin after every install (2026-12-05 14:59).
-    if (source !== undefined && source !== null && !isIterable(source))
-        throw new TypeError('Expected iterable data for the roulette seed set.');
-    const ret = new Set(source ?? undefined);
+    const ret = new Set(getObject(arg0));
     return addHeapObject(ret);
 }
 function __wbg_valueOf_7d8df3cd4f3f583b(arg0) {
-    const ret = Object(getObject(arg0)).valueOf();
-    if (typeof ret !== 'number')
-        throw new TypeError('Roulette seed value was not numeric.');
+    const ret = glue(arg0).valueOf();
     return ret;
 }
 function __wbg_add_6882d59758c3b3ad(arg0, arg1) {
-    const set = getObject(arg0);
-    if (!(set instanceof Set))
-        throw new TypeError('Expected a roulette seed set.');
-    const ret = set.add(getObject(arg1));
+    const ret = glue(arg0).add(getObject(arg1));
     return addHeapObject(ret);
 }
 function __wbg_clear_3e9343f6ab9a7b57(arg0) {
-    const set = getObject(arg0);
-    if (!(set instanceof Set))
-        throw new TypeError('Expected a roulette seed set.');
-    set.clear();
+    glue(arg0).clear();
 }
 function __wbg_buffer_085ec1f694018c4f(arg0) {
-    const view = getObject(arg0);
-    if (!ArrayBuffer.isView(view))
-        throw new TypeError('Expected a typed array in the roulette seed solver.');
-    const ret = view.buffer;
+    const ret = glue(arg0).buffer;
     return addHeapObject(ret);
 }
 function __wbg_new_c13cb67c90ba8a3b(arg0) {
-    const source = getObject(arg0);
-    const ret = source instanceof ArrayBuffer ? new Float64Array(source)
-        : ArrayBuffer.isView(source) ? new Float64Array(source.buffer, source.byteOffset, source.byteLength / Float64Array.BYTES_PER_ELEMENT)
-            : isIterable(source) ? Float64Array.from(source, value => typeof value === 'number' ? value : Number(value))
-                : (() => { throw new TypeError('Expected numeric data for the roulette seed solver.'); })();
+    const ret = new Float64Array(getObject(arg0));
     return addHeapObject(ret);
 }
 function __wbg_set_b20a627e8989efba(arg0, arg1, arg2) {
-    const target = getObject(arg0);
-    const source = getObject(arg1);
-    if (!(target instanceof Float64Array) || !(source instanceof Float64Array))
-        throw new TypeError('Expected numeric typed arrays in the roulette seed solver.');
-    target.set(source, arg2 >>> 0);
+    glue(arg0).set(getObject(arg1), arg2 >>> 0);
 }
 function __wbg_length_03bae01bc9263bac(arg0) {
-    const value = getObject(arg0);
-    if (typeof value !== 'object' || value === null || !('length' in value) || typeof value.length !== 'number')
-        throw new TypeError('Expected a length-bearing roulette solver value.');
-    const ret = value.length;
+    const ret = glue(arg0).length;
     return ret;
 }
 function __wbindgen_throw(arg0, arg1) {
