@@ -92,6 +92,21 @@ export async function main(ns) {
     const e = (type, props, ...children) => React.createElement(type, props, ...children);
     let message = "";
     let dirty = true;
+    // Click handlers run outside the script, where ns calls throw ("concurrent calls" while ns.sleep is pending).
+    // So a click only queues its action; the main loop runs it between sleeps.
+    const pending = [];
+    const runPending = () => {
+        while (pending.length) {
+            const action = pending.shift();
+            try {
+                action?.();
+            }
+            catch (error) {
+                message = `Action failed: ${String(error)}`;
+            }
+            dirty = true;
+        }
+    };
     const save = (overrides, note) => {
         ns.write(policyOverridesFile, serializePolicyOverrides(overrides), "w");
         message = note;
@@ -134,7 +149,7 @@ export async function main(ns) {
         const h = (text) => e("div", { style: { color: th.primary, fontWeight: "bold", marginBottom: "2px" } }, text);
         const line = (label, value, color = th.primary) => e("div", { style: { display: "flex" } }, e("span", { style: { color: th.secondary, width: "130px", flexShrink: 0 } }, label), e("span", { style: { color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, String(value ?? "—")));
         const btn = (text, on, onClick, title = "") => e("button", {
-            onClick, title,
+            onClick: () => { pending.push(onClick); }, title,
             style: { margin: "2px", padding: "2px 6px", cursor: "pointer", fontFamily: "monospace", fontSize: "13px", minWidth: "118px",
                 background: on === null ? "#1a1a2e" : on ? "#0b2e0b" : "#3a0d0d",
                 color: on === null ? "#9ecbff" : on ? "#7dff7d" : "#ff8a8a",
@@ -163,7 +178,9 @@ export async function main(ns) {
         ns.clearLog();
         ns.printRaw(e("div", null, status, policies, modulesBox, footer));
         dirty = false;
-        for (let i = 0; i < 20 && !dirty; i++)
+        for (let i = 0; i < 20 && !dirty; i++) {
             await ns.sleep(100);
+            runPending();
+        }
     }
 }
