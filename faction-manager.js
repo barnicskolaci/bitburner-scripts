@@ -401,7 +401,20 @@ const argsSchema = [
     ['unique', false], // When displaying cumulative stats by faction, only include augs not given by a faction further up the list
 ];
 function getFactionOptions(ns) {
-    return getConfiguration(ns, argsSchema);
+    return normalizeFactionOptions(getConfiguration(ns, argsSchema));
+}
+/** ns.flags returns a string for null-default options, so autopilot/daemon's `--verbose false` arrives as "false".
+ * Coerce it to a boolean; otherwise isFactionOptions rejects the options and main() exits without doing anything. */
+export function normalizeFactionOptions(value) {
+    if (!isRecord(value))
+        return value;
+    const record = value;
+    const verbose = record['verbose'];
+    if (typeof verbose === 'string') {
+        const text = verbose.trim().toLowerCase();
+        record['verbose'] = text === '' ? null : !(text === 'false' || text === '0' || text === 'no');
+    }
+    return record;
 }
 function isFactionOptions(value) {
     if (!isRecord(value))
@@ -487,7 +500,11 @@ function applyPurchaseMode(ns, runOptions) {
 export async function main(ns) {
     ns.disableLog('disableLog');
     const configuredOptions = getFactionOptions(ns);
-    if (!isFactionOptions(configuredOptions) || await instanceCount(ns) > 1)
+    if (!isFactionOptions(configuredOptions)) {
+        log(ns, `ERROR: faction-manager.js received invalid options: ${JSON.stringify(configuredOptions)}`, true, 'error');
+        return;
+    }
+    if (await instanceCount(ns) > 1)
         return; // Prevent multiple instances of this script from being started, even with different args.
     const runOptions = configuredOptions;
     explicitNoNeuroFlux = runOptions['neuroflux-disabled'] || runOptions['purchase-mode'] === "no-neuroflux";

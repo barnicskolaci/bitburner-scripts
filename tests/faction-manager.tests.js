@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { main } from '../faction-manager.js';
+import { main, normalizeFactionOptions } from '../faction-manager.js';
 import { createNs } from './faction-manager-harness.js';
 
 const duplicate = createNs({ otherPids: [4, 9] });
@@ -12,4 +12,12 @@ assert.equal(invalidMode.calls.commands.length, 1, 'invalid profile exits after 
 assert.match(invalidMode.calls.terminal[0], /Unknown --purchase-mode/);
 assert.equal(invalidMode.calls.toasts[0].style, 'error');
 
-console.log('2 faction manager duplicate-admission and purchase-profile checks passed');
+// autopilot/daemon pass `--verbose false`; ns.flags returns the string "false" for the null-default option.
+assert.equal(normalizeFactionOptions({ verbose: 'false' }).verbose, false);
+assert.equal(normalizeFactionOptions({ verbose: 'true' }).verbose, true);
+assert.equal(normalizeFactionOptions({ verbose: null }).verbose, null);
+const stringVerbose = createNs({ flags: { verbose: 'false' }, otherPids: [4, 9] });
+assert.equal(await main(stringVerbose), undefined);
+assert.equal(stringVerbose.calls.commands.length, 1, 'string --verbose false passes option validation and reaches the admission check');
+
+console.log('3 faction manager duplicate-admission, purchase-profile and verbose-string checks passed');
