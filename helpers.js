@@ -469,7 +469,7 @@ export async function runCommand_Custom(ns, fnRun, command, fileName, args = [],
         // To avoid false positives, narrow these to "whole word" matches (no alpha characters on either side)
         .filter(e => new RegExp(`(^|[^\\w])${e}([^\\w]|\$)`).test(command));
     let script = (importFunctions.length > 0 ? `import { ${importFunctions.join(", ")} } from 'helpers.js'\n` : '') +
-        `export async function main(ns: NS) { ${command} }`;
+        `export async function main(ns) { ${command} }`;
     fileName = fileName || getDefaultCommandFileName(command, '.js');
     if (verbose)
         log(ns, `INFO: Using a temporary script (${fileName}) to execute the command:` +

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   formatDuration, formatMoney, formatNumber, formatNumberShort, formatRam,
-  getConfiguration, getFilePath, jsonReplacer, jsonReviver, parseShortNumber, pathJoin, unEscapeArrayArgs,
+  getConfiguration, getFilePath, jsonReplacer, jsonReviver, parseShortNumber, pathJoin, unEscapeArrayArgs, runCommand_Custom,
 } from '../helpers.js';
 
 assert.equal(formatMoney(1234), '$1.234k');
@@ -44,4 +45,16 @@ assert.ok(Number.isNaN(roundTrip.notANumber));
 assert.equal(roundTrip.big, 12n);
 assert.deepEqual([...roundTrip.map], [['a', 1]]);
 assert.deepEqual([...roundTrip.set], ['x']);
+const files = new Map();
+const ns = {
+  print() {}, tprint() {}, disableLog() {},
+  ui: { getGameInfo: () => ({ versionNumber: 44 }) },
+  read: file => files.get(file) ?? '',
+  write: (file, contents) => files.set(file, contents),
+};
+const pid = await runCommand_Custom(ns, () => 123, 'ns.getPlayer()', '/Temp/player.js');
+assert.equal(pid, 123);
+const generated = files.get('/Temp/player.js');
+const checked = spawnSync(process.execPath, ['--input-type=module', '--check'], { input: generated, encoding: 'utf8' });
+assert.equal(checked.status, 0, `temporary script must be valid JavaScript: ${checked.stderr}`);
 console.log('Helper formatting, paths, JSON transport, and argument unescaping passed');
