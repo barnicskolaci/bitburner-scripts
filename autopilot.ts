@@ -1661,6 +1661,8 @@ export async function main(ns: NS): Promise<void> {
      *  Ported from claude/exciting-bardeen-alynup b37bc32. */
     async function maybeCasinoInfiltration(ns: NS, player: { city: string }): Promise<boolean> {
         if (options['disable-casino-infiltration'] || homeRam <= 8) return false;
+        // Cash infiltration pays nothing where InfiltrationMoney is 0 (e.g. BN8); go straight to the casino.
+        if (!(Number(bitNodeMults?.InfiltrationMoney ?? 1) > 0)) return false;
         const runner = getFilePath('infiltration-runner.js');
         const running = findScriptHelper('infiltration-runner.js', getRunningScriptsDirect(ns),
             s => s.args.includes('--cash') && s.args.includes('MegaCorp'));

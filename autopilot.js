@@ -1629,6 +1629,9 @@ export async function main(ns) {
     async function maybeCasinoInfiltration(ns, player) {
         if (options['disable-casino-infiltration'] || homeRam <= 8)
             return false;
+        // Cash infiltration pays nothing where InfiltrationMoney is 0 (e.g. BN8); go straight to the casino.
+        if (!(Number(bitNodeMults?.InfiltrationMoney ?? 1) > 0))
+            return false;
         const runner = getFilePath('infiltration-runner.js');
         const running = findScriptHelper('infiltration-runner.js', getRunningScriptsDirect(ns), s => s.args.includes('--cash') && s.args.includes('MegaCorp'));
         if (running) {
