@@ -80,3 +80,31 @@ export function evaluateDaedalusXpHold({
   const deadline = priorDeadline > 0 ? priorDeadline : action === "hack-xp" && pendingUnique > 0 ? now + 15 * 60000 : 0;
   return { deadline, hold: action === "hack-xp" && pendingUnique > 0 && now < deadline };
 }
+
+export interface DaedalusShareSaleCorp { public: boolean; shareSaleCooldown?: number; numShares: number; sharePrice: number }
+export interface DaedalusShareSaleInput {
+  eligibility: DaedalusEligibilityResult | null | undefined;
+  corp: DaedalusShareSaleCorp | null | undefined;
+  cash: number;
+  inDaedalus?: boolean;
+  hasRedPill?: boolean;
+  target?: number;
+}
+export type DaedalusShareSalePlan = { shares: number; reason: string; gap?: number };
+
+// Corporate shares are illiquid wealth the invite gate ignores. Sell only when cash
+// is the last missing Daedalus requirement; oversize the order because the sale
+// price falls as shares are sold and the game allows one sale per cooldown.
+// Ported from claude/exciting-bardeen-alynup cedf919.
+export function planDaedalusShareSale({ eligibility, corp, cash, inDaedalus = false, hasRedPill = false, target = 100.5e9 }: DaedalusShareSaleInput): DaedalusShareSalePlan {
+  const none = (reason: string): DaedalusShareSalePlan => ({ shares: 0, reason });
+  if (inDaedalus || hasRedPill) return none("not-needed");
+  if (!eligibility || eligibility.missing !== 0 || !eligibility.skillReady) return none("other-requirements");
+  if (eligibility.cashReady) return none("cash-ready");
+  if (!corp?.public) return none("not-public");
+  if ((corp.shareSaleCooldown || 0) > 0) return none("cooldown");
+  if (!(corp.numShares > 0) || !(corp.sharePrice > 0) || !Number.isFinite(cash)) return none("no-shares");
+  const gap = Math.max(0, target - cash);
+  if (gap <= 0) return none("cash-ready");
+  return { shares: Math.min(corp.numShares, Math.ceil(2 * gap / corp.sharePrice)), reason: "sell", gap };
+}

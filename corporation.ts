@@ -7,6 +7,7 @@
 import type { NS } from '@ns';
 import { argsSchema } from './corporation-options.js';
 import { bn3EarlyIpo } from './victory-policy.js';
+import { evaluateDaedalusEligibility, planDaedalusShareSale } from './daedalus-eligibility-policy.js';
 import { formatMoney, formatNumberShort, getActiveSourceFiles, getStocksValue, getFilePath, getNsDataThroughFile } from './helpers.js';
 
 // Formatting for money and big numbers.
@@ -204,7 +205,7 @@ let myCorporation: CorporationData;
 let options: CorporationOptions;
 let verbose: boolean;
 let raisingCapital = 0; // Used to flag that we are trying to raise private funding
-let profitableSince=0,lastBribeAt=0;
+let profitableSince=0,lastBribeAt=0,lastShareSaleCheckAt=0;
 let extraReserve = 0; // Used when we're saving to fund a new product.
 let fillSpaceQueue: string[] = []; // Flag these offices as needing workers assigned to roles.
 let lateGameGrowthLimited = false;
@@ -914,6 +915,7 @@ async function manageFocusedBn3(ns: NS): Promise<void> {
         // Never drain the operating budget or sacrifice the next investment round.
         if(myCorporation.public)try{await tryVictoryBribe(ns,reserve+myCorporation.funds*.25);}catch(error){logOnce(ns,"BN3 bribe deferred: "+String(error));}
     }
+    await maybeDaedalusShareSale(ns);
     myCorporation=corp.getCorporation();
     focusedStatus(ns,round,focusedCore(ns),blockers,decision);
 }
@@ -962,6 +964,7 @@ async function doManageCorporation(ns: NS) {
         lastBribeAt=Date.now();
         try{await tryVictoryBribe(ns);}catch(error){logOnce(ns,'INFO: Daedalus bribe deferred: '+String(error));}
     }
+    await maybeDaedalusShareSale(ns);
 
     myCorporation = ns.corporation.getCorporation();
     let budget = myCorporation.funds - options['reserve-amount'] - extraReserve;
@@ -1352,6 +1355,41 @@ async function tryVictoryBribe(ns: NS,focusedReserve: number | null=null): Promi
     const amount=Math.min(goal.gap*constants.bribeAmountPerReputation,surplus*.10);
     if(amount>=constants.bribeAmountPerReputation&&ns.corporation.bribe("Daedalus",amount))
         log(ns,"SUCCESS: Corporate Daedalus bribe "+mf(amount)+" (approx "+nf(amount/constants.bribeAmountPerReputation)+" rep).");
+}
+
+type ShareSaleGoal = { cash: number; skills: Record<string, number>; inDaedalus: boolean; installed: number | null; required: number; hasRedPill: boolean };
+function parseShareSaleGoal(value: unknown): ShareSaleGoal | null {
+    if (!value || typeof value !== 'object') return null;
+    const v = value as Partial<ShareSaleGoal>;
+    return typeof v.cash === 'number' && v.skills && typeof v.skills === 'object' ? v as ShareSaleGoal : null;
+}
+// BN3: when cash is the only missing Daedalus requirement, convert player-owned
+// corporate shares to cash. Uses temp helpers so corporation.js gains no static RAM.
+// Ported from claude/exciting-bardeen-alynup cedf919.
+async function maybeDaedalusShareSale(ns: NS): Promise<void> {
+    if(currentNode!==3||options.mock||Date.now()-lastShareSaleCheckAt<60000)return;
+    lastShareSaleCheckAt=Date.now();
+    try{
+        const corp=ns.corporation.getCorporation();
+        if(!corp.public||(corp.shareSaleCooldown||0)>0||!(corp.numShares>0))return;
+        const p=await getNsDataThroughFile(ns,`(() => {
+            const p=ns.getPlayer(),owned=ns.getResetInfo().ownedAugs;
+            let required=30;try{required=ns.getBitNodeMultipliers().DaedalusAugsRequirement;}catch{}
+            return {cash:p.money,skills:p.skills,inDaedalus:p.factions.includes("Daedalus"),
+                installed:owned instanceof Map?owned.size:null,required,
+                hasRedPill:ns.singularity.getOwnedAugmentations(true).includes("The Red Pill")};
+        })()`,"/Temp/corporation-daedalus-share-goal.txt",[],false,1,50,true,parseShareSaleGoal) as ShareSaleGoal | null;
+        if(!p)return;
+        const eligibility=evaluateDaedalusEligibility({installed:p.installed,required:p.required,skills:p.skills,cash:p.cash});
+        const plan=planDaedalusShareSale({eligibility,corp,cash:p.cash,inDaedalus:p.inDaedalus,hasRedPill:p.hasRedPill});
+        if(plan.shares<=0)return;
+        const profit=Number(await getNsDataThroughFile(ns,"ns.corporation.sellShares(ns.args[0])",
+            "/Temp/corporation-sell-shares.txt",[plan.shares],false,1,50,true))||0;
+        log(ns,`SUCCESS: Sold ${nf(plan.shares)} corporation shares for ${mf(profit)} to close the ${mf(plan.gap??0)} Daedalus cash gap.`,'success',true);
+        // Protect the proceeds until autopilot takes over the Daedalus reserve.
+        if(!(Number(ns.read("reserve.txt")||0)>=100e9))ns.write("reserve.txt",String(100e9),"w");
+        myCorporation=ns.corporation.getCorporation();
+    }catch(error){logOnce(ns,"INFO: Daedalus share sale deferred: "+String(error));}
 }
 
 function parseBribeGoal(value: unknown): { gap: number } | null {
