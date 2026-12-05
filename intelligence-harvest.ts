@@ -73,6 +73,12 @@ export async function main(ns: NS): Promise<void> {
     let nearWaitMs = 0;
     let reason = "exhausted-ready-offers";
     const prereqs = new Map<string, string[]>(), blocked = new Set<string>(), goalValue = new Map<string, boolean>();
+    const daedalusCountMet = (): boolean => {
+        let required = 30;
+        try { required = Number(ns.getBitNodeMultipliers().DaedalusAugsRequirement) || 30; } catch {}
+        const installed = new Set(ns.singularity.getOwnedAugmentations(false).filter(n => n !== NF)).size;
+        return installed >= required;
+    };
     const isGoalAug = (name: string): boolean => {
         let value = goalValue.get(name);
         if (value === undefined) {
@@ -118,7 +124,8 @@ export async function main(ns: NS): Promise<void> {
             const rows = offers();
             // Before the victory install, only buy what speeds up reaching w0r1d_d43m0n's hacking level: each extra aug
             // multiplies every later price (NeuroFlux included) by 1.9, so off-goal augs (combat, Hacknet, SoA) cost real progress.
-            const useful = phase === "pre-reset" ? usefulHarvestNames(rows, isGoalAug) : null;
+            // Until Daedalus' installed-aug count is met, every cheap aug still counts toward the invitation: buy them all.
+            const useful = phase === "pre-reset" && daedalusCountMet() ? usefulHarvestNames(rows, isGoalAug) : null;
             const candidate = chooseHarvestCandidate({ offers: rows, owned, cash, blocked: [...blocked], useful });
             if (candidate && Date.now() < deadline) {
                 let ok = false;
