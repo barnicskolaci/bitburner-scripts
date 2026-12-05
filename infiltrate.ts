@@ -1,3 +1,4 @@
+import { pauseForInspection, resumeAfterInspection } from './infiltration-reward-policy.js';
 import type { NS } from '@ns';
 import { wireCutsFromLabels } from './soa-policy.js';
 
@@ -588,6 +589,8 @@ export async function main(ns: NS): Promise<void> {
 	const args = ns.flags([
 		["start", false],
 		["stop", false],
+		["internal-stop", false],
+		["resume", false],
 		["status", false],
 		["quiet", false],
 		["debug", false],
@@ -616,8 +619,10 @@ export async function main(ns: NS): Promise<void> {
 	stopAutomation(print);
 
 	if (args["stop"] === true) {
+		if (!args["internal-stop"]) pauseForInspection();
 		return;
 	}
+	if (args["resume"] || args["start"]) resumeAfterInspection();
 
 	print(
 		"Automated infiltration is enabled...\nWhen you visit the infiltration screen of any company, all tasks are completed automatically."

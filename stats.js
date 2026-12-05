@@ -135,23 +135,32 @@ export async function main(ns) {
     progressionAt = 0;
     progressionFaction = "";
     const currentDocument = eval('document');
-    const overviewHook0 = currentDocument.getElementById('overview-extra-hook-0');
-    const overviewHook1 = currentDocument.getElementById('overview-extra-hook-1');
-    if (!overviewHook0 || !overviewHook1)
-        return;
     doc = currentDocument;
-    hook0 = overviewHook0;
-    hook1 = overviewHook1;
+    // Remove any leftover popup from a previously installed HUD version.
+    currentDocument.getElementById('progression-task-popup')?.remove();
+    hook0 = currentDocument.getElementById('overview-extra-hook-0');
+    hook1 = currentDocument.getElementById('overview-extra-hook-1');
     // Hook script exit to clean up after ourselves.
-    ns.atExit(() => overviewHook1.innerHTML = overviewHook0.innerHTML = "");
+    ns.atExit(() => { if (hook0)
+        hook0.innerHTML = ""; if (hook1)
+        hook1.innerHTML = ""; });
     addCSS(currentDocument);
-    prepareHudElements(await getHudData(ns, bitNode, dictSourceFiles, options));
     // Main stats update loop
     while (true) {
         try {
             const hudData = await getHudData(ns, bitNode, dictSourceFiles, options);
+            // React can recreate the overview hooks when changing game pages.
+            const h0 = doc.getElementById("overview-extra-hook-0"), h1 = doc.getElementById("overview-extra-hook-1");
+            if (h0 && h1 && (h0 !== hook0 || h1 !== hook1 || !nodeMap[makeID(hudData[0]?.[0] ?? "") + "-title"]?.[2]?.isConnected)) {
+                hook0 = h0;
+                hook1 = h1;
+                hook0.innerHTML = "";
+                hook1.innerHTML = "";
+                nodeMap = {};
+                prepareHudElements(hudData);
+            }
             // update HUD elements with info collected above.
-            for (const [header, show, formattedValue, toolTip] of hudData) {
+            for (const [header, show, formattedValue, toolTip] of (h0 && h1 ? hudData : [])) {
                 // Ensure values are never shown glued to the header by adding a non-breaking space to the left of each. 
                 const paddedValue = formattedValue == null ? null : ' ' + formattedValue?.trim();
                 updateHudElement(header, show === true, paddedValue, toolTip ?? "");
@@ -439,7 +448,7 @@ let progressionAt = 0;
 let progressionFaction = "";
 function progressionJson(ns, file) {
     try {
-        return JSON.parse(ns.read(file));
+        return JSON.parse(ns.read(file)) ?? {};
     }
     catch {
         return {};
@@ -454,7 +463,8 @@ async function progressionRows(ns, bitNode, sf) {
         ["Infil", false],
         ["Rep", false],
         ["ETA", false],
-        ["Until", false]
+        ["Until", false],
+        ["Activity", false]
     ];
     if (bitNode !== 4 && !(4 in sf))
         return rows;
@@ -539,6 +549,18 @@ async function progressionRows(ns, bitNode, sf) {
         ];
     }
     const work = progressionSample?.work;
+    // Show live focus independently of infiltration. A missing focus is a real
+    // idle slot, not a reason to silently hide the activity row.
+    const gymNames = { str: "Strength", def: "Defense", dex: "Dexterity", agi: "Agility" };
+    const activity = work?.type === "CLASS" ? (gymNames[String(work.classType).toLowerCase()] ?
+        "Gym: " + gymNames[String(work.classType).toLowerCase()] : "Study: " + (work.classType || "unknown")) :
+        work?.type === "COMPANY" ? work.companyName :
+            work?.type === "FACTION" ? work.factionName :
+                work?.type === "CRIME" ? work.crimeType :
+                    work?.type === "GRAFTING" ? "Grafting" :
+                        work?.type || (progressionSample ? "Idle" : "Unknown");
+    rows[4] = ["Activity", true, activity,
+        runner ? "Background Singularity activity during infiltration (sampled every 5s)." : "Current Singularity activity (sampled every 5s)."];
     if (work?.type) {
         const key = work.classType ||
             work.crimeType ||
@@ -584,10 +606,12 @@ function addCSS(doc) {
     if (priorCss)
         priorCss.parentNode?.removeChild(priorCss); // Remove old CSS to facilitate tweaking css above
     // Hopefully this logic remains valid for detecting which element is the HUD draggable window
-    const hudParent = doc.getElementsByClassName(`MuiCollapse-root`)[0]?.parentElement;
+    const hudParent = doc.getElementById("overview-extra-hook-0")?.closest(".MuiCollapse-root")?.parentElement ??
+        doc.querySelector('[aria-label="expand or collapse character overview"]')?.closest(".MuiPaper-root");
     if (hudParent)
         hudParent.style.zIndex = "10000"; // Tail windows start around 1500, this should keep the HUD above them
-    doc.head.insertAdjacentHTML('beforeend', css(hudParent ? window.getComputedStyle(hudParent) : null));
+    const gameWindow = eval('window');
+    doc.head.insertAdjacentHTML('beforeend', css(hudParent ? gameWindow.getComputedStyle(hudParent) : null));
 }
 const css = (rootStyle) => `<style id="statsCSS">
     .MuiTooltip-popper { z-index: 10001 } /* Sadly, not parented by its owners, so must be updated with MuiCollapse-root's parent */

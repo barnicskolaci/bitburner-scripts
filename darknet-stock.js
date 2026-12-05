@@ -4,6 +4,7 @@ export async function main(ns) {
     const options = ns.flags([
         ["origin", "home"],
         ["promotion-v2", false],
+        ["refresh-generation", 0],
         ["interval", 60000],
         ["promote-stock", ""],
         ["verbose-terminal", false],
@@ -58,7 +59,7 @@ export async function main(ns) {
             reason = "error: " + String(formatError(e));
         }
         try {
-            await ns.write(darknetStockStatusFile, JSON.stringify({ ts: Date.now(), pid: ns.pid, host: ns.getHostname(), symbol, position, forecast, value, reason, attempts, successes, threads, heldCount }), "w");
+            await ns.write(darknetStockStatusFile, JSON.stringify({ ts: Date.now(), pid: ns.pid, host: ns.getHostname(), generation: Number(options["refresh-generation"]) || 0, symbol, position, forecast, value, reason, attempts, successes, threads, heldCount }), "w");
             if (ns.getHostname() !== "home")
                 await ns.scp(darknetStockStatusFile, "home", ns.getHostname());
         }

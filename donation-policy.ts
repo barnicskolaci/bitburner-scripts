@@ -38,7 +38,6 @@ export interface AugmentationDonationGateInput<T extends DonationAugmentation> {
   neuroFluxName: string;
   redPillName: string;
   ownedAugmentations: readonly string[];
-  deferRedPill: () => boolean;
 }
 
 export function getFactionDonationFavorThreshold(favorMultiplier: number): number {
@@ -79,7 +78,7 @@ export function shouldAllowAugmentationDonation<T extends DonationAugmentation>(
   input: AugmentationDonationGateInput<T>,
 ): boolean {
   const aug = input.augmentation;
-  if (![3, 8, 10].includes(input.bitNode) && aug?.desired && aug.name !== input.neuroFluxName &&
+  if (input.bitNode !== 8 && aug?.desired && aug.name !== input.neuroFluxName &&
       aug.name !== input.redPillName && !input.ownedAugmentations.includes(aug.name)) return true;
-  return aug?.name === input.redPillName && !input.ownedAugmentations.includes(input.redPillName) && !input.deferRedPill();
+  return aug?.name === input.redPillName && !input.ownedAugmentations.includes(input.redPillName);
 }

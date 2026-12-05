@@ -2,6 +2,7 @@
 import { instanceCount, getConfiguration, getNsDataThroughFile, runCommand, getActiveSourceFiles, tryGetBitNodeMultipliers, optionalNumberOption, formatMoney, formatNumberShort, formatDuration, getStockSymbols } from './helpers.js';
 import { buildStockServerMap, writeStockPositions, clearStockPositions } from './stock-coordination.js';
 import { writeBenchmark } from './benchmark-policy.js';
+import { readSleeveFunding } from './infrastructure-policy.js';
 let disableShorts = false;
 let commission = 100000; // Buy/sell commission. Expected profit must exceed this to buy anything.
 let totalProfit = 0.0; // We can keep track of how much we've earned since start.
@@ -26,7 +27,7 @@ let detectedCycleTick = 0; // This will be reset to zero once we've detected the
 let inversionAgreementThreshold = 6; // If this many stocks are detected as being in an "inversion", consider this the stock market cycle point
 const expectedTickTime = 6000;
 const catchUpTickTime = 4000;
-let lastTick = 0;
+let lastTick = 0, lastRapidTickLog = 0;
 let sleepInterval = 1000;
 let resetInfo; // Information about the current bitnode
 let bitNodeMults;
@@ -233,17 +234,21 @@ export async function main(ns) {
     log(ns, `Welcome! Please note: all stock purchases will initially result in a Net (unrealized) Loss. This is not only due to commission, but because each stock has a 'spread' (difference in buy price and sell price). ` +
         `This script is designed to buy stocks that are most likely to surpass that loss and turn a profit, but it will take a few minutes to see the progress.\n\n` +
         `If you choose to stop the script, make sure you SELL all your stocks (can go 'run ${ns.getScriptName()} --liquidate') to get your money back.\n\nGood luck!\n~ Insight\n\n`);
-    let pre4s = true;
+    let pre4s = true, lastCapacityLog = 0;
     while (true) {
         try {
             const playerStats = await getPlayerInfo(ns);
-            const reserve = homeRamStockReserve(ns, options);
+            let reserve = homeRamStockReserve(ns, options);
             // Check whether we have 4s access yes (once we do, we can stop checking)
             if (pre4s)
                 pre4s = !(await checkAccess(ns, "has4SDataTixApi"));
             const holdings = await refresh(ns, !pre4s, allStocks, myStocks); // Returns total stock value
             await publish();
             const corpus = holdings + playerStats.money; // Corpus means total stocks + cash
+            const sleeveGoal = readSleeveFunding(ns);
+            // Use the normal liquidity rules before the next goal is fundable.
+            if (sleeveGoal && options.reserve == null)
+                reserve = corpus >= sleeveGoal.target ? playerStats.money : 0;
             const maxHoldings = (1 - fracH) * corpus; // The largest value of stock we could hold without violiating fracH (Fraction to keep as cash)
             const priority = readHomeRamPriority(ns);
             if (!mock && priority && playerStats.money < reserve &&
@@ -263,6 +268,64 @@ export async function main(ns) {
             // Be more conservative with our decisions if we don't have 4S data
             const thresholdToBuy = pre4s ? options['pre-4s-buy-threshold-return'] : options['buy-threshold'];
             const thresholdToSell = pre4s ? options['pre-4s-sell-threshold-return'] : options['sell-threshold'];
+            // Capacity and exclusive first-rejection reasons are sampled once a minute.
+            // No extra stock API calls; use the live quotes already retrieved by refresh.
+            if (!mock && Date.now() - lastCapacityLog >= 60000) {
+                lastCapacityLog = Date.now();
+                const estTick = Math.max(detectedCycleTick, marketCycleLength - (!marketCycleDetected ? 10 : inversionAgreementThreshold <= 8 ? 20 : inversionAgreementThreshold <= 10 ? 30 : marketCycleLength));
+                const ticks = marketCycleLength - estTick;
+                const reasons = {};
+                let fullCapacity = 0, eligibleCapacity = 0, eligibleOwned = 0, remainingCapacity = 0, eligibleRemaining = 0;
+                const cashBudget = Math.max(0, Math.min(playerStats.money - reserve, maxHoldings - holdings));
+                for (const stk of allStocks) {
+                    const price = stk.bullish() ? stk.ask_price : stk.bid_price;
+                    const owned = stk.ownedShares(), remaining = Math.max(0, stk.maxShares - owned);
+                    const capacity = stk.maxShares * price, available = remaining * price;
+                    if (!Number.isFinite(capacity) || capacity < 0)
+                        continue;
+                    fullCapacity += capacity;
+                    remainingCapacity += available;
+                    let reason = null;
+                    if (stk.absReturn() <= thresholdToBuy)
+                        reason = "forecast";
+                    else if (disableShorts && stk.bearish())
+                        reason = "shorts-unavailable";
+                    else if (pre4s && (stk.priceHistory.length < minTickHistory || stk.lastInversion < minTickHistory || Math.abs(stk.prob - .5) < pre4sBuyThresholdProbability))
+                        reason = "pre4s-confidence";
+                    else if (stk.blackoutWindow() >= ticks || (pre4s && Math.max(pre4sMinHoldTime, pre4sMinBlackoutWindow) >= ticks))
+                        reason = "cycle-spread";
+                    else {
+                        const profitTicks = ticks - stk.timeToCoverTheSpread();
+                        if (profitTicks < 1 || (remaining > 0 && available * ((1 + stk.absReturn()) ** profitTicks - 1) <= 2 * commission))
+                            reason = "commission";
+                    }
+                    if (!reason) {
+                        eligibleCapacity += capacity;
+                        eligibleOwned += owned * price;
+                        eligibleRemaining += available;
+                        if (remaining === 0)
+                            reason = "share-limit";
+                        else if (Date.now() < Number(ns.read(liquidationPauseFile) || 0))
+                            reason = "liquidation-pause";
+                        else if (playerStats.money / corpus <= fracB)
+                            reason = "liquidity-trigger";
+                        else if (cashBudget <= commission)
+                            reason = reserve >= playerStats.money ? "reserve" : "portfolio-budget";
+                        else if (maxHoldings * (diversification + stk.spread_pct) - stk.positionValue() * (1.01 + stk.spread_pct) <= commission)
+                            reason = "diversification";
+                        else
+                            reason = "available";
+                    }
+                    const row = reasons[reason] ??= { symbols: 0, remainingValue: 0 };
+                    row.symbols++;
+                    row.remainingValue += available;
+                }
+                const report = { event: "stock_capacity", cash: playerStats.money, holdings, corpus, reserve, cashBudget, fullCapacity, remainingCapacity,
+                    eligibleCapacity, eligibleOwned, eligibleRemaining, eligibleFill: eligibleCapacity > 0 ? eligibleOwned / eligibleCapacity : null,
+                    ticksRemaining: ticks, marketCycleDetected, pre4s, disableShorts, reasons };
+                writeBenchmark(ns, report, "stockmaster", resetInfo);
+                await ns.write("/Temp/stock-capacity.txt", JSON.stringify({ ...report, ts: Date.now(), nodeStart: resetInfo.lastNodeReset, augStart: resetInfo.lastAugReset }), "w");
+            }
             if (myStocks.length > 0)
                 doStatusUpdate(ns, allStocks, myStocks, hudElement);
             else if (hudElement)
@@ -463,7 +526,8 @@ async function refresh(ns, has4s, allStocks, myStocks) {
     const dictPositions = mock ? null : await getStockInfoDict(ns, 'getPosition', parsePosition);
     const ticked = allStocks.some(stk => stk.ask_price != dictAskPrices[stk.sym]); // If any price has changed since our last update, the stock market has "ticked"
     if (ticked) {
-        if (Date.now() - lastTick < expectedTickTime - sleepInterval) {
+        if (Date.now() - lastTick < expectedTickTime - sleepInterval && Date.now() - lastRapidTickLog >= 60000) {
+            lastRapidTickLog = Date.now();
             if (Date.now() - lastTick < catchUpTickTime - sleepInterval) {
                 let changedPrices = allStocks.filter(stk => stk.ask_price != requireStockNumber(dictAskPrices, stk.sym, 'ask price'));
                 log(ns, `WARNING: Detected a stock market tick after only ${formatDuration(Date.now() - lastTick)}, but expected ~${formatDuration(expectedTickTime)}. ` +
@@ -824,12 +888,10 @@ async function checkAccess(ns, stockFn) {
         benchmarkStockAccess.add(stockFn);
         try {
             const now = Date.now();
-            ns.write("benchmark.txt", JSON.stringify({
-                schema: 1, event: "stock_access_observed", ts: now,
-                node: resetInfo.currentNode, nodeStart: resetInfo.lastNodeReset,
-                augStart: resetInfo.lastAugReset, elapsedMs: now - resetInfo.lastNodeReset,
-                access: stockFn
-            }) + "\n", "a");
+            writeBenchmark(ns, {
+                event: "stock_access_observed", ts: now,
+                elapsedMs: now - resetInfo.lastNodeReset, access: stockFn
+            }, "stockmaster", resetInfo);
         }
         catch { /* Never interfere with stock trading. */ }
     }

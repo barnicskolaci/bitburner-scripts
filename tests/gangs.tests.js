@@ -50,7 +50,7 @@ function createNs({ sourceFiles = {}, haltDuringGangWait = false, joinedAtGang =
             ]);
             else if (fullGangScenario && query.includes('ns.gang.getMemberNames()')) result = ['Thug 1', 'Thug 2', 'Thug 3'];
             else if (fullGangScenario && query.includes('ns.gang.getMemberInformation(o)')) result = Object.fromEntries(['Thug 1', 'Thug 2', 'Thug 3'].map((name) => [name, {
-                name, task: 'Train Combat', hack: 1, str: 100, def: 1, dex: 1, agi: 1, cha: 1, upgrades: [], augmentations: [],
+                name, task: 'Train Combat', hack: 1, str: 100, def: 1, dex: 1, agi: 1, cha: 1, upgrades: [], augmentations: [], earnedRespect: 0,
             }]));
             else if (fullGangScenario && (query.includes('ns.gang.getEquipmentType(o)') || query.includes('ns.gang.getEquipmentStats(o)'))) result = {};
             else if (fullGangScenario && query.includes('ns.gang.getEquipmentCost(o)')) result = {};

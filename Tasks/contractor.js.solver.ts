@@ -1067,7 +1067,7 @@ defineSolution("Largest Rectangle in a Matrix", isBinaryMatrix, function (data: 
         [maxD, maxR],
       ];
     }),
-defineSolution("Total Number of Primes", isNumberArray, function (data: ContractInput<"Total Number of Primes">) {
+defineSolution("Total Number of Primes", isNumberPair, function (data: ContractInput<"Total Number of Primes">) {
        // Simple implementation of Sieve of Eratosthenes
        // https://en.wikipedia.org/wiki/Sieve_of_Eratosthenes
       function simpleSieve(max: number): number[] {

@@ -4,7 +4,8 @@
 
 - Branch: `typescript-migration`
 - Starting commit: `41b153003b3a336c152f5d072438e08415527193` (`origin/main` when the worktree was created)
-- Target runtime: Bitburner 3.0.1, build `3162fd2`, Steam desktop
+- Target runtime: Bitburner 3.0.2, game source `5b36fe2`, Steam desktop (was 3.0.1 / `3162fd2` until the 2026-12-05 merge)
+- Latest merge: `origin/main` `a429ac7d32be122306252133a27bfc71ab480aae` merged on 2026-12-05 (see "Merge of origin/main a429ac7" below)
 - Phase 0: foundation implemented and independently reviewed; Phases 1–6 are complete for the active scripts tracked in this migration
 - Live Bitburner behavior: not yet retested during this migration. Current checks are offline Node/TypeScript checks, not live game validation.
 
@@ -20,7 +21,7 @@ The development environment exposes Node.js 24 but not a standalone `npm` comman
 - TypeScript compiles as ESM into ignored `.tmp/tsc`; the build validates every output first, then copies only outputs with a matching `.ts` sidecar to an existing regular JavaScript file. It refuses new deployment paths without partially updating valid outputs.
 - Type-only Netscript API imports are erased. Runtime imports keep their `.js` specifiers; no bundling or runtime package is introduced.
 - Strict compiler settings are enabled for TypeScript, including `strict`, `noUncheckedIndexedAccess`, and `exactOptionalPropertyTypes`. `allowJs` lets TypeScript resolve unmigrated JavaScript imports; `checkJs` stays off until each module is migrated.
-- `types/NetscriptDefinitions.d.ts` is pinned to official game source commit `3162fd2590e221eadd0c0fbd46151913f7c4c41c`, SHA-256 `BFABB0F495CC89133BA042420F5D6D514C7F068502565E3BC5F90DA5E60242ED`.
+- `types/NetscriptDefinitions.d.ts` is pinned to the official Bitburner 3.0.2 game source (bitburner-src commit `5b36fe2`, `src/ScriptEditor/NetscriptDefinitions.d.ts`), SHA-256 `9d7a8aaf86303b137dd3901f41806cfa00d0640ed24453df4d144c97293ef4f2`. The previous pin was 3.0.1 `3162fd2590e221eadd0c0fbd46151913f7c4c41c`.
 - Regression execution is offline and does not claim live Bitburner validation.
 
 ## Completed modules
@@ -210,6 +211,35 @@ The migrated `gangs.ts` preserves its CLI schema, Source-File startup gates, RAM
 
 The migrated `autopilot.ts` preserves its startup RAM overrides, saved CLI defaults, single-instance guard, and 8 GB direct pre-casino handoff. It validates dynamic helper results for augmentation lists, sleeve data, BitNode completion, port-cracker purchases, and bootstrap upgrades before using them. The low-RAM handoff test passed against the original JavaScript before compilation and against generated JavaScript after compilation; it checks forwarded script arguments, temporary marker files, and the pre-helper startup sequence. The full offline regression suite passes. Full main-loop orchestration and live RAM impact remain unverified.
 
+## Merge of origin/main a429ac7 (2026-12-05)
+
+The pre-merge branch tip is `f672dc1` (also kept as `typescript-migration-wip-merge` `bf6ae31` and `typescript-migration-wip-stash` `f6a3a71`, the earlier Codex in-progress merge state). `origin/main` `a429ac7` was merged with a real merge commit rather than a rebase. Conflict resolution rule: **upstream JavaScript behaviour wins**. For each conflicted module, the upstream `.js` changes were ported into the `.ts` sidecar, and the regenerated `.js` was compared against upstream. Files added upstream without a sidecar (for example `refresh.js`, `restart.js`, `download-benchmarks.js` and `profit-analysis-policy.js`) stay plain JavaScript.
+
+Verification after the merge:
+- `tsc --noEmit -p tsconfig.json` under the strict config reports 0 errors against the 3.0.2 definitions.
+- `node build/compile.mjs` succeeds. Every `argsSchema` in the generated JavaScript is identical to `origin/main`.
+- The full offline suite passes except the 8 tests that already fail on `origin/main` `a429ac7`: company-infiltration, darknet-promotion, faction-rep-milestones, faction-rep-reset, infrastructure-roi, progression-investment-policy, reset-spending and sleeve-karma. These fail the same way against upstream JavaScript. Every test that passes on `origin/main` also passes here.
+- Test fixtures and expectations that had drifted from upstream behaviour were updated: flag snapshots, git-pull options, casino stubs, the hack baseline fixture (regenerated from upstream `hack.js`), the run-corporation and infiltration-runner mocks, and the BN3 victory route. Each updated test was also run against upstream JavaScript and passes there.
+- The generated JavaScript adds no bare `window.`/`document.` references compared with upstream, so the static RAM cost does not increase.
+
+Fidelity bugs found and fixed during the merge. In each case a TypeScript parser or validator dropped fields that upstream reads:
+- `work-for-factions.ts`: `parseCurrentWorkSnapshot` dropped `factionName`, `augmentation` and `cyclesWorked`, so faction-work detection always saw no faction. This bug was already present in the pre-merge TypeScript.
+- `corporation.ts`: the options reader dropped `legacy-growth`.
+- `sleeve.ts`: `parseSleeve` dropped numeric multipliers and `exp`. It now keeps them, and also keeps the player's `jobs` and the reset info's `lastAugReset`.
+- `faction-manager.ts`: the rep-target validator rejected the upstream `deferred` status, null ETAs and `method`/`alternativeInfiltrationRate`.
+- `stats.ts`: it used a bare `window`, which is now accessed the same way upstream does.
+
+Behaviour difference to review: in upstream `daemon.js` the hacknet diagnostic reads an out-of-scope `resetInfo`, so the diagnostic silently never runs. The typed port binds it to `benchmarkResetInfo`, so the diagnostic now runs. This is an upstream bug; the fix is visible in telemetry only.
+
+## Maintenance workflow (watchdog and agents)
+
+- Generated `.js` **is committed**. For any module that has a `.ts` sidecar, edit the `.ts` file. Never hand-edit its `.js`, because the next build overwrites it.
+- Build: `node build/compile.mjs` (`npm run build`). Typecheck: `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`.
+- Tests: `node tests/run-regressions.mjs && node tests/build-foundation.tests.mjs && node tests/regression-runner.tests.mjs && node tests/generated-check.tests.mjs`.
+- `node build/check-generated.mjs` requires a clean `git status` for `*.js`, so run it **after** committing. It fails if a `.js` was edited without its `.ts`, or if the build output was not committed.
+- Modules without a sidecar are still plain JavaScript and can be edited directly.
+- When merging upstream JavaScript changes into a module that has a sidecar, port them into the `.ts`, rebuild, then diff the generated `.js` against upstream.
+
 ## How to continue
 
 1. Run `npm ci`, `npm run typecheck`, `npm run build`, and `npm test` from the repository root.
@@ -218,7 +248,7 @@ The migrated `autopilot.ts` preserves its startup RAM overrides, saved CLI defau
 4. Add the TypeScript source as a sidecar at the module's current path, type-check it without widening types, compile it, and compare its generated JavaScript and test outputs to the baseline.
 5. Preserve the deployed `.js` path, args, config/temp files, imports, dynamic Netscript API/RAM handling, and all progression/reset behavior.
 6. Run the complete checks, record outcomes and any blocker or behavioral difference here, then commit one independently reviewable migration unit.
-7. Verify live behavior against the installed v3.0.1 game before claiming runtime validation. Keep simulated and mocked results labeled as offline.
+7. Verify live behavior against the installed v3.0.2 game before claiming runtime validation. Keep simulated and mocked results labeled as offline.
 
 ## Known blockers and behavioral differences
 

@@ -33,6 +33,7 @@ function createNs({ flags = {}, dnet = undefined, files = [] } = {}) {
       return files.includes(path);
     },
     dnet,
+    read: () => '',
     async sleep(ms) { output.sleeps.push(ms); },
   };
 }
@@ -62,7 +63,11 @@ const noServer = createNs({
 });
 await main(noServer);
 assert.deepEqual(checkedDarknetHosts, ['darkweb']);
-assert.deepEqual(noServer.output.prints, ['INFO: Darknet is not unlocked yet. Buy DarkscapeNavigator.exe and rerun.']);
+// The loop samples karma telemetry before the unlock check; this mock has no reset-info API.
+assert.deepEqual(noServer.output.prints, [
+  'WARN: Darknet karma telemetry unavailable: ns.getResetInfo is not a function',
+  'INFO: Darknet is not unlocked yet. Buy DarkscapeNavigator.exe and rerun.',
+]);
 assert.deepEqual(noServer.output.sleeps, [], 'the locked darknet exits without polling');
 
 console.log('darknet help, API/executable gates, and locked-server exit checks passed');

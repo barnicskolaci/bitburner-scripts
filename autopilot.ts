@@ -37,11 +37,12 @@ import {
     getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, unEscapeArrayArgs,
     formatMoney, formatDuration, formatRam, getErrorInfo, tail, jsonReplacer, scanAllServers
 } from './helpers.js'
-import { usesDaedalusVictoryPriority } from './victory-policy.js';
+import { usesDaedalusVictoryPriority, progressionHomeRamFloor } from './victory-policy.js';
+import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 
-const autopilotVersion = "2026-12-01-protected-infrastructure.1";
+const autopilotVersion = "2026-12-02-conditional-bootstrap.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
@@ -50,8 +51,6 @@ const preCasinoInfiltrationFile = "/Temp/autopilot-pre-casino-infiltration.txt";
 const preCasinoInfiltrationResultFile = "/Temp/autopilot-pre-casino-infiltration-result.txt";
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
 const earlyBootstrapPurchasesFile = `/Temp/early-bootstrap-purchases-${autopilotVersion}.txt`;
-const earlyHomeRamTarget = 1024;
-const bn3EarlyHomeRamTarget = 4096;
 const casinoEarningsLimit = 10e9;
 const casinoSkipMoneyThreshold = 10e9;
 
@@ -117,6 +116,7 @@ const argsSchema = [ // The set of all command line arguments
     ['disable-auto-destroy-bn', false], // Set to true if you do not want to auto destroy this BN when done
     ['disable-intelligence-harvest', false], // Skip both bounded intelligence purchase passes.
     ['disable-opportunistic-soa', false],
+    ['disable-hybrid-rolling', false], // Retain hybrid allocation but restore burst scheduling.
     ['disable-early-cycle-policy', false], // Restore the previous ordinary early-install policy.
     ['install-at-aug-count', 6], // Automatically install when we can afford this many new augmentations (with NF only counting as 1). Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
     ['install-at-aug-plus-nf-count', 10], // or... automatically install when we can afford this many augmentations including additional levels of Neuroflux.  Note: This number will automatically be increased by 1 for every level of SF11 you have (up to 3)
@@ -139,11 +139,13 @@ const argsSchema = [ // The set of all command line arguments
     ['spend-hashes-on-server-hacking-threshold', 0.1], // Threshold for how good hacking multipliers must be to merit spending hashes for boosting hack income. Set to a large number to disable this entirely.
     ['on-completion-script', null], // Spawn this script when we defeat the bitnode
     ['on-completion-script-args', []], // Optional args to pass to the script when we defeat the bitnode
+    ['legacy-timed-xp', false], // Opt out of hybrid RAM scheduling and use the old timed XP-only windows.
     ['xp-mode-interval-minutes', 55], // Every time this many minutes has elapsed, toggle daemon.js to runing in --xp-only mode, which prioritizes earning hack-exp rather than money
     ['xp-mode-duration-minutes', 5], // The number of minutes to keep daemon.js in --xp-only mode before switching back to normal money-earning mode.
     ['money-focus', false], // In BN3 money mode, prioritize earning money and buying RAM over focus/side activities.
     ['no-tail-windows', false], // Set to true to prevent the default behaviour of opening a tail window for certain launched scripts. (Doesn't affect scripts that open their own tail windows)
-    ['tail-x', 675], // Default autopilot.js tail window x position.
+    ['fixed-tail-layout', false], // Opt out of automatic top-centre docking and use the tail coordinates below.
+    ['tail-x', 675], // Fallback/manual autopilot.js tail window x position.
     ['tail-y', 0], // Default autopilot.js tail window y position.
     ['tail-width', 1400], // Default autopilot.js tail window width.
     ['tail-height', 377], // Default autopilot.js tail window height.
@@ -575,6 +577,7 @@ export async function main(ns: NS): Promise<void> {
                 }
             }
         } catch {}
+        if (!options['no-tail-windows']) applyAutopilotTailLayout(ns);
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
         if (handlePreCasinoBootstrap(ns, player)) {
@@ -587,6 +590,13 @@ export async function main(ns: NS): Promise<void> {
         benchmarkSample(ns, player);
         await checkOnDaedalusStatus(ns, player, stocksValue);
         await checkIfBnIsComplete(ns, player);
+        // Publish outside daemon argument selection, including high-hack timing modes.
+        if(resetInfo.currentNode===10&&bn10SleevesIncomplete&&bn10SleeveReserve>0){
+            let prior=null;try{prior=JSON.parse(ns.read(sleeveFundingFile)||"null");}catch{}
+            const goal=observeSleeveFunding(prior,{reset:resetInfo,now:Date.now(),target:bn10SleeveReserve,
+                cash:(await getPlayerInfo(ns)).money,stocks:Math.max(0,stocksValue||0),income:ns.getMoneySources().sinceInstall});
+            await ns.write(sleeveFundingFile,JSON.stringify(goal),"w");
+        }else if(ns.read(sleeveFundingFile))ns.rm(sleeveFundingFile);
         if (await maybeBuyWorldDaemonPortCrackers(ns, player, stocksValue))
             return shouldWeKeepRunning(ns);
         manageReservedMoney(ns, player, stocksValue);
@@ -659,12 +669,12 @@ export async function main(ns: NS): Promise<void> {
             launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
                 '--result-file', preCasinoInfiltrationResultFile,
                 '--on-completion-script', getFilePath('casino.js'),
-                '--on-completion-script-args', JSON.stringify(['--game', 'roulette',
+                '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
                     '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
             return true;
         }
         log(ns, `INFO: Handing off to casino.js for roulette before startup consumes RAM.`, true, 'info');
-        launchSpawnHandoff(ns, getFilePath('casino.js'), ['--game', 'roulette',
+        launchSpawnHandoff(ns, getFilePath('casino.js'), ['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
         return true;
     }
@@ -705,7 +715,7 @@ export async function main(ns: NS): Promise<void> {
             launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
                 '--result-file', preCasinoInfiltrationResultFile,
                 '--on-completion-script', getFilePath('casino.js'),
-                '--on-completion-script-args', JSON.stringify(['--game', 'roulette',
+                '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
                     '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
             return true;
         }
@@ -973,8 +983,12 @@ export async function main(ns: NS): Promise<void> {
 
         // HEURISTIC: If we naturally get within 75% of the if w0r1d_d43m0n hack stat requirement,
         //    switch daemon.js to prioritize earning hack exp for the remainder of the BN
-        if (player.skills.hacking >= (wdHack * 0.75))
-            prioritizeHackForWd = !bnComplete;
+        if(usesDaedalusVictoryPriority(resetInfo.currentNode)&&Number.isFinite(wdHack)&&wdHack>0){
+            let plan=null;try{plan=JSON.parse(ns.read("/Temp/world-daemon-plan.txt")||"null");}catch{}
+            const fresh=plan?.nodeStart===resetInfo.lastNodeReset&&plan?.augStart===resetInfo.lastAugReset&&
+                Date.now()>=plan.ts&&Date.now()-plan.ts<=180000;
+            prioritizeHackForWd=!bnComplete&&(fresh?plan.mode==="finish-xp":player.skills.hacking>=wdHack*.75);
+        }else if(player.skills.hacking>=wdHack*.75)prioritizeHackForWd=!bnComplete;
 
         if (!bnComplete) return false; // No win conditions met
 
@@ -1019,9 +1033,10 @@ export async function main(ns: NS): Promise<void> {
                     reasonToStay = `Detected that you have ${numSleeves}/${shouldHaveSleeveCount} sleeves, but they do not all have the maximum memory of 100:\n  ` +
                         sleeveInfo.map((s, i) => `- Sleeve ${i} has ${s.memory}/100 memory`).join('\n  ');
                     bn10SleevesIncomplete = true;
-                    bn10SleeveReserve = Math.max(...await getAutopilotData(ns,
-                        `ns.args.map(i => ns.sleeve.getMemoryUpgradeCost(i, 100 - ns.sleeve.getSleeve(i).memory))`,
-                        parseNumberArrayResult, '/Temp/sleeve-memory-costs.txt', [...Array(numSleeves).keys()]));
+                    const next=sleeveInfo.findIndex(s=>s.memory<100);
+                    bn10SleeveReserve = await getAutopilotData(ns,
+                        'ns.sleeve.getMemoryUpgradeCost(ns.args[0],ns.args[1])', parseNumberResult,
+                        '/Temp/sleeve-memory-next-cost.txt',[next,100-(sleeveInfo[next]?.memory ?? Number.NaN)]);
                 } else
                     sleevesMaxedOut = true; // Flag is used elsewhere to allow continued installs
             }
@@ -1267,7 +1282,7 @@ export async function main(ns: NS): Promise<void> {
                 launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
                     '--result-file', preCasinoInfiltrationResultFile,
                     '--on-completion-script', getFilePath('casino.js'),
-                    '--on-completion-script-args', JSON.stringify(['--game', 'roulette',
+                    '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
                         '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
                 return;
             }
@@ -1280,40 +1295,18 @@ export async function main(ns: NS): Promise<void> {
         }
 
         const earlyHomeRamTargetForCurrentBn = getEarlyHomeRamTarget();
-        if (homeRam >= earlyBootstrapHelperRam + getCriticalAutopilotRamReserve() && homeRam < earlyHomeRamTargetForCurrentBn) {
-            const bootstrapResult = await tryEarlyPermanentBootstrapPurchases(ns, earlyHomeRamTargetForCurrentBn);
-            const bootstrapRan = !!bootstrapResult;
-            if (homeRam < earlyHomeRamTargetForCurrentBn) {
-                const nextHomeRamCost = typeof bootstrapResult === 'object' ? Number(bootstrapResult.nextHomeRamCost || 0) : 0;
-                const bootstrapCash = typeof bootstrapResult === 'object' ? Number(bootstrapResult.cash) : player.money;
-                if (nextHomeRamCost > 0 && bootstrapCash < nextHomeRamCost) {
-                    const bootstrapStockValue = Math.max(0, Number(cachedStocksValue) || 0);
-                    const bootstrapNetWorth = bootstrapCash + bootstrapStockValue;
-                    if (bootstrapNetWorth >= nextHomeRamCost * 1.001) {
-                        forceStockLiquidation = true;
-                        log_once(ns, `INFO: BN${resetInfo.currentNode} home RAM bootstrap can afford the next upgrade from net worth. ` +
-                            `Liquidating stocks for a concrete ${formatMoney(nextHomeRamCost)} RAM purchase ` +
-                            `(cash ${formatMoney(bootstrapCash)}, stock ${formatMoney(bootstrapStockValue)}).`);
-                    }
-                } else {
-                    const killedCount = stopEarlyBootstrapBlockersDirect(ns, runningScripts);
-                    if (killedCount > 0)
-                        log(ns, `INFO: Stopped ${killedCount} home script${killedCount == 1 ? '' : 's'} so autopilot can buy ${formatRam(earlyHomeRamTargetForCurrentBn)} home RAM before relaunching workers.`, true, 'info');
-                    else
-                        log_once(ns, `INFO: Waiting to reach ${formatRam(earlyHomeRamTargetForCurrentBn)} home RAM before launching workers. ` +
-                            `Current home RAM is ${formatRam(homeRam)}; keeping bootstrap cash available for the next RAM upgrade.`);
-                    return;
-                }
-            }
-            if (!bootstrapRan) {
-                const killedCount = stopEarlyBootstrapBlockersDirect(ns, runningScripts);
-                if (killedCount > 0) {
-                    log(ns, `INFO: Stopped ${killedCount} home script${killedCount == 1 ? '' : 's'} so autopilot can buy permanent home RAM before relaunching workers.`, true, 'info');
-                    return;
-                }
-                log_once(ns, `INFO: Waiting to buy permanent home RAM before launching workers. ` +
-                    `Needs about ${formatRam(earlyBootstrapHelperRam)} free RAM, free ${formatRam(getHomeFreeRam(ns))}.`);
-                return;
+        // Bootstrap is opportunistic. Never stop a functioning economy or faction
+        // worker just because home has not reached a fixed RAM target.
+        if(singularityAvailable&&homeRam<earlyHomeRamTargetForCurrentBn&&
+            getHomeFreeRam(ns)>=earlyBootstrapHelperRam){
+            const result=await tryEarlyPermanentBootstrapPurchases(ns,earlyHomeRamTargetForCurrentBn);
+            if(result&&result!==true&&homeRam<earlyHomeRamTargetForCurrentBn){
+                const cost=Number(result.nextHomeRamCost)||0;
+                // Liquidate only to fund a concrete capacity shortfall, not a luxury target.
+                const cash=Number(result.cash??player.money),reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
+                if(cost>0&&cash-reserve<cost&&cash+Math.max(0,Number(cachedStocksValue)||0)-reserve>=cost*1.001&&
+                    homeRam<getRequiredProgressionHomeRam())
+                    forceStockLiquidation=true;
             }
         }
 
@@ -1334,19 +1327,17 @@ export async function main(ns: NS): Promise<void> {
         const pursueNetburnersLateGame = player.factions.includes("Netburners") || player.money >= lateGameNetburnersMoneyThreshold;
         const pursueCompanyFactionsLateGame = player.money >= lateGameCompanyWorkMoneyThreshold;
         const facmanOutput = getFactionManagerOutput(ns);
-        const bn3RamBootstrap = resetInfo.currentNode == 3 && homeRam < bn3EarlyHomeRamTarget;
         const bn3FirstAugReset = resetInfo.currentNode == 3 &&
             Math.abs(resetInfo.lastAugReset - resetInfo.lastNodeReset) < 1000;
         const bn3FirstInstall = bn3FirstAugReset &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length == 0;
-        const shouldPrioritizeSoa = resetInfo.currentNode == 3 && !bn3RamBootstrap &&
-            !installedAugmentations.includes(augSoaWksHarmonizer);
-        const shouldForceSector12 = resetInfo.currentNode == 3 && !bn3RamBootstrap && !shouldPrioritizeSoa &&
+        const shouldForceSector12 = isMoneyFocusActive(runningScripts) && resetInfo.currentNode == 3 &&
+            !player.factions.includes("Daedalus") && player.money>=15e6 &&
             installedAugmentations.filter(aug => aug != "NeuroFlux Governor").length > 0 &&
             !installedAugmentations.includes(augCashRoot);
         const moneyFocus = isMoneyFocusActive(runningScripts);
-        const stockCashFraction = (resetInfo.currentNode == 8 || bn10SleevesIncomplete) ? 0.001 : 0.1;
-        const stockBuyFraction = (resetInfo.currentNode == 8 || bn10SleevesIncomplete) ? 0.001 : 0.4;
+        const stockCashFraction = resetInfo.currentNode == 8 ? 0.001 : 0.1;
+        const stockBuyFraction = resetInfo.currentNode == 8 ? 0.001 : 0.4;
         const bladeburnerRepBlocked = isBladeburnerRepBlocked(facmanOutput);
         if (pursueNetburnersLateGame || pursueCompanyFactionsLateGame) {
             const enabledFeatures = [];
@@ -1378,12 +1369,15 @@ export async function main(ns: NS): Promise<void> {
                 daemonArgs.push("--initial-max-targets", 1);
             } else { // XP-ONLY MODE: We can shift daemon.js to this when we want to prioritize earning hack exp rather than money
                 // Only do this if we aren't in --looping mode because TODO: currently it does not kill it's loops on shutdown, so they'd be stuck in hack exp mode
-                let useXpOnlyMode = !moneyFocus && (prioritizeHackForDaedalus || prioritizeHackForWd ||
-                    // In BNs that give no money for hacking, always start daemon.js in this mode (except BN8, because TODO: --xp-only doesn't handle stock manipulation)
-                    (bitNodeMults.ScriptHackMoney * bitNodeMults.ScriptHackMoneyGain == 0 && resetInfo.currentNode != 8));
+                const legacyTimedXp=options['legacy-timed-xp']||resetInfo.currentNode===8;
+                const urgentXp=prioritizeHackForDaedalus||prioritizeHackForWd;
+                const noHackIncome=bitNodeMults.ScriptHackMoney*bitNodeMults.ScriptHackMoneyGain===0&&resetInfo.currentNode!==8;
+                let useXpOnlyMode=!moneyFocus&&(noHackIncome||(legacyTimedXp&&urgentXp));
+                try{ns.write("/Temp/hybrid-xp-demand.txt",JSON.stringify({ts:Date.now(),nodeStart:resetInfo.lastNodeReset,
+                    augStart:resetInfo.lastAugReset,urgentXp:!!urgentXp,cashRequired:Math.max(0,Number(bn10SleeveReserve)||0)}),"w");}catch{}
                 const timedXpModeHackCap = 2500;
                 const allowTimedXpMode = player.skills.hacking < timedXpModeHackCap;
-                if (!moneyFocus && !useXpOnlyMode && allowTimedXpMode) { // Otherwise, respect the configured interval / duration while hack XP still has meaningful near-term value
+                if (legacyTimedXp && !moneyFocus && !useXpOnlyMode && allowTimedXpMode) { // Otherwise, respect the configured interval / duration while hack XP still has meaningful near-term value
                     const xpInterval = Number(options['xp-mode-interval-minutes']);
                     const xpDuration = Number(options['xp-mode-duration-minutes']);
                     const minutesInAug = getTimeInAug() / 60.0 / 1000.0;
@@ -1399,6 +1393,7 @@ export async function main(ns: NS): Promise<void> {
                 } else if (!useXpOnlyMode && existingDaemon?.args.includes("--xp-only")) {
                     daemonRelaunchMessage = moneyFocus ?
                         `${getBn3MoneyFocusStatusPrefix()} is active. Relaunching daemon.js normally to focus on earning money.` :
+                        !legacyTimedXp ? "Switching from XP-only to concurrent money and XP allocation." :
                         `Hack level (${player.skills.hacking}) is already high enough that timed "xp-mode" is no longer useful. Relaunching daemon.js normally to focus on earning money.`;
                 }
                 if (useXpOnlyMode) {
@@ -1412,8 +1407,9 @@ export async function main(ns: NS): Promise<void> {
                                     `Relaunching daemon.js to focus on earning Hack Experience for ${options['xp-mode-duration-minutes']} minutes (--xp-mode-duration-minutes)`;
                 }
             }
-            if (!moneyFocus && resetInfo.currentNode !== 8)
-                daemonArgs.push('--enable-hacknet-upgrade-manager'); // Payback, not the Netburners cash gate, governs investing.
+            if(options['legacy-timed-xp'])daemonArgs.push("--disable-hybrid-allocation");
+            if(options['disable-hybrid-rolling'])daemonArgs.push('--disable-hybrid-rolling');
+            daemonArgs.push('--enable-hacknet-upgrade-manager'); // All BitNodes support cheap infrastructure purchases.
             // Don't run the script to join and manage bladeburner if it is explicitly disabled
             if (options['disable-bladeburner']) daemonArgs.push('--disable-script', getFilePath('bladeburner.js'));
             if (disableStockmasterForDaedalus) daemonArgs.push('--disable-script', getFilePath('stockmaster.js'));
@@ -1476,7 +1472,7 @@ export async function main(ns: NS): Promise<void> {
         // Hack: Ignore numeric arguments in the comparison, since we e.g. tweak --recovery-thread-padding over time
         let launchDaemon = !existingDaemon || daemonArgs.some(arg => !existingDaemon.args.includes(arg) && !Number.isFinite(arg)) ||
             // Special cases: We also must relaunch daemon if it is running with certain flags we wish to remove
-            (["--xp-only", "--hack-only", "--money-focus", "--disable-grafting", "--disable-darknet", "--disable-bladeburner"]
+            (["--xp-only", "--hack-only", "--money-focus", "--disable-hybrid-allocation", "--disable-hybrid-rolling", "--disable-grafting", "--disable-darknet", "--disable-bladeburner"]
                 .some(arg => !daemonArgs.includes(arg) && existingDaemon.args.includes(arg))) ||
             (["--force-stock-liquidate", getFilePath('stockmaster.js'), getFilePath('bladeburner.js'), ...moneyFocusBlockedScripts.map(getFilePath)]
                 .some(script => existingDaemon?.args.includes(script) && !daemonArgs.includes(script)));
@@ -1649,7 +1645,7 @@ export async function main(ns: NS): Promise<void> {
             _ = await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
 
         log(ns, `INFO: Spawning casino.js for roulette so autopilot frees RAM before roulette starts.`, true, 'info');
-        launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette',
+        launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
         return true;
     }
@@ -1676,11 +1672,12 @@ export async function main(ns: NS): Promise<void> {
             const targetHomeRam = Number(ns.args[0]);
             const portCrackerCosts = JSON.parse(ns.args[1]);
             const portCrackerNames = JSON.parse(ns.args[2]);
+            const reserve=Math.max(0,Number(ns.read("reserve.txt"))||0);
             const result = { homeRamUpgrades: [], tor: false, programs: [] };
             let cash = ns.getServerMoneyAvailable("home");
             while (ns.getServerMaxRam("home") < targetHomeRam) {
                 const cost = ns.singularity.getUpgradeHomeRamCost();
-                if (!Number.isFinite(cost) || cash < cost) break;
+                if (!Number.isFinite(cost) || cash-reserve < cost) break;
                 const before = ns.getServerMaxRam("home");
                 if (!ns.singularity.upgradeHomeRam()) break;
                 const after = ns.getServerMaxRam("home");
@@ -1688,14 +1685,14 @@ export async function main(ns: NS): Promise<void> {
                 cash = ns.getServerMoneyAvailable("home");
             }
             const hadTor = ns.hasTorRouter ? ns.hasTorRouter() : ns.scan("home").includes("darkweb");
-            if (!hadTor && cash >= 200000 && ns.singularity.purchaseTor()) {
+            if (!hadTor && cash-reserve >= 200000 && ns.singularity.purchaseTor()) {
                 result.tor = true;
                 cash = ns.getServerMoneyAvailable("home");
             }
             for (const program of portCrackerNames) {
                 if (ns.fileExists(program, "home")) continue;
                 const cost = portCrackerCosts[program];
-                if (cash < cost) continue;
+                if (cash-reserve < cost) continue;
                 if (ns.singularity.purchaseProgram(program)) {
                     result.programs.push(program);
                     cash = ns.getServerMoneyAvailable("home");
@@ -1726,33 +1723,25 @@ export async function main(ns: NS): Promise<void> {
         return result;
     }
 
-    function getEarlyHomeRamTarget() {
-        return resetInfo.currentNode == 3 ? bn3EarlyHomeRamTarget : earlyHomeRamTarget;
+    // Capacity, not transient free RAM: avoid toggling modes as helpers start/stop.
+    // Only essential home-side orchestration and its reserve belong in the floor.
+    // Corporation and faction workers can be admitted on other rooted RAM hosts.
+    function getRequiredProgressionHomeRam(){
+        const quote=(name: string)=>Math.max(0,Number(ns.getScriptRam(getFilePath(name),"home"))||0);
+        return progressionHomeRamFloor([quote("autopilot.js"),quote("daemon.js"),
+            singularityAvailable?quote("faction-manager.js"):0],
+            getCriticalAutopilotRamReserve()+earlyBootstrapHelperRam);
     }
-
-    function isBn3RamBootstrapActive() {
-        return resetInfo.currentNode == 3 && homeRam < bn3EarlyHomeRamTarget;
+    function getEarlyHomeRamTarget(){return getRequiredProgressionHomeRam();}
+    function isMoneyFocusActive(runningScripts: AutopilotProcess[] | null = null){
+        // Only explicit money-focus is exclusive. A RAM shortfall is not a
+        // reason to prohibit sleeves, training, factions or corporation startup.
+        if(resetInfo.currentNode!==3||!options["money-focus"]||options["disable-corporation"])return false;
+        runningScripts??=getRunningScriptsDirect(ns);
+        return !findScriptHelper("corporation.js",runningScripts);
     }
-
-    function isMoneyFocusActive(runningScripts: AutopilotProcess[] | null = null) {
-        if (resetInfo.currentNode != 3)
-            return false;
-        if (isBn3RamBootstrapActive())
-            return true;
-        if (!options['money-focus'])
-            return false;
-        if (homeRam < bn3EarlyHomeRamTarget)
-            return true;
-        if (options['disable-corporation'])
-            return false;
-        runningScripts ??= getRunningScriptsDirect(ns);
-        return !findScriptHelper('corporation.js', runningScripts);
-    }
-
-    function getBn3MoneyFocusStatusPrefix() {
-        return isBn3RamBootstrapActive() ? "BN3 RAM bootstrap" : "BN3 --money-focus";
-    }
-
+    function getBn3MoneyFocusStatusPrefix(){return "BN3 --money-focus";}
+    
     /** Retrieves the last faction manager output file, parses, and provides type-hints for it.
      * @returns {{ installed_augs: string[], installed_count: number, installed_count_nf: number, installed_count_ex_nf: number,
      *             owned_augs: string[], owned_count: number, owned_count_nf: number, owned_count_ex_nf: number,
@@ -1775,7 +1764,7 @@ export async function main(ns: NS): Promise<void> {
     }
 
     function getFactionManagerManageArgs() {
-        const shouldPrioritizeSoa = resetInfo.currentNode == 3 && !isBn3RamBootstrapActive() &&
+        const shouldPrioritizeSoa = resetInfo.currentNode == 3 &&
             !installedAugmentations.includes(augSoaWksHarmonizer);
         const args = [
             "--manage-installs",
@@ -1789,8 +1778,9 @@ export async function main(ns: NS): Promise<void> {
         ];
         for (const aug of options['install-for-augs'])
             args.push("--install-for-augs", aug);
-        if (shouldPrioritizeSoa)
-            args.push("--purchase-mode", "soa-only", "--install-for-augs", augSoaWksHarmonizer);
+        // Prioritize an available harmonizer without blocking other affordable augs.
+        if(shouldPrioritizeSoa)args.push("--priority-aug",augSoaWksHarmonizer,
+            "--aug-desired",augSoaWksHarmonizer,"--install-for-augs",augSoaWksHarmonizer);
         if (options['disable-early-cycle-policy'])
             args.push("--disable-early-cycle-policy");
         if (options['disable-intelligence-harvest'])
@@ -1831,9 +1821,7 @@ export async function main(ns: NS): Promise<void> {
             const runningScripts = getRunningScriptsDirect(ns);
             const corporationRunning = !!findScriptHelper('corporation.js', runningScripts);
             const statusPrefix = getBn3MoneyFocusStatusPrefix();
-            if (homeRam < bn3EarlyHomeRamTarget)
-                return setStatus(ns, `${statusPrefix} is active. Waiting for ${formatRam(bn3EarlyHomeRamTarget)} home RAM ` +
-                    `before buying/installing augmentations. Current home RAM: ${formatRam(homeRam)}.`);
+
             if (!options['disable-corporation'] && !corporationRunning)
                 return setStatus(ns, `${statusPrefix} is active. Waiting for corporation.js to start before buying/installing augmentations.`);
             return setStatus(ns, `${statusPrefix} is active. Waiting for money engine bootstrap before buying/installing augmentations.`);
@@ -1910,7 +1898,7 @@ export async function main(ns: NS): Promise<void> {
     function launchScriptHelper(ns: NS, baseScriptName: string, args: AutopilotScriptArgument[] = [], convertFileName = true, { silentSuccess = false } = {}) {
         if (!options['no-tail-windows']) {
             tail(ns); // If we're going to be launching scripts, show our tail window so that we can easily be killed if the user wants to interrupt.
-            applyAutopilotTailLayout(ns);
+            applyAutopilotTailLayout(ns, true);
         }
         const scriptName = convertFileName ? getFilePath(baseScriptName) : baseScriptName;
         let pid, err;
@@ -1945,15 +1933,34 @@ export async function main(ns: NS): Promise<void> {
         return ns.getServerMaxRam('home') - ns.getServerUsedRam('home');
     }
 
-    function applyAutopilotTailLayout(ns: NS) {
-        const width = Number(options['tail-width']);
+    let lastTailLayout = "";
+    function applyAutopilotTailLayout(ns: NS, force = false) {
+        let width = Number(options['tail-width']);
         const height = Number(options['tail-height']);
-        const x = Number(options['tail-x']);
-        const y = Number(options['tail-y']);
-        if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0)
+        let x = Number(options['tail-x']), y = Number(options['tail-y']);
+        if (!options['fixed-tail-layout']) {
+            try {
+                const doc = eval("document"), win = eval("window");
+                const overview = doc.getElementById("overview-extra-hook-0")?.closest(".MuiCollapse-root")?.parentElement ??
+                    doc.querySelector('[aria-label="expand or collapse character overview"]')?.closest(".MuiPaper-root");
+                const viewport = win.innerWidth;
+                const edge = Math.min(viewport, overview?.getBoundingClientRect().left ?? viewport - 265);
+                if (Number.isFinite(edge) && edge > 0 && viewport > 0) {
+                    // Start at the midpoint unless a narrow viewport requires shifting left.
+                    x = Math.max(0, Math.min(Math.floor(viewport / 2), Math.floor(edge) - 220));
+                    y = 0;
+                    width = Math.floor(edge) - x;
+                }
+            } catch { /* Keep manual defaults if the game UI is not mounted. */ }
+        }
+        if (![width,height,x,y].every(Number.isFinite) || width <= 0 || height <= 0 || x < 0 || y < 0) return;
+        const key = [width,height,x,y].join(":");
+        if (!force && key === lastTailLayout) return;
+        try {
             ns.ui.resizeTail(width, height, ns.pid);
-        if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0)
             ns.ui.moveTail(x, y, ns.pid);
+            lastTailLayout = key;
+        } catch { /* Tail may not yet be open. */ }
     }
 
     function isRecord(value: unknown): value is Record<string, unknown> {
@@ -2035,12 +2042,20 @@ export async function main(ns: NS): Promise<void> {
         catch { return null; }
     }
 
+    let lastTaskStatus = "";
     let lastStatusLog = ""; // The current or last-assigned long-term status (what this script is waiting to happen)
 
     /** Helper to set a global status and print it if it changes
      * @param {NS} ns */
     function setStatus(ns: NS, status: string, uniquePart: string | null = null) {
         uniquePart = uniquePart || status; // Can be used to consider a logs "the same" (not worth re-printing) even if they have some different text
+        try {
+            if (resetInfo && lastTaskStatus !== status) {
+                ns.write("/Temp/autopilot-task-status.txt", JSON.stringify({pid:ns.pid, nodeStart:resetInfo.lastNodeReset,
+                    augStart:resetInfo.lastAugReset, updated:Date.now(), status}), "w");
+                lastTaskStatus = status;
+            }
+        } catch { /* UI telemetry must never affect automation. */ }
         if (lastStatusLog == uniquePart) return;
         lastStatusLog = uniquePart
         log(ns, status);

@@ -29,6 +29,8 @@ export function getAugmentationBudgetDropCandidate<T extends BudgetDropAugmentat
   augmentations: readonly T[],
   protectedPriorityNames: readonly string[],
   neuroFluxName: string,
+  /** Optional value score; lower values are dropped first (ties fall back to reputation/price/name). */
+  dropScore: ((augmentation: T) => number) | null = null,
 ): T | null {
   const neuroFlux = augmentations.filter((aug) => aug.name === neuroFluxName)
     .slice().sort((a, b) => b.price - a.price)[0];
@@ -39,7 +41,7 @@ export function getAugmentationBudgetDropCandidate<T extends BudgetDropAugmentat
   const unprotectedLeafAugs = unprotected.filter((aug) => !plannedPrereqs.has(aug.name));
   const dropCandidates = unprotectedLeafAugs.length > 0 ? unprotectedLeafAugs : unprotected;
   if (dropCandidates.length > 0) {
-    return dropCandidates.slice().sort((a, b) =>
+    return dropCandidates.slice().sort((a, b) => (dropScore ? dropScore(a) - dropScore(b) : 0) ||
       (a.reputation - b.reputation) || (a.price - b.price) || b.name.localeCompare(a.name))[0] ?? null;
   }
 

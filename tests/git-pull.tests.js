@@ -36,6 +36,11 @@ function options(overrides = {}) {
     subfolder: '',
     extension: ['.js', '.ns', '.txt', '.script'],
     'omit-folder': ['Temp/'],
+    'status-file': '',
+    'strict-listing': false,
+    'skip-cleanup': false,
+    'preserve-config': false,
+    parallel: 8,
     ...overrides,
   };
 }
@@ -71,7 +76,7 @@ assert.ok(directNs.output.downloads[0].url.startsWith('https://raw.githubusercon
 assert.deepEqual(directNs.output.runs, ['sandbox/cleanup.js']);
 
 const requiredFiles = [
-  'harvest-launch.js', 'intelligence-harvest.js', 'soa-surplus.js', 'soa-policy.js',
+  'refresh.js', 'harvest-launch.js', 'intelligence-harvest.js', 'soa-surplus.js', 'soa-policy.js',
   'progression-investment-policy.js', 'victory-policy.js', 'benchmark-policy.js',
   'infiltration-reward-policy.js', 'stock-influence-policy.js', 'stock-coordination.js',
 ];
@@ -114,7 +119,8 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
-assert.equal(listingCalls.length, 3, 'repository folders are discovered recursively');
+// One git-trees attempt (rejected by this mock), then three recursive contents listings.
+assert.equal(listingCalls.length, 4, 'repository folders are discovered recursively');
 assert.deepEqual(recursiveNs.output.downloads.map(({ path }) => path), [
   'mirror/root.js',
   'mirror/folder/data.txt',

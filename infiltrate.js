@@ -1,3 +1,4 @@
+import { pauseForInspection, resumeAfterInspection } from './infiltration-reward-policy.js';
 import { wireCutsFromLabels } from './soa-policy.js';
 function isBooleanGrid(value) {
     return Array.isArray(value) && value.every((row) => Array.isArray(row) && row.every((cell) => typeof cell === 'boolean'));
@@ -527,6 +528,8 @@ export async function main(ns) {
     const args = ns.flags([
         ["start", false],
         ["stop", false],
+        ["internal-stop", false],
+        ["resume", false],
         ["status", false],
         ["quiet", false],
         ["debug", false],
@@ -552,8 +555,12 @@ export async function main(ns) {
     }
     stopAutomation(print);
     if (args["stop"] === true) {
+        if (!args["internal-stop"])
+            pauseForInspection();
         return;
     }
+    if (args["resume"] || args["start"])
+        resumeAfterInspection();
     print("Automated infiltration is enabled...\nWhen you visit the infiltration screen of any company, all tasks are completed automatically.");
     endInfiltration();
     wnd.bbInfPerformance = { version: "v3", batchSize, startedAt: null, elapsedMs: null, keys: 0, ticks: 0, maxTickGapMs: 0, phases: {} };

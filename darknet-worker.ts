@@ -1,4 +1,4 @@
-import type { NS } from '@ns';
+import type { NS, ProcessInfo } from '@ns';
 
 type WorkerOptionValue = string | number | boolean;
 type WorkerOptions = Record<string, WorkerOptionValue>;
@@ -48,6 +48,13 @@ const PHISHING_FILE = "darknet-phishing.js";
 const SHARE_FILE = "share-home-worker.js";
 const REP_TARGET_FILE = "/Temp/work-for-factions-rep-target.txt";
 const RESOURCE_VERSION = "--resource-v1";
+const REFRESH_GENERATION = "--refresh-generation";
+const generationOf = (p: Pick<ProcessInfo, 'args'>): number => {const i=p.args.indexOf(REFRESH_GENERATION);return i<0?0:Number(p.args[i+1])||0;};
+const KARMA_VERSION = "--karma-v1";
+const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
+interface KarmaSample { host: string; pid: number; nodeStart: number; augStart: number; startedAt: number; opened: number; natural: number; phishing: number; naturalKarma: number; phishingKarma: number; unreportedKarmaCaches: number; }
+type PromotionWorker = ProcessInfo & { ram: number; phish: boolean };
+let karmaSample: KarmaSample | null = null, lastCacheSweep = 0, lastKarmaPublish = 0, reportedKarma = 0;
 let lastResourceSignature = "";
 let lastResourceCheck = 0;
 function hasDirectRepDemand(value: unknown, now: number): boolean {
@@ -121,6 +128,13 @@ export async function main(ns: NS): Promise<void> {
     const script = ns.getScriptName();
     const interval = Math.max(1000, Number(options["interval"]) || 15000);
     const maxAttempts = Math.max(1, Number(options["max-attempts-per-host"]) || 160);
+    // One cumulative counter per worker lifetime; the home collector differences snapshots.
+    try {
+        const reset = ns.getResetInfo();
+        karmaSample = {host:ns.getHostname(),pid:ns.pid,nodeStart:reset.lastNodeReset,
+            augStart:reset.lastAugReset,startedAt:Date.now(),opened:0,natural:0,phishing:0,
+            naturalKarma:0,phishingKarma:0,unreportedKarmaCaches:0};
+    } catch {} // Telemetry must never prevent exploration.
 
     while (true) {
         try {
@@ -131,12 +145,104 @@ export async function main(ns: NS): Promise<void> {
             const dedicatedPhishing = !options["disable-phishing"] && await launchLocalPhishingWorker(ns, Boolean(options["resource-v1"]));
             if (!options["disable-phishing"] && !dedicatedPhishing) await tryPhishing(ns);
             await crawlNeighbors(ns, script, String(options["origin"]), interval, maxAttempts,
-                Boolean(options["verbose-terminal"]), Boolean(options["resource-v1"]));
+                Boolean(options["verbose-terminal"]), Boolean(options["resource-v1"]), Number(options["refresh-generation"])||0);
+            if(options["promotion-relay-v1"]&&ns.getHostname()==="darkweb")await relayStockPromotion(ns,Number(options["refresh-generation"])||0);
         } catch (error: unknown) {
             ns.print(`WARN: Darknet worker cycle failed on ${ns.getHostname()}: ${formatError(error)}`);
         }
         await ns.sleep(interval);
     }
+}
+
+
+// Only the root crawler handles this request; other crawlers keep their RAM
+// and do not compete for the single position-driven promotion worker.
+// Reclaim only elastic, managed workers; never stop a crawler, stasis or user job.
+// Resize after the promotion attempt, preserving as many threads as RAM allows.
+function promotionRamPlan(ns: NS,host: string,required: number,reserve=0): { free: number; workers: (PromotionWorker & { keep: number })[] } | null {
+    const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host));
+    const need=Math.max(0,required+reserve-free);
+    if(!(required>0))return null;
+    if(need<=1e-6)return {free,workers:[]};
+    const elastic=ns.ps(host).flatMap((p): PromotionWorker[]=>{
+        const name=p.filename.split("/").pop();
+        const phish=name==="darknet-phishing.js"&&p.args.length===0;
+        const share=name==="share-home-worker.js"&&p.args.includes("--darknet-lease");
+        const ram=phish||share?ns.getScriptRam(p.filename,host):0;
+        return ram>0?[{...p,ram,phish}]:[];
+    }).sort((a,b)=>Number(b.phish)-Number(a.phish)||b.threads*b.ram-a.threads*a.ram);
+    let missing=need;
+    const workers: (PromotionWorker & { keep: number })[]=[];
+    for(const p of elastic){
+        if(missing<=1e-6)break;
+        const drop=Math.min(p.threads,Math.ceil(missing/p.ram));
+        workers.push({...p,keep:p.threads-drop});
+        missing-=drop*p.ram;
+    }
+    return missing<=1e-6?{free,workers}:null;
+}
+function restorePromotionRam(ns: NS,host: string,workers: (PromotionWorker & { keep: number })[],reserve=0,success=false): void {
+    for(const p of workers){
+        const free=Math.max(0,ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-reserve);
+        const threads=Math.min(success?p.keep:p.threads,Math.floor((free+1e-6)/p.ram));
+        if(threads>0)ns.exec(p.filename,host,{threads,preventDuplicates:true},...p.args);
+    }
+}
+
+
+let lastPromotionRelay=0;
+async function relayStockPromotion(ns: NS,generation=0): Promise<void> {
+    const now=Date.now();
+    if(now-lastPromotionRelay<30000)return;
+    lastPromotionRelay=now;
+    try{
+        const requestFile="/Temp/darknet-promotion-relay.txt";
+        const statusFile="/Temp/darknet-stock-status.txt";
+        const request=JSON.parse(ns.read(requestFile)||"null");
+        const reset=ns.getResetInfo();
+        if(!request||request.augStart!==reset.lastAugReset||request.nodeStart!==reset.lastNodeReset||
+            now<request.ts||now-request.ts>90000||!request.enabled||Number(request.generation||0)!==generation)return;
+        let current=null;
+        try{
+            if(await ns.scp(statusFile,ns.getHostname(),"home"))
+                current=JSON.parse(ns.read(statusFile)||"null");
+        }catch{}
+        if(current?.pid>0&&Number(current.generation||0)===generation&&current.ts>=reset.lastAugReset&&now>=current.ts&&
+            now-current.ts<=Math.max(180000,3*request.interval))return;
+        const script=request.script,policy="stock-influence-policy.js";
+        if(!ns.fileExists(script,ns.getHostname())||!ns.fileExists(policy,ns.getHostname()))return;
+        const ram=ns.getScriptRam(script,ns.getHostname()),passwords=readKnownPasswords(ns);
+        if(!(ram>0))return;
+        for(const host of ns.dnet.probe(false)){
+            if(typeof passwords[host]!=="string")continue;
+            try{
+                if(!ns.dnet.connectToSession(host,passwords[host]).success)continue;
+                const old=ns.ps(host).filter(p=>p.filename===script);
+                if(old.some(p=>generationOf(p)>=generation&&p.args.includes("--promotion-v2")))return;
+                for(const p of old)if(generationOf(p)<generation)ns.kill(p.pid);
+                const crawler=ns.getScriptName(),crawlerRam=ns.getScriptRam(crawler,ns.getHostname());
+                const pending=!isScriptRunning(ns,host,crawler)&&ns.getServerMaxRam(host)>=crawlerRam?crawlerRam:0;
+                if(!promotionRamPlan(ns,host,ram,pending))continue;
+                if(!await ns.scp([script,policy],host,ns.getHostname()))continue;
+                const args=["--origin","home","--promotion-v2",REFRESH_GENERATION,generation,"--interval",request.interval];
+                if(request.explicit)args.push("--promote-stock",request.explicit);
+                const plan=promotionRamPlan(ns,host,ns.getScriptRam(script,host),pending);
+                if(!plan)continue;
+                const stopped: (PromotionWorker & { keep: number })[]=[];let pid=0;
+                try{
+                    for(const p of plan.workers)if(ns.kill(p.pid))stopped.push(p);
+                    if(ns.getServerMaxRam(host)-ns.getServerUsedRam(host)-pending+1e-6>=ram)
+                        pid=ns.exec(script,host,{threads:1,preventDuplicates:true},...args);
+                }finally{restorePromotionRam(ns,host,stopped,pending,pid>0);}
+                if(pid>0){
+                    // Publish the launch lease immediately, before the worker finishes its first promotion.
+                    try{await ns.write(statusFile,JSON.stringify({ts:Date.now(),pid,host,generation,threads:1,reason:"relay-started"}),"w");
+                        await ns.scp(statusFile,"home",ns.getHostname());}catch{}
+                    ns.print("INFO: Relayed stock promotion to "+host+" (pid "+pid+").");return;
+                }
+            }catch{}
+        }
+    }catch{}
 }
 
 function parseOptions(args: readonly NS['args'][number][]): WorkerOptions {
@@ -147,11 +253,14 @@ function parseOptions(args: readonly NS['args'][number][]): WorkerOptions {
         "disable-phishing": false,
         "dedicated-phishing": false,
         "resource-v1": false,
+        "promotion-relay-v1": false,
+        "refresh-generation": 0,
+        "karma-v1": false,
         "verbose-terminal": false,
         "self-test": false,
         help: false,
     };
-    const valueOptions = new Set(["origin", "interval", "max-attempts-per-host"]);
+    const valueOptions = new Set(["origin", "interval", "max-attempts-per-host", "refresh-generation"]);
     for (let i = 0; i < args.length; i++) {
         const rawArg = args[i];
         if (typeof rawArg !== "string" || !rawArg.startsWith("--")) continue;
@@ -170,13 +279,15 @@ function parseOptions(args: readonly NS['args'][number][]): WorkerOptions {
 }
 
 async function crawlNeighbors(ns: NS, script: string, origin: string, interval: number, maxAttempts: number,
-    verboseTerminal: boolean, managedResources = false): Promise<void> {
+    verboseTerminal: boolean, managedResources = false, generation = 0): Promise<void> {
     const host = ns.getHostname();
     const knownPasswords = readKnownPasswords(ns);
     const neighbors = ns.dnet.probe(false).filter(server => server !== origin && server !== host);
     if (recordDarknetTopology(ns, host, neighbors)) await syncDarknetCacheFile(ns, TOPOLOGY_FILE, origin);
 
     for (const target of neighbors) {
+        // Long authentication passes must not indefinitely delay already available cache rewards.
+        if (Date.now() - lastCacheSweep >= 15000) await openLocalCaches(ns);
         let details;
         try {
             details = getDarknetServerDetails(ns, target);
@@ -201,7 +312,7 @@ async function crawlNeighbors(ns: NS, script: string, origin: string, interval: 
             if (writeKnownPasswords(ns, knownPasswords)) await syncKnownPasswords(ns, origin);
         }
 
-        await spreadToNeighbor(ns, script, target, password, interval, verboseTerminal, managedResources);
+        await spreadToNeighbor(ns, script, target, password, interval, verboseTerminal, managedResources, generation);
     }
 }
 
@@ -606,16 +717,23 @@ function getCharsetForPasswordFormat(format: string): string | null {
     return null;
 }
 
-async function spreadToNeighbor(ns: NS, script: string, target: string, password: string, interval: number, verboseTerminal: boolean, managedResources = false): Promise<void> {
+async function spreadToNeighbor(ns: NS, script: string, target: string, password: string, interval: number, verboseTerminal: boolean, managedResources = false, generation = 0): Promise<void> {
     try {
         const session = ns.dnet.connectToSession(target, password);
         if (!session.success) return;
-        const existing=ns.ps(target).filter(p=>p.filename===script||p.filename.endsWith("/"+script));
-        // preventDuplicates compares arguments as well as filenames; do not launch another crawler from a different parent.
-        if(existing.some(p=>!managedResources||p.args.includes(RESOURCE_VERSION)||!p.args.includes("--dedicated-phishing")))return;
+        const processes=ns.ps(target);
+        const existing=processes.filter(p=>p.filename===script||p.filename.endsWith("/"+script));
+        // Never downgrade a crawler reached by an older branch of the network.
+        if(existing.some(p=>generationOf(p)>generation))return;
+        if(existing.some(p=>generationOf(p)===generation&&p.args.includes(KARMA_VERSION) &&
+            (!managedResources||p.args.includes(RESOURCE_VERSION)||!p.args.includes("--dedicated-phishing"))))return;
+        const helperNames=new Set([PHISHING_FILE,STASIS_FILE,STORM_FILE,SHARE_FILE,"darknet-stock.js","darknet-migration.js"]);
+        const staleHelpers=generation>0?processes.filter(p=>helperNames.has(p.filename.split("/").pop() ?? "")&&
+            !(p.filename.split("/").pop()==="darknet-stock.js"&&generationOf(p)>=generation)):[];
+        const reclaim=[...existing,...staleHelpers];
         const requiredRam = ns.getScriptRam(script, ns.getHostname());
         const maxRam = ns.getServerMaxRam(target);
-        const reclaimable=existing.reduce((sum,p)=>sum+p.threads*ns.getScriptRam(p.filename,target),0);
+        const reclaimable=reclaim.reduce((sum,p)=>sum+p.threads*ns.getScriptRam(p.filename,target),0);
         const freeRam = maxRam - ns.getServerUsedRam(target)+reclaimable;
         if (requiredRam <= 0 || maxRam < requiredRam || freeRam < requiredRam) {
             const key = `${target}:${requiredRam}:${maxRam}`;
@@ -626,20 +744,20 @@ async function spreadToNeighbor(ns: NS, script: string, target: string, password
             }
             return;
         }
-        await ns.scp(script, target, ns.getHostname());
-        if (ns.fileExists(PHISHING_FILE, ns.getHostname())) await ns.scp(PHISHING_FILE, target, ns.getHostname());
-        if (ns.fileExists(STASIS_FILE, ns.getHostname())) await ns.scp(STASIS_FILE, target, ns.getHostname());
-        if(managedResources&&ns.fileExists(SHARE_FILE,ns.getHostname()))await ns.scp(SHARE_FILE,target,ns.getHostname());
-        if (ns.fileExists(STORM_FILE, ns.getHostname())) await ns.scp(STORM_FILE, target, ns.getHostname());
+        const files=[script,PHISHING_FILE,STASIS_FILE,STORM_FILE,...(managedResources?[SHARE_FILE]:[])]
+            .filter(f=>ns.fileExists(f,ns.getHostname()));
+        if(!await ns.scp(files,target,ns.getHostname()))return;
         if (ns.fileExists(STATE_FILE, ns.getHostname())) await ns.scp(STATE_FILE, target, ns.getHostname());
         if (ns.fileExists(TOPOLOGY_FILE, ns.getHostname())) await ns.scp(TOPOLOGY_FILE, target, ns.getHostname());
-        await launchStormHelperIfPossible(ns, target, verboseTerminal);
-        const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing"];
+        const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing", KARMA_VERSION,REFRESH_GENERATION,generation];
         if(managedResources)args.push(RESOURCE_VERSION);
         if (verboseTerminal) args.push("--verbose-terminal");
-        for(const process of existing)ns.kill(process.pid);
+        for(const process of reclaim)ns.kill(process.pid);
         const pid = ns.exec(script, target, { threads: 1, preventDuplicates: true }, ...args);
-        if (pid > 0) ns.print(`INFO: Spread ${script} to ${target} (pid ${pid}).`);
+        if (pid > 0) {
+            ns.print(`INFO: Spread ${script} to ${target} (pid ${pid}, generation ${generation}).`);
+            await launchStormHelperIfPossible(ns,target,verboseTerminal);
+        }
     } catch (error) {
         ns.print(`WARN: Could not spread to ${target}: ${formatError(error)}`);
     }
@@ -1090,16 +1208,58 @@ function parseExpression(input: string): number {
     return parseAddSub();
 }
 
+function recordCacheKarma(sample: KarmaSample | null, file: string, result: { success?: boolean; karmaLoss?: number } | null | undefined): void {
+    if (!sample || !result?.success) return;
+    const phishing = file.endsWith(".d.cache");
+    sample.opened++;
+    sample[phishing ? "phishing" : "natural"]++;
+    const karmaLoss = result.karmaLoss;
+    if (karmaLoss === undefined || !Number.isFinite(karmaLoss) || karmaLoss > 0) {
+        sample.unreportedKarmaCaches++;
+        return;
+    }
+    sample[phishing ? "phishingKarma" : "naturalKarma"] += -karmaLoss;
+}
+
+async function publishKarmaSample(ns: NS): Promise<void> {
+    if (!karmaSample) return;
+    const now = Date.now(), loss = karmaSample.phishingKarma + karmaSample.naturalKarma;
+    const firstReward = reportedKarma === 0 && loss > 0;
+    if (lastKarmaPublish && now-lastKarmaPublish < (firstReward ? 15000 : 120000)) return;
+    lastKarmaPublish = now; // Also throttle retries if a remote transfer is blocked.
+    try {
+        const host = karmaSample.host, procs = ns.ps(host);
+        const threads = (name: string): number => procs.filter(p=>p.filename===name).reduce((sum,p)=>sum+p.threads,0);
+        let depth: number | null = null, difficulty: number | null = null;
+        try {
+            const details = ns.dnet.getServerDetails(host);
+            if (details.isOnline && Number.isFinite(details.depth)) depth = details.depth;
+            if (details.isOnline && Number.isFinite(details.difficulty)) difficulty = details.difficulty;
+        } catch {}
+        const report = {...karmaSample,ts:now,depth,difficulty,phishingThreads:threads(PHISHING_FILE),
+            sharingThreads:threads(SHARE_FILE),karmaLoss:loss,elapsedMs:Math.max(1,now-karmaSample.startedAt)};
+        const file = KARMA_PREFIX + karmaSample.augStart + "-" + karmaSample.pid + "-" + karmaSample.startedAt + ".txt";
+        await ns.write(file,JSON.stringify(report),"w");
+        if (host==="home" || await ns.scp(file,"home",host)) reportedKarma=loss;
+    } catch {} // Keep cumulative counters and retry later; no effect on exploration.
+}
+
 async function openLocalCaches(ns: NS): Promise<void> {
+    lastCacheSweep = Date.now();
     const host = ns.getHostname();
     for (const file of ns.ls(host, ".cache")) {
+        if (!file.endsWith(".cache")) continue;
         try {
             const result = ns.dnet.openCache(file, true);
-            if (result.success) ns.print(`SUCCESS: Opened darknet cache ${file} on ${host}: ${result.message}`);
+            if (result.success) {
+                recordCacheKarma(karmaSample,file,result);
+                ns.print(`SUCCESS: Opened darknet cache ${file} on ${host}: ${result.message}`);
+            }
         } catch (error) {
             ns.print(`WARN: Could not open cache ${file}: ${formatError(error)}`);
         }
     }
+    await publishKarmaSample(ns);
 }
 
 async function freeLocalBlockedRam(ns: NS): Promise<void> {

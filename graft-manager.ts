@@ -2,6 +2,7 @@ import {
     formatDuration, formatMoney, getActiveSourceFiles, getConfiguration, getNsDataThroughFile, optionalNumberOption,
     getStocksValue, instanceCount, log, parseShortNumber, tryGetBitNodeMultipliers
 } from './helpers.js'
+import { graftVictoryBlocked } from './victory-policy.js';
 import type { NS } from './types/NetscriptDefinitions.js';
 
 interface GraftOptions {
@@ -30,6 +31,7 @@ interface GraftPlayer {
     money: number;
     entropy: number;
     city: string;
+    factions: string[];
 }
 
 interface GraftResetInfo {
@@ -73,9 +75,10 @@ function parseGraftReset(value: unknown): GraftResetInfo {
 }
 
 function parseGraftPlayer(value: unknown): GraftPlayer {
-    if (!isRecord(value) || typeof value['money'] !== 'number' || typeof value['entropy'] !== 'number' || typeof value['city'] !== 'string')
+    if (!isRecord(value) || typeof value['money'] !== 'number' || typeof value['entropy'] !== 'number' || typeof value['city'] !== 'string' ||
+        !Array.isArray(value['factions']) || !value['factions'].every((faction: unknown) => typeof faction === 'string'))
         throw new TypeError('Invalid player information.');
-    return { money: value['money'], entropy: value['entropy'], city: value['city'] };
+    return { money: value['money'], entropy: value['entropy'], city: value['city'], factions: value['factions'].filter((faction: unknown): faction is string => typeof faction === 'string') };
 }
 
 function parseGraftWork(value: unknown): GraftWork | null {
@@ -175,6 +178,10 @@ async function maybeStartGrafting(ns: NS, options: GraftOptions): Promise<GraftR
     const currentWork = await getNsDataThroughFile(ns, `ns.singularity.getCurrentWork()`, null, [], false, 5, 50, false, parseGraftWork);
     if (currentWork?.type == "GRAFTING")
         return { status: `INFO: Already grafting ${currentWork.augmentation}. Waiting for completion.` };
+    const owned = await getNsDataThroughFile(ns, "ns.singularity.getOwnedAugmentations(true)", "/Temp/graft-owned-augs.txt");
+    if (!Array.isArray(owned)) return { status: "INFO: Cannot confirm victory priority. Deferring graft." };
+    if (graftVictoryBlocked(resetInfo.currentNode,player.factions,owned.includes("The Red Pill")))
+        return { status: "INFO: Red Pill / Covenant sleeve priority. No new grafts." };
     if (currentWork && !options["allow-interrupt"])
         return { status: `INFO: Not grafting because current work is ${currentWork.type}.` };
 
@@ -194,15 +201,23 @@ async function maybeStartGrafting(ns: NS, options: GraftOptions): Promise<GraftR
     if (options["dry-run"])
         return { status: `INFO: Would graft ${target.name}: ${target.reason}, cost ${formatMoney(target.price)}, time ${formatDuration(target.time)}, score ${target.score.toFixed(3)}.` };
 
-    if (player.city != "New Tokyo") {
-        const travelled = await getNsDataThroughFile(ns, `ns.singularity.travelToCity(ns.args[0])`, null, ["New Tokyo"], false, 5, 50, false, parseBoolean);
-        if (!travelled) return { status: `WARN: Cannot travel to New Tokyo to graft ${target.name}.` };
-    }
-
-    const started = await getNsDataThroughFile(ns, `ns.grafting.graftAugmentation(ns.args[0], ns.args[1])`,
-        "/Temp/graft-augmentation.txt", [target.name, !options["no-focus"]], false, 5, 50, false, parseBoolean);
+    // Recheck inside a single helper. A delayed scan must not navigate over an active
+    // infiltration, start another graft, or replace newly selected focus work.
+    const started = await getNsDataThroughFile(ns, `(() => {
+        const player=ns.getPlayer(), work=ns.singularity.getCurrentWork();
+        const owned=ns.singularity.getOwnedAugmentations(true);
+        const node=ns.getResetInfo().currentNode;
+        if (node===10&&(player.factions.includes("Daedalus")||owned.includes("The Red Pill")))return false;
+        if (ns.args[3]&&player.factions.includes("Daedalus")&&!owned.includes("The Red Pill"))return false;
+        if (work?.type==="GRAFTING"||(work&&!ns.args[2]))return false;
+        if (ns.ps("home").some(p=>["infiltration-runner.js","ascend.js","money-infiltration.js","infiltrate.js"].includes(p.filename.split("/").pop())))return false;
+        if (player.money-ns.args[4]<ns.grafting.getAugmentationGraftPrice(ns.args[0]))return false;
+        if (player.city!=="New Tokyo"&&!ns.singularity.travelToCity("New Tokyo"))return false;
+        return ns.grafting.graftAugmentation(ns.args[0],ns.args[1]);
+    })()`, "/Temp/graft-augmentation.txt", [target.name,!options["no-focus"],!!options["allow-interrupt"],
+        ![6,7,8].includes(resetInfo.currentNode),Math.max(reserve,Number(ns.read("reserve.txt"))||0)], false, 5, 50, false, parseBoolean);
     if (!started)
-        return { status: `WARN: Failed to start grafting ${target.name}; prerequisites or cash may have changed.` };
+        return { status: `INFO: Deferred grafting ${target.name}; work, victory priority, infiltration or affordability changed.` };
 
     log(ns, `SUCCESS: Started grafting ${target.name}: ${target.reason}. Cost ${formatMoney(target.price)}, time ${formatDuration(target.time)}.`, true, "success");
     return { started: true };
@@ -228,7 +243,8 @@ async function getGraftingCandidates(ns: NS, options: GraftOptions, player: Graf
     const desiredStats = options["bn8-stock-mode"] || resetInfo.currentNode == 8 ? bn8DesiredStats : defaultDesiredStats;
     const availableCash = player.money - reserve;
     const maxSpend = Math.max(0, netWorth * (Number(options["max-spend-frac"]) || 0.20));
-    const maxTime = Number(options["max-time"]) || 90 * 60 * 1000;
+    const configuredMaxTime = Number(options["max-time"]) || 90 * 60 * 1000;
+    const maxTime = resetInfo.currentNode===10?Math.min(configuredMaxTime,20*60000):configuredMaxTime;
     const maxEntropy = Number(options["max-entropy"]) || 1;
 
     const rows = [];
@@ -254,6 +270,10 @@ async function getGraftingCandidates(ns: NS, options: GraftOptions, player: Graf
             score += 25;
             reasonParts.push("Daedalus installed-aug count");
         }
+        // Avoid spending an entire focus window on tiny gains in BN10.
+        // A count-gate graft is only exempt when it closes the actual invite count.
+        const closesCount=needDaedalusCount&&installed.length+1>=daedalusNeed;
+        if(resetInfo.currentNode===10&&!isCongruityImplant(name)&&!priorityAugs[name]&&!closesCount&&statScore<8)continue;
         if (score <= 0) continue;
         rows.push({
             name,

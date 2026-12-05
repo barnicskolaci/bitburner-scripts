@@ -282,3 +282,42 @@ export interface RecoverSpareCeilingInput {
 export function recoverSpareCeiling({ current, requested, quietMs }: RecoverSpareCeilingInput): number {
   return quietMs >= 60000 ? Math.min(requested, current + 0.02) : current;
 }
+
+// Browser-local marker deliberately avoids Netscript calls in DOM handlers.
+function isInspectionWindow(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+function inspectionWindow(): Record<string, unknown> | null {
+  try {
+    const value: unknown = eval('window');
+    return isInspectionWindow(value) ? value : null;
+  } catch { return null; }
+}
+export function inspectionPauseRemaining(now = Date.now()): number {
+  try {
+    const until = Number(inspectionWindow()?.['bbInspectionPauseUntil']);
+    return Number.isFinite(until) ? Math.max(0, until - now) : 0;
+  } catch { return 0; }
+}
+export function pauseForInspection(now = Date.now()): void {
+  try {
+    const target = inspectionWindow();
+    if (target) target['bbInspectionPauseUntil'] = now + 300000;
+  } catch {}
+}
+export function resumeAfterInspection(): void {
+  try {
+    const target = inspectionWindow();
+    if (target) delete target['bbInspectionPauseUntil'];
+  } catch {}
+}
+function hasClosest(target: EventTarget | null): target is EventTarget & { closest(selector: string): Element | null } {
+  return target !== null && 'closest' in target && typeof target.closest === 'function';
+}
+export function isManualInfiltrationCancel(event: Event): boolean {
+  if (!event.isTrusted) return false;
+  const button = hasClosest(event.target) ? event.target.closest('button') : undefined;
+  const label = button?.textContent?.trim();
+  return label === 'Cancel Infiltration' || (label === 'Cancel' &&
+    !!button?.closest('.MuiContainer-root')?.querySelector('h4')?.textContent?.startsWith('Infiltrating '));
+}

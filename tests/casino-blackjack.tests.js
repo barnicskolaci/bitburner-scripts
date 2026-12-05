@@ -16,6 +16,8 @@ assert.deepEqual(capturedFlags[0].map(([name]) => name), [
   'find-sleep-time',
   'use-basic-strategy',
   'enable-logging',
+  'disable-gym-training',
+  'disable-darknet',
   'kill-all-scripts',
   'no-deleting-remote-files',
   'on-completion-script',

@@ -6,7 +6,8 @@
 
 import type { NS } from '@ns';
 import { argsSchema } from './corporation-options.js';
-import { formatMoney, formatNumberShort, getActiveSourceFiles, getStocksValue, getFilePath } from './helpers.js';
+import { bn3EarlyIpo } from './victory-policy.js';
+import { formatMoney, formatNumberShort, getActiveSourceFiles, getStocksValue, getFilePath, getNsDataThroughFile } from './helpers.js';
 
 // Formatting for money and big numbers.
 const mf = (n: number): string => formatMoney(n, 6, 2);
@@ -30,7 +31,7 @@ type HashUpgradeName = Parameters<NS['hacknet']['spendHashes']>[0] | 'Sell for C
 type ProductionJob = 'Operations' | 'Engineer' | 'Research & Development' | 'Management' | 'Business';
 
 // Global constants
-const version = '2026-07-16-funding-warehouse-guard.1';
+const version = '2026-12-03-bn3-focused-growth.8';
 const initialProductDivisionCount = 2; // One material division to bootstrap, then one product division to scale funding.
 const minimumProductInvestment = 2e9;
 
@@ -112,6 +113,7 @@ type CorporationOptions = {
     first: string;
     second: string;
     'no-tail-windows': boolean;
+    'legacy-growth': boolean;
 };
 
 class Industry {
@@ -202,6 +204,7 @@ let myCorporation: CorporationData;
 let options: CorporationOptions;
 let verbose: boolean;
 let raisingCapital = 0; // Used to flag that we are trying to raise private funding
+let profitableSince=0,lastBribeAt=0;
 let extraReserve = 0; // Used when we're saving to fund a new product.
 let fillSpaceQueue: string[] = []; // Flag these offices as needing workers assigned to roles.
 let lateGameGrowthLimited = false;
@@ -348,6 +351,7 @@ function readBooleanOption(raw: ReturnType<NS['flags']>, key: string): boolean {
 function readCorporationOptions(raw: ReturnType<NS['flags']>): CorporationOptions {
     return {
         'corporation-name': readStringOption(raw, 'corporation-name'),
+        'legacy-growth': readBooleanOption(raw, 'legacy-growth'),
         'no-expansion': readBooleanOption(raw, 'no-expansion'),
         'reserve-amount': readNumberOption(raw, 'reserve-amount'),
         verbose: readBooleanOption(raw, 'verbose'),
@@ -427,6 +431,17 @@ export async function main(ns: NS): Promise<void> {
         }
     }
 
+    // The focused BN3 route uses one coherent START-cycle snapshot, not one wait per city.
+    if (currentNode===3 && !options['legacy-growth'] && shouldManage) {
+        if(options.mock){log(ns,'Focused BN3 dry run: no corporate mutations.');return;}
+        log(ns,'BN3 focused growth: Agriculture -> Chemical -> Tobacco; existing divisions retained.');
+        while(true){
+            await sleepWhileNotInStartState(ns);
+            try{await manageFocusedBn3(ns);}catch(error){log(ns,'WARN: Focused corporation cycle: '+String(error));}
+            if(runOnce)return;
+            await sleepWhileNotInStartState(ns,true);
+        }
+    }
     // We've set up the initial corporation, now run it over time.
     while (true) {
         // Do all our spending and expanding.
@@ -453,6 +468,454 @@ export async function main(ns: NS): Promise<void> {
 
         if (verbose) log(ns, ``);
     }
+}
+
+
+/* BN3 focused growth. Strategy follows the 3.0.1 advanced corporation guide.
+ * The round gates and budgets below are conservative operational heuristics, not fixed game requirements.
+ * Keep the legacy manager for other nodes and explicit opt-out. Never sell existing divisions. */
+type FocusedIndustry = 'Agriculture' | 'Chemical' | 'Tobacco';
+type FocusedCore = Record<FocusedIndustry, CorporationDivision | undefined>;
+type FocusedState = { nodeStart: number; round: number; started: number; offers: number[]; wellnessCredit?: number };
+type FocusedDecision = { accept: boolean; settle: boolean; reason: string };
+type MaterialData = ReturnType<NS['corporation']['getMaterial']>;
+const focusedIndustries: readonly FocusedIndustry[]=["Agriculture","Chemical","Tobacco"];
+const focusedStateFile="corporation-focused-state.txt";
+const focusedExportAmount="(IPROD+IINV/10)*(-1)";
+let focusedState: FocusedState | null=null;
+const allMaterialNames: readonly string[]=allMaterials;
+function isMaterialName(name: string): name is CorpMaterialName { return allMaterialNames.includes(name); }
+/** Required materials in declaration order (matches Object.keys/entries on the plain object). */
+function requiredMaterials(industry: Industry): [CorpMaterialName, number][] {
+    return Object.entries(industry.reqMats).filter((e): e is [CorpMaterialName, number]=>isMaterialName(e[0])&&typeof e[1]==="number");
+}
+function parseFocusedState(value: unknown): FocusedState | null {
+    if(typeof value!=="object"||value===null||Array.isArray(value))return null;
+    const nodeStart: unknown=Reflect.get(value,"nodeStart"),round: unknown=Reflect.get(value,"round"),started: unknown=Reflect.get(value,"started");
+    if(typeof nodeStart!=="number"||typeof round!=="number")return null;
+    const offers: unknown=Reflect.get(value,"offers"),credit: unknown=Reflect.get(value,"wellnessCredit");
+    return {nodeStart,round,started:typeof started==="number"?started:Number.NaN,
+        offers:Array.isArray(offers)?offers.filter((n: unknown): n is number=>typeof n==="number"):[],
+        ...(typeof credit==="number"?{wellnessCredit:credit}:{})};
+}
+function focusedRequiredIndustries(round: number): FocusedIndustry[] {return focusedIndustries.slice(0,Math.min(3,Math.max(1,round)));}
+function focusedBoostTargets(space: number,factors: Record<BonusMaterial, number>): Record<BonusMaterial, number> {
+    const result: Record<BonusMaterial, number>={Hardware:0,Robots:0,'AI Cores':0,'Real Estate':0};
+    let active=bonusMaterials.filter(m=>factors[m]>0);
+    while(active.length){
+        const sum=active.reduce((n,m)=>n+factors[m],0);
+        const adjusted=Math.max(0,space)+500*active.reduce((n,m)=>n+materialSizes[m],0);
+        const values=active.map((m): [BonusMaterial, number]=>[m,factors[m]*adjusted/(sum*materialSizes[m])-500]);
+        const negative=values.filter(([,v])=>v<0).map(([m])=>m);
+        if(negative.length){active=active.filter(m=>!negative.includes(m));continue;}
+        for(const [m,v] of values)result[m]=Math.max(0,v);
+        break;
+    }
+    return result;
+}
+function focusedJobs(count: number,industry: string,round: number,rp: number,headquarters: boolean,profit: boolean): Record<ProductionJob, number> {
+    const a: Record<ProductionJob, number>={Operations:0,Engineer:0,'Research & Development':0,Management:0,Business:0};
+    if(count<=0)return a;
+    const researchTarget=industry==="Agriculture"?(round===1?55:round===2?700:0):industry==="Chemical"&&round===2?390:0;
+    if(researchTarget>rp&&round<=2&&profit){a["Research & Development"]=count;return a;}
+    if(industry==="Tobacco"&&!headquarters){
+        for(const j of ["Operations","Engineer","Business","Management"] as const)if(Object.values(a).reduce((n,v)=>n+v,0)<count)a[j]=1;
+        a["Research & Development"]=count-Object.values(a).reduce((n,v)=>n+v,0);
+        return a;
+    }
+    if(round===1&&industry==="Agriculture"&&count>=4){
+        a.Operations=1;a.Engineer=1;a.Business=1;a.Management=1;
+        a["Research & Development"]=count-4;return a;
+    }
+    const order: ProductionJob[]=industry==="Tobacco"?(count<=3?["Engineer","Operations","Business"]:["Engineer","Operations","Business","Research & Development","Management","Engineer","Management","Operations","Engineer","Research & Development"]):
+        ["Engineer","Operations","Business","Management","Research & Development"];
+    for(let i=0;i<count;i++){const j=order[i%order.length];if(j)a[j]++;}
+    return a;
+}
+function focusedFundingDecision({round,offer,funds,profit,blockers,history,ageMs,hasOperation}: {round: number; offer: number; funds: number;
+    profit: number; blockers: readonly string[]; history: readonly number[]; ageMs: number; hasOperation: boolean}): FocusedDecision {
+    const floor=([0,100e9,200e9,500e9,1e12][round]||1e12);
+    const ready=blockers.length===0;
+    const useful=offer>=Math.max(floor,Math.max(0,funds)*.25);
+    const recent=history.slice(-10);
+    const settled=recent.length>=10&&offer>=Math.max(...recent)*.90&&offer<=(recent[0]??Number.NaN)*1.12;
+    // A good offer is worth taking once the operating foundation is ready. Give the
+    // game's 10-cycle valuation average time to settle, but do not require perfect fill.
+    if(ready&&useful&&(settled||ageMs>=300000))return {accept:true,settle:false,reason:"useful stage offer"};
+    // Recovery for an already stalled corporation: take enough new capital to
+    // restart production, rather than wait forever on an unaffordable prerequisite.
+    if(ageMs>=300000&&hasOperation&&funds<25e9&&offer>=Math.max(20e9,funds*2))
+        return {accept:true,settle:false,reason:"capital-starved recovery"};
+    if(ready&&profit>0&&ageMs>=600000&&offer>=Math.max(20e9,funds*.25))
+        return {accept:true,settle:false,reason:"bounded wait for profitable foundation"};
+    return {accept:false,settle:ready&&useful,reason:ready?"observe valuation / improve offer":"build stage foundation"};
+}
+function focusedNextPrice(mult: number,produced: number,sold: number,stored: number): number {
+    const base=Number.isFinite(mult)&&mult>0?mult:1;
+    if(!(produced>0)&&!(stored>0))return base;
+    if(stored>Math.max(1,produced*20))return Math.max(.01,base*.7);
+    if(produced>0&&sold>=produced*.99&&stored<=Math.max(.01,produced*.1))return Math.min(1e100,base*1.5);
+    if(produced>0&&sold<produced*.9)return Math.max(.01,base*.85);
+    return base;
+}
+function focusedCore(ns: NS): FocusedCore {
+    const all=getCorpDivisions(ns);
+    const find=(name: FocusedIndustry)=>all.find(d=>getDivisionIndustryName(d)===name);
+    return {Agriculture:find("Agriculture"),Chemical:find("Chemical"),Tobacco:find("Tobacco")};
+}
+function focusedGetState(ns: NS,round: number): FocusedState {
+    const nodeStart=ns.getResetInfo().lastNodeReset;
+    if(!focusedState){
+        try{focusedState=parseFocusedState(JSON.parse(ns.read(focusedStateFile)||"null"));}catch{}
+    }
+    if(focusedState?.nodeStart!==nodeStart||focusedState?.round!==round)
+        focusedState={nodeStart,round,started:Date.now(),offers:[]};
+    return focusedState;
+}
+// Keep the existing developed product city as HQ when opening a new 3-seat city.
+function focusedProductCity(ns: NS,d: CorporationDivision): CityName {
+    const fallback=getDivisionProductCity(d);
+    if(!getIndustry(d).makesProducts||d.cities.length<2)return fallback;
+    let best=fallback,size=-1;
+    for(const city of [fallback,...d.cities.filter(c=>c!==fallback)]){
+        if(!ns.corporation.hasWarehouse(d.name,city))continue;
+        const n=ns.corporation.getOffice(d.name,city).size;
+        if(n>size){best=city;size=n;}
+    }
+    return best;
+}
+function focusedStatus(ns: NS,round: number,core: FocusedCore,blockers: readonly string[],decision: FocusedDecision): void {
+    const snap={pid:ns.pid,updated:Date.now(),round,policy:"focused-bn3",willAccept:decision.accept,
+        raisingCapital:decision.settle?1:0,blockers,reason:decision.reason,offer:myCorporation.public?null:ns.corporation.getInvestmentOffer().funds,
+        funds:myCorporation.funds,profit:myCorporation.revenue-myCorporation.expenses,public:myCorporation.public,
+        divisions:focusedIndustries.map(name=>{const d=core[name];return d?{name,division:d.name,cities:d.cities.length,
+            research:d.researchPoints,hqCity:focusedProductCity(ns,d),headquarters:ns.corporation.getOffice(d.name,focusedProductCity(ns,d)).size,
+            nextSeatCost:name==="Tobacco"?ns.corporation.getOfficeSizeUpgradeCost(d.name,focusedProductCity(ns,d),1):null,products:d.products.map(p=>({name:p,progress:tryGetProduct(ns,d.name,p,focusedProductCity(ns,d))?.developmentProgress??null})),
+            profit:d.lastCycleRevenue-d.lastCycleExpenses}:null;}).filter((d): d is NonNullable<typeof d>=>d!==null)};
+    ns.write("/Temp/corporation-funding-status.txt",JSON.stringify(snap),"w");
+}
+function focusedRoutes(ns: NS,core: FocusedCore): void {
+    if(!hasUnlock(ns,"Export"))return;
+    const ag=core.Agriculture,chem=core.Chemical,tob=core.Tobacco;
+    const route=(source: CorporationDivision | undefined,material: CorpMaterialName,targets: readonly (CorporationDivision | undefined)[],city: CityName): void=>{
+        if(!source||!source.cities.includes(city)||!ns.corporation.hasWarehouse(source.name,city))return;
+        const wanted=targets.filter((t): t is CorporationDivision=>!!t&&t.cities.includes(city)&&ns.corporation.hasWarehouse(t.name,city));
+        if(!wanted.length)return;
+        const existing=ns.corporation.getMaterial(source.name,city,material).exports||[];
+        const managed=existing.filter(e=>wanted.some(t=>t.name===e.division&&e.city===city));
+        if(managed.length===wanted.length&&managed.every((e,i)=>e.division===wanted[i]?.name&&String(e.amount).replace(/\s/g,"")===focusedExportAmount))return;
+        for(const e of managed)ns.corporation.cancelExportMaterial(source.name,city,e.division,e.city,material);
+        for(const t of wanted)ns.corporation.exportMaterial(source.name,city,t.name,city,material,focusedExportAmount);
+    };
+    for(const city of cities){
+        route(ag,"Plants",[tob,chem],city); // Tobacco first, then Chemical (FIFO).
+        route(chem,"Chemicals",[ag],city);
+    }
+}
+function focusedFoundation(ns: NS,core: FocusedCore,round: number): string[] {
+    const blockers: string[]=[];
+    for(const name of focusedRequiredIndustries(round)){
+        const d=core[name];
+        if(!d){blockers.push("missing-division:"+name);continue;}
+        for(const city of cities){
+            if(!d.cities.includes(city)){blockers.push("missing-city:"+name+"/"+city);continue;}
+            if(!ns.corporation.hasWarehouse(d.name,city))blockers.push("missing-warehouse:"+name+"/"+city);
+            const o=ns.corporation.getOffice(d.name,city);
+            const min=name==="Agriculture"?(round===1?4:8):name==="Tobacco"&&city===focusedProductCity(ns,d)?12:3;
+            if(o.numEmployees<min)blockers.push("office:"+name+"/"+city);
+            if(o.avgEnergy<o.maxEnergy*.95||o.avgMorale<o.maxMorale*.95)blockers.push("wellness:"+name+"/"+city);
+        }
+        if(name==="Agriculture"&&round<=2&&d.researchPoints<(round===1?55:700))blockers.push("research:"+name);
+        if(name==="Chemical"&&round===2&&d.researchPoints<390)blockers.push("research:"+name);
+        if(name==="Tobacco"&&!d.products.some(p=>(tryGetProduct(ns,d.name,p,focusedProductCity(ns,d))?.developmentProgress??Number.NaN)>=100))blockers.push("first-completed-product");
+    }
+    if(round>=2&&!hasUnlock(ns,"Export"))blockers.push("export-unlock");
+    return blockers;
+}
+async function manageFocusedBn3(ns: NS): Promise<void> {
+    myCorporation=ns.corporation.getCorporation();
+    const corp=ns.corporation,constants=getCorpConstants(ns);
+    const offer: { round: number; funds: number }=myCorporation.public?{round:5,funds:0}:corp.getInvestmentOffer();
+    const round=offer.round, state=focusedGetState(ns,round);
+    let core=focusedCore(ns);
+    const tobacco=core.Tobacco;
+    const recoveringHQ=myCorporation.public&&tobacco&&
+        corp.getOffice(tobacco.name,focusedProductCity(ns,tobacco)).size<12;
+    // A fixed billion-dollar floor prevents even a single seat at a stalled public HQ.
+    // Preserve an operating runway instead during recovery, then restore normal reserves.
+    const recoveringProducts=myCorporation.public&&tobacco&&tobacco.products.length<2;
+    const reserve=(recoveringHQ||recoveringProducts)?Math.max(100e6,Math.max(0,myCorporation.expenses)*60):Math.max(1e9,Number(options["reserve-amount"])||0);
+    const profit=myCorporation.revenue-myCorporation.expenses;
+    const required=focusedRequiredIndustries(round);
+    const requiredNames: readonly string[]=required;
+    // Seed funding grants both APIs in BN3. Recover cleanly if an existing corp lacks either.
+    const apis: UnlockName[]=["Warehouse API","Office API"];
+    for(const name of apis){
+        if(!hasUnlock(ns,name)){
+            const cost=getUnlockCost(ns,name);
+            if(myCorporation.funds>=reserve+cost)purchaseUnlock(ns,name);
+            else {logOnce(ns,"BN3 focused growth waiting for "+name);return;}
+        }
+    }
+    if(options["can-spend-hashes"]&&myCorporation.funds<10e9)await doSpendHashes(ns,"Sell for Corporation Funds");
+    myCorporation=corp.getCorporation();
+    // Reserve cash and use one live budget ledger for all actual purchases and buy orders.
+    let remaining=Math.max(0,myCorporation.funds-reserve);
+    const spend=(cost: number,action: () => unknown): boolean=>{
+        if(!Number.isFinite(cost)||cost<0||cost>remaining||corp.getCorporation().funds<reserve+cost)return false;
+        try{if(action()===false)return false;remaining-=cost;return true;}
+        catch(error){logOnce(ns,"BN3 purchase deferred: "+String(error));return false;}
+    };
+    // Keep morale/energy healthy, including assets retained from the old manager.
+    const smallTobaccoHQ=myCorporation.public&&core.Tobacco&&
+        corp.getOffice(core.Tobacco.name,focusedProductCity(ns,core.Tobacco)).size<12;
+    // During public recovery, wellness is a recurring operating expense, not
+    // an unlimited fraction of cash. Bank unspent allowance so costly parties
+    // remain possible without consuming every dollar of profit each cycle.
+    const recoveringPublic=myCorporation.public&&(recoveringHQ||recoveringProducts);
+    const cycleProfit=Math.max(0,profit)*(constants.secondsPerMarketCycle||10);
+    const credit=recoveringPublic?Math.min(100e6,Math.max(0,Number(state.wellnessCredit)||0)+cycleProfit*.35):0;
+    const wellnessBudget=recoveringPublic?Math.min(remaining,credit):
+        smallTobaccoHQ?remaining*.15:Math.min(remaining,Math.max(1e9,remaining*.05));
+    const wellness=maintainEmployeeWellness(ns,wellnessBudget,d=>requiredNames.includes(getDivisionIndustryName(d))||d.lastCycleRevenue>d.lastCycleExpenses);
+    state.wellnessCredit=Math.max(0,credit-wellness);
+    remaining=Math.max(0,remaining-wellness);
+    myCorporation=corp.getCorporation();
+    const blockers=focusedFoundation(ns,core,round);
+    const hasOperation=Object.values(core).some(d=>d&&d.cities.some(city=>corp.hasWarehouse(d.name,city)));
+    state.offers.push(offer.funds);state.offers=state.offers.slice(-20);
+    const decision=focusedFundingDecision({round,offer:offer.funds,funds:myCorporation.funds,profit,blockers,history:state.offers,ageMs:Date.now()-state.started,hasOperation});
+    ns.write(focusedStateFile,JSON.stringify(state),"w");
+    focusedStatus(ns,round,core,blockers,decision);
+    if(!myCorporation.public&&round<=4&&decision.accept&&options["can-accept-funding"]){
+        if(corp.acceptInvestmentOffer()){log(ns,"SUCCESS: BN3 accepted round "+round+" funding "+mf(offer.funds)+" ("+decision.reason+").");return;}
+    }
+    if(!myCorporation.public&&round>4&&options["can-go-public"]){
+        if(corp.goPublic(options["issue-shares"])){corp.issueDividends(.1);log(ns,"SUCCESS: BN3 completed private funding; now public with 10% dividends.");return;}
+    }
+    const settling=!myCorporation.public&&round<=4&&decision.settle&&options["can-accept-funding"];
+    // Bank scarce capital for products in a public company before adding satellites.
+    const localProductGrowth=!!(myCorporation.public&&core.Tobacco&&core.Tobacco.products.length<2);
+    // A public corporation with a tiny HQ needs to bank revenue for incremental
+    // seats even after its first product completes. Preserve production and wellness.
+    let hqRecovery=false;
+    if(myCorporation.public&&core.Tobacco){
+        const d=core.Tobacco,city=focusedProductCity(ns,d);
+        if(d.cities.includes(city)&&corp.hasWarehouse(d.name,city)){
+            const office=corp.getOffice(d.name,city);
+            hqRecovery=office.size<12;
+            if(hqRecovery){
+                const seats=Math.min(3,12-office.size);
+                for(let n=seats;n>=1;n--){
+                    if(spend(corp.getOfficeSizeUpgradeCost(d.name,city,n),()=>corp.upgradeOfficeSize(d.name,city,n)))break;
+                }
+            }
+        }
+    }
+    if(!settling&&!hqRecovery){
+        // Only add the next required core industry; never sell existing divisions.
+        for(const name of required){
+            if(core[name]||options["no-expansion"]||myCorporation.divisions.length>=getCorporationDivisionLimit())continue;
+            const industry=industries.find(i=>i.name===name);
+            if(spend(industry?.startupCost??Number.NaN,()=>corp.expandIndustry(name,name))){
+                myCorporation=corp.getCorporation();core=focusedCore(ns);
+                log(ns,"BN3 founded "+name+" in round "+round);
+            }
+            break;
+        }
+        const basicUnlocks: UnlockName[]=round>=2?["Smart Supply","Export"]:["Smart Supply"];
+        for(const name of basicUnlocks){
+            if(!hasUnlock(ns,name))spend(getUnlockCost(ns,name),()=>purchaseUnlock(ns,name));
+        }
+        // All six city/warehouse foundations before discretionary spending.
+        for(const name of required){
+            let d=core[name];if(!d)continue;
+            for(const city of cities){
+                if(!d.cities.includes(city)){
+                    if(name==="Tobacco"&&localProductGrowth)continue;
+                    const division: CorporationDivision=d;
+                    if(!spend(constants.officeInitialCost+constants.warehouseInitialCost,()=>{
+                        corp.expandCity(division.name,city);corp.purchaseWarehouse(division.name,city);
+                    }))continue;
+                    d=corp.getDivision(division.name);
+                }
+                const division: CorporationDivision=d;
+                if(!corp.hasWarehouse(division.name,city))spend(constants.warehouseInitialCost,()=>corp.purchaseWarehouse(division.name,city));
+            }
+            const division: CorporationDivision=d;
+            for(const city of division.cities){
+                const office=corp.getOffice(division.name,city);
+                const hq=city===focusedProductCity(ns,division);
+                const target=name==="Agriculture"?(round===1?4:round===2?8:12):name==="Chemical"?3:hq?12:6;
+                if(office.size<target)spend(corp.getOfficeSizeUpgradeCost(division.name,city,target-office.size),()=>corp.upgradeOfficeSize(division.name,city,target-office.size));
+                const w=corp.hasWarehouse(division.name,city)?corp.getWarehouse(division.name,city):null;
+                const targetLevel=name==="Chemical"?2:name==="Agriculture"?(round===1?3:5):3;
+                if(w&&w.level<targetLevel)spend(corp.getUpgradeWarehouseCost(division.name,city),()=>corp.upgradeWarehouse(division.name,city));
+            }
+        }
+        myCorporation=corp.getCorporation();core=focusedCore(ns);
+        remaining=Math.min(remaining,Math.max(0,corp.getCorporation().funds-reserve));
+        const growthBudget=Math.max(0,remaining*(localProductGrowth?.10:.25));
+        let growthSpent=0;
+        const grow=(cost: number,action: () => unknown): boolean=>cost<=growthBudget-growthSpent&&spend(cost,action)?(growthSpent+=cost,true):false;
+        const growthUpgrades: UpgradeName[]=round===1?["Smart Storage"]:round===2?["Smart Storage","Smart Factories"]:["Wilson Analytics","Smart Storage","Smart Factories","Neural Accelerators","FocusWires","Nuoptimal Nootropic Injector Implants","Speech Processor Implants","ABC SalesBots","Project Insight"];
+        for(const upgrade of growthUpgrades){
+            if(upgrade==="Wilson Analytics"&&!core.Tobacco)continue;
+            const level=corp.getUpgradeLevel(upgrade);
+            if(round===1&&level>=5||round===2&&level>=15)continue;
+            grow(corp.getUpgradeLevelCost(upgrade),()=>corp.levelUpgrade(upgrade));
+        }
+        const publicUnlocks: UnlockName[]=["Shady Accounting","Government Partnership"];
+        if(myCorporation.public)for(const name of publicUnlocks){
+            if(!hasUnlock(ns,name)){
+                const cost=getUnlockCost(ns,name);
+                if(cost<=remaining*.25)spend(cost,()=>purchaseUnlock(ns,name));
+            }
+        }
+        for(const name of required){
+            const d=core[name];if(!d)continue;
+            const ads=corp.getHireAdVertCount(d.name);
+            if(name==="Agriculture"&&ads<(round===1?2:8)||name==="Tobacco"&&d.awareness<1e300&&d.popularity<1e300)
+                grow(corp.getHireAdVertCost(d.name),()=>corp.hireAdVert(d.name));
+            if(round>=3&&name==="Tobacco"&&myCorporation.revenue<revenueGrowthSoftcap){
+                const city=focusedProductCity(ns,d),hq=corp.getOffice(d.name,city);
+                const seats=Math.min(15,Math.max(3,Math.floor(hq.size/3)),1000-hq.size);
+                if(seats>0)grow(corp.getOfficeSizeUpgradeCost(d.name,city,seats),()=>corp.upgradeOfficeSize(d.name,city,seats));
+                for(const other of d.cities.filter(c=>c!==city)){
+                    const o=corp.getOffice(d.name,other);
+                    if(o.size<Math.max(6,hq.size/4))grow(corp.getOfficeSizeUpgradeCost(d.name,other,3),()=>corp.upgradeOfficeSize(d.name,other,3));
+                }
+            }
+            if(round>=3)for(const city of d.cities){
+                if(!corp.hasWarehouse(d.name,city))continue;
+                const w=corp.getWarehouse(d.name,city);
+                if(w.sizeUsed>w.size*.75)grow(corp.getUpgradeWarehouseCost(d.name,city),()=>corp.upgradeWarehouse(d.name,city));
+            }
+        }
+    }
+    myCorporation=corp.getCorporation();core=focusedCore(ns);
+    // Reconcile roles each cycle, but only write when the applied assignment differs.
+    for(const name of required){
+        const d=core[name];if(!d)continue;
+        for(const city of d.cities){
+            let o=corp.getOffice(d.name,city);
+            for(let n=o.numEmployees;n<o.size;n++)corp.hireEmployee(d.name,city);
+            o=corp.getOffice(d.name,city);
+            const office=o;
+            // When cash is scarce keep some production going instead of waiting in pure R&D.
+            const a=focusedJobs(office.numEmployees,name,round,d.researchPoints,city===focusedProductCity(ns,d),
+                !settling&&myCorporation.funds>reserve+10e9);
+            if(jobs.some(j=>office.employeeJobs[j]!==a[j])||office.employeeJobs.Intern>0){
+                for(const j of clearableJobs)corp.setJobAssignment(d.name,city,j,0);
+                for(const j of jobs)if(a[j]>0)corp.setJobAssignment(d.name,city,j,a[j]);
+            }
+        }
+    }
+    focusedRoutes(ns,core);
+    if(round>=3&&core.Tobacco){
+        const d=corp.getDivision(core.Tobacco.name),city=focusedProductCity(ns,d);
+        // Buy the research multiplier promptly; TA-II is bought with its prerequisite together.
+        const research=d.researchPoints;
+        if(!corp.hasResearched(d.name,"Hi-Tech R&D Laboratory")&&research>=corp.getResearchCost(d.name,"Hi-Tech R&D Laboratory"))
+            corp.research(d.name,"Hi-Tech R&D Laboratory");
+        if(!corp.hasResearched(d.name,"Market-TA.II")){
+            const taPlan: ResearchName[]=["Market-TA.I","Market-TA.II"];
+            const plan=taPlan.filter(k=>!corp.hasResearched(d.name,k));
+            const cost=plan.reduce((n,k)=>n+corp.getResearchCost(d.name,k),0);
+            if(corp.getDivision(d.name).researchPoints>=cost)for(const k of plan)corp.research(d.name,k);
+        }
+        const products=d.products.map(p=>tryGetProduct(ns,d.name,p,city)).filter((p): p is ProductData=>p!==null);
+        if(!settling&&(!hqRecovery||products.length<2||corp.getOffice(d.name,city).numEmployees>=6)&&corp.hasWarehouse(d.name,city)&&corp.getOffice(d.name,city).numEmployees>0&&products.length===d.products.length&&!products.some(p=>p.developmentProgress<100)){
+            const cash=corp.getCorporation().funds;
+            const underfunded=myCorporation.public&&cash<10e9;
+            // At low funds, fill empty slots with a modest investment. Product
+            // design and advertising scale with investment^0.1 in v3.0.1.
+            const cost=underfunded?Math.max(100e6,Math.min(500e6,cash*.10)):Math.max(minimumProductInvestment,cash*.02);
+            const hasEmptySlot=d.products.length<getMaxProducts(ns,d.name);
+            if((!underfunded||hasEmptySlot)&&cost<=remaining&&cost<=corp.getCorporation().funds-reserve){
+                if(d.products.length>=getMaxProducts(ns,d.name)){
+                    // Never remove the only completed product; replace the weakest of at least two.
+                    const weakest=products.filter(p=>p.developmentProgress>=100).sort((a,b)=>a.rating-b.rating)[0];
+                    if(products.length>=2&&weakest)corp.discontinueProduct(d.name,weakest.name);
+                }
+                if(corp.getDivision(d.name).products.length<getMaxProducts(ns,d.name))
+                    spend(cost,()=>corp.makeProduct(d.name,city,"Tobacco-"+Date.now(),cost/2,cost/2));
+            }
+        }
+    }
+    // One bounded boost-material plan shared across all cities; buying per second
+    // is scheduled against remaining funds for the next market cycle, not free debt.
+    remaining=Math.min(remaining,Math.max(0,corp.getCorporation().funds-reserve));
+    let boostBudget=settling||hqRecovery?0:Math.max(0,Math.min(remaining*.25,corp.getCorporation().funds*.08));
+    const cycleSeconds=constants.secondsPerMarketCycle||10;
+    for(const d of getCorpDivisions(ns)){
+        const name=getDivisionIndustryName(d),managed=requiredNames.includes(name),industry=getIndustry(d);
+        const ta2=corp.hasResearched(d.name,"Market-TA.II");
+        const reqMats=requiredMaterials(industry);
+        for(const city of d.cities){
+            if(!corp.hasWarehouse(d.name,city))continue;
+            const w=corp.getWarehouse(d.name,city);
+            const operate=managed||d.lastCycleRevenue>d.lastCycleExpenses;
+            if(!operate){
+                // Retain unrelated divisions, but stop funding loss-making production.
+                if(w.smartSupplyEnabled)corp.setSmartSupply(d.name,city,false);
+                for(const [m] of reqMats)corp.buyMaterial(d.name,city,m,0);
+            }else if(hasUnlock(ns,"Smart Supply")){
+                if(!w.smartSupplyEnabled)corp.setSmartSupply(d.name,city,true);
+                if(managed)for(const [m] of reqMats)corp.setSmartSupplyOption(d.name,city,m,"leftovers");
+            }else if(managed){
+                // Lightweight fallback: buy enough for observed consumption, with a
+                // small starting quantity and a warehouse-space cap.
+                for(const [m,ratio] of reqMats){
+                    const mat=corp.getMaterial(d.name,city,m);
+                    const want=Math.max(0,Math.max(-mat.productionAmount*cycleSeconds,ratio*10)-mat.stored);
+                    const units=Math.max(0,Math.min(want,Math.max(0,w.size-w.sizeUsed)*.15/materialSizes[m],boostBudget/Math.max(1,mat.marketPrice)));
+                    corp.buyMaterial(d.name,city,m,units/cycleSeconds);boostBudget-=units*Math.max(1,mat.marketPrice);
+                }
+            }
+            const material=(m: BonusMaterial): MaterialData=>corp.getMaterial(d.name,city,m);
+            const mats: Record<BonusMaterial, MaterialData>={Hardware:material("Hardware"),Robots:material("Robots"),'AI Cores':material("AI Cores"),'Real Estate':material("Real Estate")};
+            const boostSpace=bonusMaterials.reduce((n,m)=>n+mats[m].stored*materialSizes[m],0);
+            const otherSpace=Math.max(0,w.sizeUsed-boostSpace);
+            const targetSpace=Math.max(0,Math.min(w.size*(name==="Chemical"?.35:.65),w.size-otherSpace-w.size*.30));
+            const targets=focusedBoostTargets(targetSpace,name==="Tobacco"?{...industry.factors,Robots:.25}:industry.factors);
+            for(const m of bonusMaterials){
+                if(industry.prodMats.includes(m)||Object.hasOwn(industry.reqMats,m))continue;
+                const mat=mats[m],price=Math.max(1,mat.marketPrice);
+                const units=managed&&!settling?Math.max(0,Math.min(targets[m]-mat.stored,boostBudget/price)):0;
+                corp.buyMaterial(d.name,city,m,units/cycleSeconds);boostBudget-=units*price;
+                if(managed&&w.sizeUsed>w.size*.92&&mat.stored>targets[m])
+                    corp.sellMaterial(d.name,city,m,String((mat.stored-targets[m])/cycleSeconds),"MP");
+                else if(managed)corp.sellMaterial(d.name,city,m,"0","MP");
+            }
+            for(const m of industry.prodMats){
+                const mat=corp.getMaterial(d.name,city,m);
+                const mult=parseProductPriceMultiplier(String(mat.desiredSellPrice),1);
+                const next=focusedNextPrice(mult,mat.productionAmount,mat.actualSellAmount,mat.stored);
+                corp.sellMaterial(d.name,city,m,"MAX",ta2?"MP":"MP*"+next);
+                if(ta2)corp.setMaterialMarketTA2(d.name,city,m,true);
+            }
+            for(const p of d.products){
+                const product=tryGetProduct(ns,d.name,p,city);if(!product||product.developmentProgress<100)continue;
+                const mult=parseProductPriceMultiplier(String(product.desiredSellPrice),1);
+                const next=focusedNextPrice(mult,product.productionAmount,product.actualSellAmount,product.stored);
+                corp.sellProduct(d.name,city,p,"MAX",ta2?"MP":"MP*"+next,false);
+                if(ta2)corp.setProductMarketTA2(d.name,p,true);
+            }
+        }
+    }
+    myCorporation=corp.getCorporation();
+    if(myCorporation.public&&(hqRecovery||localProductGrowth)&&myCorporation.dividendRate>0)
+        corp.issueDividends(0); // Reinvest rather than extract cash while recovering.
+    else if(myCorporation.public&&!hqRecovery&&!localProductGrowth&&myCorporation.revenue>myCorporation.expenses&&myCorporation.dividendRate===0&&myCorporation.funds>reserve+10e9)
+        corp.issueDividends(.1);
+    if(round>=3&&core.Tobacco&&Date.now()-lastBribeAt>=60000){
+        lastBribeAt=Date.now();
+        // Never drain the operating budget or sacrifice the next investment round.
+        if(myCorporation.public)try{await tryVictoryBribe(ns,reserve+myCorporation.funds*.25);}catch(error){logOnce(ns,"BN3 bribe deferred: "+String(error));}
+    }
+    myCorporation=corp.getCorporation();
+    focusedStatus(ns,round,focusedCore(ns),blockers,decision);
 }
 
 function tryGetCorporation(ns: NS) {
@@ -495,6 +958,10 @@ async function doManageCorporation(ns: NS) {
 
     // See if we can raise more money.
     await tryRaiseCapital(ns);
+    if(currentNode===3&&!options.mock&&Date.now()-lastBribeAt>=60000){
+        lastBribeAt=Date.now();
+        try{await tryVictoryBribe(ns);}catch(error){logOnce(ns,'INFO: Daedalus bribe deferred: '+String(error));}
+    }
 
     myCorporation = ns.corporation.getCorporation();
     let budget = myCorporation.funds - options['reserve-amount'] - extraReserve;
@@ -748,12 +1215,14 @@ async function tryRaiseCapital(ns: NS) {
         // If we've finished round 4, clear our raising capital flag.
         if (offer.round > 4) raisingCapital = 0;
         let willAccept = true;
+        const fundingBlockers: string[] = [];
         if (offer && offer.round <= 4) {
             log(ns, `Considering raising private capital round ${offer.round}. Offered ${mf(offer.funds)} for ${nf(offer.shares)} shares.`);
 
             // Make sure all employees are happy.
             let satisfied = allEmployeesSatisfied(ns);
             if (!satisfied) {
+                fundingBlockers.push('employee-wellness');
                 let prefix = '    *';
                 if (!willAccept) prefix = '     ';
                 log(ns, `${prefix}  Round ${offer.round} financing waiting on employee stats to stabilize.`);
@@ -765,6 +1234,7 @@ async function tryRaiseCapital(ns: NS) {
                 let industry = getIndustry(division);
                 for (const city of division.cities) {
                     if (!ns.corporation.hasWarehouse(division.name, city)) {
+                        fundingBlockers.push('missing-warehouse:'+division.name+'/'+city);
                         let prefix = '    *';
                         if (!willAccept) prefix = '     ';
                         logOnce(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name}/${city} warehouse.`);
@@ -775,6 +1245,7 @@ async function tryRaiseCapital(ns: NS) {
                     let warehouseSpaceRequiredForCycle = getReservedWarehouseSpace(ns, industry, division, city);
                     let warehouseSpaceAvailable = warehouse.size - warehouseSpaceRequiredForCycle - warehouse.sizeUsed;
                     if (warehouseSpaceAvailable > warehouseSpaceRequiredForCycle * 0.2) {
+                        fundingBlockers.push('warehouse-fill:'+division.name+'/'+city);
                         let prefix = '    *';
                         if (!willAccept) prefix = '     ';
                         log(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name} warehouses to gain materials.`);
@@ -788,6 +1259,7 @@ async function tryRaiseCapital(ns: NS) {
                 const maxProducts = getMaxProducts(ns, division.name);
                 let industry = getIndustry(division);
                 if (industry.makesProducts && division.products.length < maxProducts) {
+                    fundingBlockers.push('product-count:'+division.name);
                     let prefix = '    *';
                     if (!willAccept) prefix = '     ';
                     log(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name} division to create products (${division.products.length}/${maxProducts})`);
@@ -799,6 +1271,7 @@ async function tryRaiseCapital(ns: NS) {
                         .map((prodName) => tryGetProduct(ns, division.name, prodName, getDivisionProductCity(division)))
                         .filter((prod) => prod && prod.developmentProgress >= 100);
                     if (completeProducts.length < maxProducts) {
+                        fundingBlockers.push('product-development:'+division.name);
                         let prefix = '    *';
                         if (!willAccept) prefix = '     ';
                         log(ns, `${prefix}  Round ${offer.round} financing waiting on ${division.name} division to complete products (${completeProducts.length}/${maxProducts})`);
@@ -812,6 +1285,7 @@ async function tryRaiseCapital(ns: NS) {
             if (willAccept) raisingCapital++;
             else raisingCapital = 0;
 
+            try { ns.write('/Temp/corporation-funding-status.txt',JSON.stringify({pid:ns.pid,updated:Date.now(),round:offer.round,willAccept,raisingCapital,blockers:fundingBlockers}), 'w'); } catch {}
             // If we've passed all the checks, then accept the next round of funding.
             if (options['can-accept-funding'] && raisingCapital > 4 && !options.mock) {
                 let success = ns.corporation.acceptInvestmentOffer();
@@ -827,9 +1301,21 @@ async function tryRaiseCapital(ns: NS) {
         }
         // Finally, if we're out of private funding, we may as well go public
         offer = ns.corporation.getInvestmentOffer();
-        if (options['can-go-public'] && !options.mock && offer.round > 4) {
+        const profit=myCorporation.revenue-myCorporation.expenses;
+        profitableSince=profit>0?(profitableSince||Date.now()):0;
+        let earlyIpo=false;
+        if(currentNode===3&&offer.round>=3&&offer.round<=4&&profit>0&&Date.now()-profitableSince>=300000){
+            try{
+                const reserve=options['reserve-amount']+extraReserve+estimateDevelopmentFundingNeed(ns);
+                const ownership=Math.max(0,myCorporation.numShares-options['issue-shares'])/myCorporation.totalShares;
+                const decision=bn3EarlyIpo({round:offer.round,profit,funds:myCorporation.funds,reserve,offerFunds:offer.funds,
+                    ownership,stableMs:Date.now()-profitableSince,backlog:corporationHasDevelopmentBacklog(ns)});
+                earlyIpo=decision.ready;
+            }catch{} // Missing development data must not interrupt the existing funding route.
+        }
+        if (options['can-go-public'] && !options.mock && (offer.round > 4||earlyIpo)) {
             // Looks like we're out of private funding. Time to go public.
-            log(ns, `SUCCESS: Private funding complete. Time to IPO. Selling ${options['issue-shares']} shares.`);
+            log(ns, `SUCCESS: ${earlyIpo?'Profitable and funded BN3 corporation; remaining private offer is small relative to earnings.':'Private funding complete.'} Time to IPO. Issuing ${options['issue-shares']} shares.`);
             ns.corporation.goPublic(options['issue-shares']);
             // and set our dividend to 10%
             ns.corporation.issueDividends(0.1);
@@ -837,10 +1323,41 @@ async function tryRaiseCapital(ns: NS) {
     } else {
         // We're public, so we can't be raising capital.
         raisingCapital = 0;
+        if (!options.mock && currentNode===3 && myCorporation.dividendRate===0 &&
+            myCorporation.revenue>myCorporation.expenses && myCorporation.funds>=options['reserve-amount']+extraReserve+10e9 &&
+            !corporationHasDevelopmentBacklog(ns)) {
+            ns.corporation.issueDividends(0.1);
+            log(ns,'Restored 10% dividends on profitable, adequately funded BN3 corporation.');
+        }
         const issuedFunds = tryIssueNewSharesForGrowth(ns);
         if (issuedFunds > 0) myCorporation = ns.corporation.getCorporation();
         tryBuyBackShares(ns);
     }
+}
+
+
+async function tryVictoryBribe(ns: NS,focusedReserve: number | null=null): Promise<void> {
+    const corp=ns.corporation.getCorporation(),constants=getCorpConstants(ns);
+    if(corp.valuation<constants.bribeThreshold||corp.revenue<=corp.expenses||!corp.divisions.length)return;
+    const reserve=(focusedReserve===null?options['reserve-amount']+extraReserve+estimateDevelopmentFundingNeed(ns):focusedReserve)+Math.max(10e9,(corp.revenue-corp.expenses)*300);
+    const surplus=Math.max(0,corp.funds-reserve);
+    if(surplus<constants.bribeAmountPerReputation||(focusedReserve===null&&corporationHasDevelopmentBacklog(ns)))return;
+    // Use the existing worker helper to avoid adding Singularity APIs to corporation RAM.
+    const goal=await getNsDataThroughFile(ns,`(() => {
+        const p=ns.getPlayer();
+        if(!p.factions.includes("Daedalus")||ns.singularity.getOwnedAugmentations(true).includes("The Red Pill"))return null;
+        return {gap:Math.max(0,ns.singularity.getAugmentationRepReq("The Red Pill")-ns.singularity.getFactionRep("Daedalus"))};
+    })()`,"/Temp/corporation-bribe-goal.txt",[],false,1,50,true,parseBribeGoal);
+    if(!goal||!(goal.gap>0))return;
+    const amount=Math.min(goal.gap*constants.bribeAmountPerReputation,surplus*.10);
+    if(amount>=constants.bribeAmountPerReputation&&ns.corporation.bribe("Daedalus",amount))
+        log(ns,"SUCCESS: Corporate Daedalus bribe "+mf(amount)+" (approx "+nf(amount/constants.bribeAmountPerReputation)+" rep).");
+}
+
+function parseBribeGoal(value: unknown): { gap: number } | null {
+    if (value === null || value === undefined) return null;
+    const gap = typeof value === 'object' ? Reflect.get(value, 'gap') : undefined;
+    return typeof gap === 'number' ? { gap } : null;
 }
 
 function tryIssueNewSharesForGrowth(ns: NS) {
@@ -2025,7 +2542,7 @@ async function doPriceDiscovery(ns: NS) {
 
 function parseProductPriceMultiplier(price: string | number, fallback = 1.0) {
     if (typeof price != 'string') return fallback;
-    const match = price.match(/MP\s*\*\s*([0-9]*\.?[0-9]+)/i);
+    const match = price.match(/MP\s*\*\s*([0-9]*\.?[0-9]+(?:e[+-]?\d+)?)/i);
     if (!match) return fallback;
     const multiplier = Number.parseFloat(match[1] ?? '');
     return Number.isFinite(multiplier) && multiplier > 0 ? multiplier : fallback;
@@ -2061,12 +2578,12 @@ function logProductRevenueStatus(ns: NS, division: CorporationDivision, warehous
     }
 }
 
-function maintainEmployeeWellness(ns: NS, budget: number) {
+function maintainEmployeeWellness(ns: NS, budget: number, includeDivision: (division: CorporationDivision) => boolean = () => true) {
     if (options.mock || budget <= 0) return 0;
     let spent = 0;
     const teaCostPerEmployee = getCorpConstants(ns).teaCostPerEmployee;
     const offices = [];
-    const divisions = getCorpDivisions(ns).sort((a, b) => Number(getIndustry(b).makesProducts) - Number(getIndustry(a).makesProducts));
+    const divisions = getCorpDivisions(ns).filter(includeDivision).sort((a, b) => Number(getIndustry(b).makesProducts) - Number(getIndustry(a).makesProducts));
     for (const division of divisions) {
         const hasAutoBrew = ns.corporation.hasResearched(division.name, 'AutoBrew');
         const hasAutoParty = ns.corporation.hasResearched(division.name, 'AutoPartyManager');

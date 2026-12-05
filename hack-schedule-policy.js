@@ -72,7 +72,7 @@ export function getHackThreadAdjustment(input) {
 export function getOptimalPacedCycles(options) {
     const conservativePacedCycles = Math.max(1, Math.floor(Number((options.timeToWeaken / options.cycleTimingDelay).toPrecision(14))) - 1);
     const moneyFocusPacedCycles = Math.max(options.moneyFocusMinBatches, Math.ceil(conservativePacedCycles * options.moneyFocusCycleWindowMultiplier));
-    return Math.min(options.maxBatches, options.moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
+    return Math.min(options.maxBatches, options.hybridRolling ? conservativePacedCycles : options.moneyFocus ? moneyFocusPacedCycles : conservativePacedCycles);
 }
 export function getHackPerformanceSnapshot(input) {
     const weaken1Cost = input.weakenThreadsAfterTheft * input.weakenRamCost;
@@ -107,15 +107,16 @@ export function getHackPerformanceSnapshot(input) {
             moneyFocusMinBatches: input.moneyFocusMinBatches,
             moneyFocusCycleWindowMultiplier: input.moneyFocusCycleWindowMultiplier,
             maxBatches: input.maxBatches,
+            ...(input.hybridRolling === undefined ? {} : { hybridRolling: input.hybridRolling }),
         }),
         maxCompleteCycles: Math.max(maxScheduled - 1, 1),
     };
 }
-export function buildHackBatchTiming(fromDate, durations, cycleTimingDelay, hackOnly) {
+export function buildHackBatchTiming(fromDate, durations, cycleTimingDelay, hackOnly, absoluteHackEnd = null) {
     const delayInterval = cycleTimingDelay / 4;
     const { hackTime, weakenTime, growTime } = durations;
     const slowestTool = Math.max(hackTime, weakenTime, growTime);
-    const t4SecondWeakenResolvesAt = new Date(fromDate.getTime() + slowestTool + delayInterval * 3);
+    const t4SecondWeakenResolvesAt = new Date((absoluteHackEnd ?? fromDate.getTime() + slowestTool) + delayInterval * 3);
     const t4FireSecondWeakenAt = new Date(t4SecondWeakenResolvesAt.getTime() - weakenTime);
     const t3GrowResolvesAt = new Date(t4SecondWeakenResolvesAt.getTime() - delayInterval);
     const t3FireGrowAt = new Date(t3GrowResolvesAt.getTime() - growTime);

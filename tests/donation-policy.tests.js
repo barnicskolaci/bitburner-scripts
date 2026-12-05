@@ -39,23 +39,18 @@ const allow = (augmentation, overrides = {}) => shouldAllowAugmentationDonation(
     neuroFluxName: 'NeuroFlux Governor',
     redPillName: 'The Red Pill',
     ownedAugmentations: [],
-    deferRedPill: () => false,
     ...overrides,
 });
 assert.equal(allow({ name: 'Desired Aug', desired: true }), true, 'desired non-special augmentations may use donations');
 assert.equal(allow({ name: 'Ordinary Aug', desired: false }), false, 'undesired augmentations do not use donations');
 assert.equal(allow({ name: 'NeuroFlux Governor', desired: true }), false, 'NeuroFlux never uses donations');
-assert.equal(allow({ name: 'The Red Pill', desired: true }), true, 'the Red Pill may use donations when not deferred');
-assert.equal(allow({ name: 'The Red Pill' }, { deferRedPill: () => true }), false, 'the Red Pill donation is blocked while deferred');
-assert.equal(allow({ name: 'Desired Aug', desired: true }, { bitNode: 3 }), false, 'ordinary desired-augmentation donations are disabled in BitNode 3');
+assert.equal(allow({ name: 'The Red Pill', desired: true }), true, 'the Red Pill may use donations');
+assert.equal(allow({ name: 'Desired Aug', desired: true }, { bitNode: 3 }), true, 'desired-augmentation donations are allowed in BitNode 3');
+assert.equal(allow({ name: 'Desired Aug', desired: true }, { bitNode: 8 }), false, 'ordinary desired-augmentation donations are disabled in BitNode 8');
 assert.equal(allow({ name: 'The Red Pill' }, { bitNode: 8 }), true, 'the Red Pill exception remains available in BitNode 8');
 assert.equal(allow({ name: 'The Red Pill' }, { bitNode: 10 }), true, 'the Red Pill exception remains available in BitNode 10');
 assert.equal(allow({ name: 'The Red Pill' }, { ownedAugmentations: ['The Red Pill'] }), false, 'owned Red Pill donations are disabled');
 assert.equal(allow({ name: 'Desired Aug', desired: true }, { ownedAugmentations: ['Desired Aug'] }), false, 'owned augmentations do not use donations');
-let deferralChecks = 0;
-assert.equal(allow({ name: 'Desired Aug', desired: true }, { deferRedPill: () => { deferralChecks++; return true; } }), true,
-    'ordinary augmentation donation checks do not evaluate Red Pill deferral');
-assert.equal(deferralChecks, 0, 'Red Pill deferral remains lazy for non-Red Pill augmentations');
 
 assert.deepEqual(aggregateMaxFactionDonationCosts([]), { costByFaction: {}, totalCost: 0 },
     'an empty donation plan has no faction costs');

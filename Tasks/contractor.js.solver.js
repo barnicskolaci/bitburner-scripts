@@ -1006,7 +1006,7 @@ const codingContractTypesMetadata = [
             [maxD, maxR],
         ];
     }),
-    defineSolution("Total Number of Primes", isNumberArray, function (data) {
+    defineSolution("Total Number of Primes", isNumberPair, function (data) {
         // Simple implementation of Sieve of Eratosthenes
         // https://en.wikipedia.org/wiki/Sieve_of_Eratosthenes
         function simpleSieve(max) {

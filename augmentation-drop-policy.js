@@ -6,7 +6,9 @@ export function shouldDemoteRedPillBudgetPriority(input) {
     return input.plannedAugmentations.some((aug) => input.isDaedalusBatchTarget(aug) && aug.name !== input.redPillName &&
         (aug.reputation > redPill.reputation || aug.price > redPill.price));
 }
-export function getAugmentationBudgetDropCandidate(augmentations, protectedPriorityNames, neuroFluxName) {
+export function getAugmentationBudgetDropCandidate(augmentations, protectedPriorityNames, neuroFluxName, 
+/** Optional value score; lower values are dropped first (ties fall back to reputation/price/name). */
+dropScore = null) {
     const neuroFlux = augmentations.filter((aug) => aug.name === neuroFluxName)
         .slice().sort((a, b) => b.price - a.price)[0];
     if (neuroFlux)
@@ -16,7 +18,8 @@ export function getAugmentationBudgetDropCandidate(augmentations, protectedPrior
     const unprotectedLeafAugs = unprotected.filter((aug) => !plannedPrereqs.has(aug.name));
     const dropCandidates = unprotectedLeafAugs.length > 0 ? unprotectedLeafAugs : unprotected;
     if (dropCandidates.length > 0) {
-        return dropCandidates.slice().sort((a, b) => (a.reputation - b.reputation) || (a.price - b.price) || b.name.localeCompare(a.name))[0] ?? null;
+        return dropCandidates.slice().sort((a, b) => (dropScore ? dropScore(a) - dropScore(b) : 0) ||
+            (a.reputation - b.reputation) || (a.price - b.price) || b.name.localeCompare(a.name))[0] ?? null;
     }
     const prioritizedInOrder = protectedPriorityNames.filter((name) => augmentations.some((aug) => aug.name === name));
     const lastPriority = prioritizedInOrder[prioritizedInOrder.length - 1];

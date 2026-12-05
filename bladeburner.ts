@@ -7,7 +7,8 @@ interface BladeburnerPlayer {
 }
 type BladeburnerReset = Pick<ReturnType<NS['getResetInfo']>, 'currentNode' | 'lastNodeReset'>;
 type ActionChance = [number, number];
-type CurrentBladeburnerAction = NonNullable<ReturnType<NS['bladeburner']['getCurrentAction']>>;
+// Parsed from a temp-script result; only compared as strings and passed back through a dynamic script, so keep it untied to the 3.0.2 action-name unions.
+type CurrentBladeburnerAction = { type: string; name: string };
 interface BladeburnerOptions {
     'success-threshold': number;
     'chaos-recovery-threshold': number;

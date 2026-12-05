@@ -1,5 +1,5 @@
 import { log, getConfiguration, getFilePath, waitForProcessToComplete, runCommand, getNsDataThroughFile, formatMoney, getErrorInfo, tail, optionalStringOption } from './helpers.js';
-import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame } from './casino-lib.js';
+import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap } from './casino-lib.js';
 const CASINO_EARNINGS_LIMIT = 10e9;
 const BLACKJACK_MAX_PROFIT_PAYOUT = 2;
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
@@ -28,6 +28,8 @@ const argsSchema = [
     ['find-sleep-time', 0], // Time to sleep in milliseconds before (but not after) trying to find any element on screen. Increase if you are frequently getting errors detecting elements that should be on screen.
     ['use-basic-strategy', false], // Set to true to use the basic strategy (Stay on 17+)
     ['enable-logging', false], // Set to true to pop up a tail window and generate logs.
+    ['disable-gym-training', false],
+    ['disable-darknet', false],
     ['kill-all-scripts', false], // Set to true to kill all running scripts before running.
     ['no-deleting-remote-files', false], // By default, if --kill-all-scripts, we will also remove remote files to speed up save/reload
     optionalStringOption('on-completion-script'), // Spawn this script on completion
@@ -48,6 +50,7 @@ export async function main(ns) {
     const doc = eval("document");
     let options = null;
     let verbose = false;
+    let gym = null;
     function getOptions() {
         if (options === null)
             throw new Error('Blackjack options have not been initialized.');
@@ -208,6 +211,11 @@ export async function main(ns) {
         }
         if (ns.getPlayer().money < 1)
             return log(ns, "WARNING: Whoops, we have no money to bet! Kill whatever's spending it and try again later.", true, 'warning');
+        const activeGym = createCasinoGymRotation(ns, !getOptions()['disable-gym-training']);
+        gym = activeGym;
+        await activeGym.sync();
+        const darknet = createCasinoDarknetBootstrap(ns, !getOptions()['disable-darknet']);
+        await darknet();
         // Step 3: Save the game state now that this script is running, so that future reloads start this script back up immediately.
         await saveGame();
         // Step 4: Play until we lose or are kicked out
@@ -222,6 +230,8 @@ export async function main(ns) {
                 const maxSafeBet = Math.floor(getCasinoEarningsRemaining() / BLACKJACK_MAX_PROFIT_PAYOUT);
                 if (maxSafeBet <= 0)
                     return await onCompletion(true);
+                await activeGym.sync();
+                await darknet();
                 const bet = Math.min(1E8, maxSafeBet, ns.getPlayer().money * 0.9 /* Avoid timing issues with other scripts spending money */);
                 if (bet < 0)
                     return await reload(); // If somehow we have no money, we can't continue
@@ -317,6 +327,7 @@ export async function main(ns) {
                     case "tie": // Nothing gained or lost, we can immediately start a new game.
                         continue;
                     case "win": // We want to "lock in" our wins by saving the game after each one
+                        await activeGym.onWin();
                         netWinnings += bet;
                         // Keep tabs of our best winnings, and save the game each time we top it
                         if (netWinnings > peakWinnings) {
@@ -410,6 +421,7 @@ export async function main(ns) {
      *  @param {boolean} kickedOutAfterPlaying (default: true) set to false if we detected having been kicked out before we even started.
      *  Run when we can no longer gamble at the casino (presumably because we've been kicked out) **/
     async function onCompletion(kickedOutAfterPlaying = true) {
+        await gym?.stop();
         if (hasReachedCasinoLimit())
             log(ns, "SUCCESS: Casino earnings limit reached. Stopping blackjack before exceeding $10.000b.", true);
         else if (kickedOutAfterPlaying)

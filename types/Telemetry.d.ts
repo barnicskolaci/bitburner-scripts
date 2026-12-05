@@ -12,6 +12,12 @@ export interface BenchmarkFields {
 
 export interface BenchmarkRecord extends BenchmarkFields {
     decision?: string;
+    batch?: unknown;
+    install?: unknown;
+    waitNear?: unknown;
+    companyMilestone?: { company?: unknown } | null;
+    favorMilestone?: { faction?: unknown } | null;
+    next?: { name?: unknown } | null;
     installCountdown?: boolean;
     affordableUnique?: number;
     awaitingUnique?: number;
