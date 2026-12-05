@@ -9,6 +9,8 @@
 // If no script runs on home for two checks in a row (a reload after a freeze, a crash, a bad deploy),
 // it types `run autopilot.js <last seen args>` into the game's terminal and records a "recovery" incident.
 // Pause recovery by creating guardian-pause.txt in --out (delete it to resume).
+// With remoteApi (set when started by the collector, which is the Remote API server), it also reconnects the
+// game's Remote API when it stays Offline: the game's own auto-reconnect is off when its reconnection delay is 0.
 import fs from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -38,6 +40,21 @@ const snapshotExpression = String.raw`(() => {
     if (!found.player || !found.terminal) throw new Error("game modules not found");
     globalThis.__bbGuardian = found;
   }
+  let remote = globalThis.__bbGuardianRemote;
+  if (remote === undefined) { // the Remote API module: a status function ("Online"/"Reconnecting"/...) and connect()
+    remote = null;
+    const src = Function.prototype.toString;
+    for (const id of Object.keys(req.m)) {
+      let s; try { s = src.call(req.m[id]); } catch { continue; }
+      if (!s.includes('"Reconnecting"') || !s.includes("startConnection")) continue;
+      let e; try { e = req(id); } catch { continue; }
+      const fns = Object.values(e ?? {}).filter(v => typeof v === "function");
+      const status = fns.find(f => src.call(f).includes('"Reconnecting"'));
+      const connect = fns.find(f => /startConnection\(\)/.test(src.call(f)));
+      if (status && connect) { remote = { status, connect }; break; }
+    }
+    globalThis.__bbGuardianRemote = remote;
+  }
   const P = found.player, home = P.getHomeComputer();
   const scripts = [...home.runningScriptMap.values()].flatMap(m => [...m.values()])
     .map(r => ({ pid: r.pid, file: r.filename, args: r.args, ram: r.ramUsage, threads: r.threads }));
@@ -50,7 +67,15 @@ const snapshotExpression = String.raw`(() => {
     skills: { ...P.skills },
     home: { maxRam: home.maxRam, ramUsed: home.ramUsed, cores: home.cpuCores },
     scripts,
+    remoteApi: (() => { try { return remote ? String(remote.status()) : null; } catch { return null; } })(),
   };
+})()`;
+
+const reconnectExpression = String.raw`(() => {
+  const r = globalThis.__bbGuardianRemote;
+  if (!r) throw new Error("remote api module not found");
+  r.connect();
+  return String(r.status());
 })()`;
 
 const runExpression = command => String.raw`(() => {
@@ -60,10 +85,11 @@ const runExpression = command => String.raw`(() => {
   return true;
 })()`;
 
-export function startGuardian({ out, port = 9222, interval = 60 } = {}) {
+export function startGuardian({ out, port = 9222, interval = 60, remoteApi = false } = {}) {
   const stateFile = path.join(out, "game-state.json"), historyFile = path.join(out, "game-state.jsonl");
   const consoleFile = path.join(out, "game-console.log"), pauseFile = path.join(out, "guardian-pause.txt");
   let socket = null, nextId = 1, emptyChecks = 0, lastAutopilotArgs = [], historyLines = 0;
+  let offlineChecks = 0, lastReconnect = 0;
   const pending = new Map();
   const now = () => new Date().toISOString();
   const appendConsole = line => fs.appendFile(consoleFile, `${now()} ${line}\n`).catch(() => { });
@@ -146,8 +172,19 @@ export function startGuardian({ out, port = 9222, interval = 60 } = {}) {
     await fs.writeFile(stateFile, JSON.stringify(state, null, 2)).catch(() => { });
     await record({ latencyMs, page: snap.page, focus: snap.focus, work: snap.work, money: Math.round(snap.money),
       hacking: snap.skills.hacking, homeRamUsed: snap.home.ramUsed, homeMaxRam: snap.home.maxRam,
-      scripts: snap.scripts.map(s => s.file) });
+      scripts: snap.scripts.map(s => s.file), remoteApi: snap.remoteApi });
     if (latencyMs > 3000) appendConsole(`SLOW: snapshot took ${latencyMs} ms`);
+    // Remote API dropped (game reload, collector restart, toggled in options): reconnect after 2 Offline
+    // checks, at most every 5 minutes so a missing server can't spam the game with connection errors.
+    offlineChecks = snap.remoteApi === "Offline" ? offlineChecks + 1 : 0;
+    if (remoteApi && offlineChecks >= 2 && Date.now() - lastReconnect > 5 * 60000) {
+      lastReconnect = Date.now();
+      try {
+        const status = await evaluate(reconnectExpression);
+        await record({ incident: "remote-api-reconnect", status });
+        appendConsole(`REMOTE API: offline for ${offlineChecks} checks; asked the game to reconnect (${status})`);
+      } catch (e) { await record({ incident: "remote-api-reconnect-failed", error: String(e.message ?? e) }); }
+    }
     if (emptyChecks >= 2) {
       const paused = await fs.stat(pauseFile).then(() => true, () => false);
       if (paused) { if (emptyChecks === 2) await record({ incident: "no-scripts-paused" }); return; }
