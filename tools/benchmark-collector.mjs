@@ -9,6 +9,9 @@
 //   - every benchmark-*.txt segment that is not in --out yet,
 //   - the two highest-numbered segments of each benchmark-bn<N>-<start> series (the live ones),
 //   - auto-update-log.txt (which commit the game last deployed, and when).
+// Then it deletes finished segments from the game once the local copy is identical (up to 20 per poll), keeping
+// the active series' newest two parts. Bitburner re-serializes every file on home at each autosave: 130 kept
+// 1 MB segments made a 187 MB save and multi-second freezes (2026-12-05).
 // It writes collector-status.json in --out so a watcher can tell whether the game is connected.
 // It also starts game-guardian.mjs (DevTools state snapshots, auto-restart, Remote API reconnect); --devtools 0 disables it.
 import fs from "node:fs/promises";
@@ -56,6 +59,27 @@ function frameParser(onText, onClose, onPing) {
       }
     }
   };
+}
+
+const segmentPattern = /^(benchmark-(?:bn\d+-\d+|unscoped))-(\d+)\.txt$/;
+// Finished segments safe to delete in-game: every part of other series, and parts of the active series below
+// the newest two. Without a readable active marker, keep the newest two parts of every series.
+function pickDeletable(names, active) {
+  const series = new Map();
+  for (const name of names) {
+    const m = name.match(segmentPattern);
+    if (!m) continue;
+    if (!series.has(m[1])) series.set(m[1], []);
+    series.get(m[1]).push({ name, part: Number(m[2]) });
+  }
+  const activeSeries = active?.match(segmentPattern)?.[1] ?? null;
+  const out = [];
+  for (const [key, parts] of series) {
+    parts.sort((a, b) => b.part - a.part);
+    const keep = activeSeries && key !== activeSeries ? 0 : 2;
+    out.push(...parts.slice(keep).map(p => p.name));
+  }
+  return out;
 }
 
 async function readLocal(file) { try { return await fs.readFile(path.join(opts.out, file), "utf8"); } catch { return null; } }
@@ -109,8 +133,20 @@ function serve(socket) {
         await fs.writeFile(path.join(opts.out, name), content, "utf8");
         copied.push(name);
       }
+      const active = names.includes("benchmark-active-state.txt")
+        ? String(await rpc("getFile", { server: opts.server, filename: "benchmark-active-state.txt" })).trim() : null;
+      const deleted = [];
+      for (const name of pickDeletable(names, active).slice(0, 20)) {
+        const content = await rpc("getFile", { server: opts.server, filename: name });
+        if (typeof content !== "string" || !content) continue;
+        if (content !== await readLocal(name)) await fs.writeFile(path.join(opts.out, name), content, "utf8");
+        if (content !== await readLocal(name)) continue; // never delete without an identical local copy
+        await rpc("deleteFile", { server: opts.server, filename: name });
+        deleted.push(name);
+      }
       status.lastPoll = new Date().toISOString(); status.lastError = null;
       if (copied.length) { status.lastCopied = copied; console.log(`${status.lastPoll} copied ${copied.join(", ")}`); }
+      if (deleted.length) { status.lastDeleted = deleted; console.log(`${status.lastPoll} deleted in game (local copy verified): ${deleted.join(", ")}`); }
     } catch (e) { status.lastError = String(e?.message ?? e); console.error(status.lastError); }
     saveStatus();
     if (!closed) timer = setTimeout(poll, opts.poll * 1000);
