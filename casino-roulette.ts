@@ -206,8 +206,10 @@ function isNumberSet(value: unknown): value is Set<number> {
 
 function __wbg_new_d3f5e2455fbcbc40(arg0: number): number {
     const source = getObject(arg0);
-    if (!isIterable(source)) throw new TypeError('Expected iterable data for the roulette seed set.');
-    const ret = new Set(source);
+    // wasm-bindgen calls `new Set()` with undefined for an empty set (the original JS was `new Set(getObject(arg0))`).
+    // Throwing here killed roulette on its first spin after every install (2026-12-05 14:59).
+    if (source !== undefined && source !== null && !isIterable(source)) throw new TypeError('Expected iterable data for the roulette seed set.');
+    const ret = new Set(source ?? undefined);
     return addHeapObject(ret);
 }
 function __wbg_valueOf_7d8df3cd4f3f583b(arg0: number): number {
