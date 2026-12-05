@@ -125,7 +125,8 @@ export async function main(ns: NS): Promise<void> {
         const th = ns.ui.getTheme();
         const o = readPolicyOverrides(ns);
         const running = new Set(ns.ps("home").map(p => scriptBaseName(p.filename)));
-        const ap = readJson(ns, "/Temp/autopilot-hud.txt");
+        const ap = readJson(ns, "/Temp/autopilot-task-status.txt");
+        const installState = readJson(ns, "/Temp/faction-manager-install-state.txt");
         const fm = readJson(ns, "/Temp/affordable-augs.txt");
         const wf = readJson(ns, "/Temp/work-for-factions-hud.txt");
         const stocks = readJson(ns, "/Temp/stock-positions.txt");
@@ -138,10 +139,12 @@ export async function main(ns: NS): Promise<void> {
         const line = (label: string, value: unknown, color = th.primary) =>
             e("div", { style: { display: "flex" } }, e("span", { style: { color: th.secondary, width: "130px", flexShrink: 0 } }, label),
                 e("span", { style: { color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, String(value ?? "—")));
-        const btn = (text: string, on: boolean, onClick: () => void, title = "") => e("button", {
+        const btn = (text: string, on: boolean | null, onClick: () => void, title = "") => e("button", {
             onClick, title,
             style: { margin: "2px", padding: "2px 6px", cursor: "pointer", fontFamily: "monospace", fontSize: "13px", minWidth: "118px",
-                background: on ? th.successdark ?? "#063" : th.errordark ?? "#511", color: on ? th.success : th.error, border: `1px solid ${on ? th.success : th.error}` },
+                background: on === null ? "#1a1a2e" : on ? "#0b2e0b" : "#3a0d0d",
+                color: on === null ? "#9ecbff" : on ? "#7dff7d" : "#ff8a8a",
+                border: `1px solid ${on === null ? "#9ecbff" : on ? "#3fbf3f" : "#bf3f3f"}` },
         }, text);
 
         // Status
@@ -155,7 +158,10 @@ export async function main(ns: NS): Promise<void> {
             line("Positions", held.length ? held.map(([sym, p]) => `${p["position"] === "short" ? "-" : "+"}${sym} ${fmtMoney(Number(p["value"]))}`).join("  ") : "none"),
             line("Working for", workAge < 120000 ? `${wf?.["faction"] ?? "?"} (${wf?.["workType"] ?? "?"})` : "—"),
             line("Augs queued", `${fm?.["awaiting_install_count_ex_nf"] ?? "?"} (+NF ${fm?.["awaiting_install_count_nf"] ?? "?"})`),
-            line("Install", fm?.["install_status"]),
+            line("Install", o.holdInstalls ? "HELD by this panel" : (() => {
+                const at = Number(installState?.["installCountdown"]) || 0;
+                return at > Date.now() ? `countdown: ${Math.ceil((at - Date.now()) / 1000)}s` : "auto (faction-manager decides)";
+            })()),
         );
 
         // Policies
@@ -168,7 +174,8 @@ export async function main(ns: NS): Promise<void> {
                 btn(o.disableStockInfluence ? "Stock push: off" : "Stock push: on", !o.disableStockInfluence,
                     () => save({ ...readPolicyOverrides(ns), disableStockInfluence: !o.disableStockInfluence },
                         o.disableStockInfluence ? "Hack batcher will push prices toward our positions again." : "Hack batcher stops pushing stock prices."),
-                    "hack.js grows servers of stocks we hold long and hacks those we short, with {stock:true}.")),
+                    "hack.js grows servers of stocks we hold long and hacks those we short, with {stock:true}."),
+                btn("Dev menu", null, () => { message = openDevMenu(); dirty = true; }, "Open the game's built-in developer menu page.")),
             e("div", null, e("span", { style: { color: th.secondary, marginRight: "6px" } }, "IPvGO board"),
                 ...goSizes.map(size => btn(`${size}x${size}`, goSize === size, () => setGoSize(size)))),
         );
