@@ -94,6 +94,7 @@ export function startGuardian({ out, port = 9222, interval = 60, remoteApi = fal
   const stateFile = path.join(out, "game-state.json"), historyFile = path.join(out, "game-state.jsonl");
   const consoleFile = path.join(out, "game-console.log"), pauseFile = path.join(out, "guardian-pause.txt");
   let socket = null, nextId = 1, emptyChecks = 0, lastAutopilotArgs = [], historyLines = 0;
+  let lastRecovery = 0, lastRecoveryWasUpdate = false;
   let offlineChecks = 0, lastReconnect = 0;
   const pending = new Map();
   const now = () => new Date().toISOString();
@@ -193,9 +194,17 @@ export function startGuardian({ out, port = 9222, interval = 60, remoteApi = fal
     if (emptyChecks >= 2) {
       const paused = await fs.stat(pauseFile).then(() => true, () => false);
       if (paused) { if (emptyChecks === 2) await record({ incident: "no-scripts-paused" }); return; }
-      const command = ["run autopilot.js", ...lastAutopilotArgs.map(a => typeof a === "string" && /\s/.test(a) ? JSON.stringify(a) : String(a))].join(" ");
+      // Crash loop (recovered less than 10 min ago): every recovery kills auto-update.js before its first 20-minute
+      // check, so a fix pushed to live never deploys (2026-12-05 15:06-15:14, casino-roulette crashing autopilot every
+      // 2 min while its fix 752f432 sat on live). Alternate with `auto-update.js --now`: it pulls and restarts
+      // autopilot itself when live has a new commit, and the next recovery runs autopilot again if it had none.
+      const useUpdater = Date.now() - lastRecovery < 10 * 60000 && !lastRecoveryWasUpdate;
+      const command = useUpdater ? "run auto-update.js --now"
+        : ["run autopilot.js", ...lastAutopilotArgs.map(a => typeof a === "string" && /\s/.test(a) ? JSON.stringify(a) : String(a))].join(" ");
       try {
         await evaluate(runExpression(command));
+        lastRecovery = Date.now();
+        lastRecoveryWasUpdate = useUpdater;
         await record({ incident: "recovery", command, page: snap.page });
         appendConsole(`RECOVERY: no controller script running for ${emptyChecks} checks; ran "${command}"`);
         emptyChecks = 0;
