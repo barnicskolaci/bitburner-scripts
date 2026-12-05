@@ -10,12 +10,13 @@
 //   - the two highest-numbered segments of each benchmark-bn<N>-<start> series (the live ones),
 //   - auto-update-log.txt (which commit the game last deployed, and when).
 // It writes collector-status.json in --out so a watcher can tell whether the game is connected.
+// It also starts game-guardian.mjs (DevTools state snapshots + auto-restart); --devtools 0 disables it.
 import fs from "node:fs/promises";
 import http from "node:http";
 import crypto from "node:crypto";
 import path from "node:path";
 
-const opts = { host: "127.0.0.1", port: 12525, out: process.cwd(), poll: 120, server: "home" };
+const opts = { host: "127.0.0.1", port: 12525, out: process.cwd(), poll: 120, server: "home", devtools: 9222 };
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, "");
   if (!(key in opts)) throw new Error(`Unknown option --${key}`);
@@ -131,6 +132,7 @@ server.on("upgrade", (req, socket) => {
   serve(socket);
 });
 server.on("error", e => { console.error(String(e)); process.exit(1); });
+if (opts.devtools > 0) import("./game-guardian.mjs").then(m => m.startGuardian({ out: opts.out, port: opts.devtools }));
 server.listen(opts.port, opts.host, () => {
   console.log(`benchmark collector on ws://${opts.host}:${opts.port}, writing to ${opts.out}`);
   saveStatus();
