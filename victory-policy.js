@@ -26,6 +26,15 @@ export function progressionHomeRamFloor(scriptRam, reserve=0){
         (Number.isFinite(reserve)&&reserve>0?reserve:0);
     return Math.max(32,2**Math.ceil(Math.log2(Math.max(1,required))));
 }
+// The hacking runner is the core income/XP engine. When it is not running and
+// cannot fit beside what home already holds plus the helper reserve, that is a
+// measured orchestration shortfall: ask for the next home RAM tier.
+export function hackRunnerHomeRamFloor({running, homeMaxRam, homeUsedRam, hackRam, reserve=0}){
+    if(running||![homeMaxRam,homeUsedRam,hackRam].every(Number.isFinite)||hackRam<=0||homeMaxRam<=0)return 0;
+    const keep=Number.isFinite(reserve)&&reserve>0?reserve:0;
+    if(homeMaxRam-homeUsedRam-hackRam>=keep)return 0;
+    return progressionHomeRamFloor([homeUsedRam,hackRam],keep);
+}
 
 // Once BN3's count gate is met, ordinary resets must accelerate hacking victory.
 export function bn3VictoryPreparation(node, installed, required=30){
