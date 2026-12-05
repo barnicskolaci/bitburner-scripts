@@ -9,12 +9,15 @@ export interface PolicyOverrides {
     holdInstalls: boolean;
     /** hack.js will not push stock prices toward our positions while set. */
     disableStockInfluence: boolean;
+    /** autopilot will not reopen dashboard.js while set (the panel's Hide button); running dashboard.js clears it. */
+    hideDashboard: boolean;
 }
 
 export const defaultPolicyOverrides: Readonly<PolicyOverrides> = Object.freeze({
     disabledScripts: [],
     holdInstalls: false,
     disableStockInfluence: false,
+    hideDashboard: false,
 });
 
 export function scriptBaseName(script: unknown): string {
@@ -31,6 +34,7 @@ export function parsePolicyOverrides(text: string | null | undefined): PolicyOve
         disabledScripts: [...new Set(disabled.filter((s): s is string => typeof s === "string" && s.length > 0).map(scriptBaseName))],
         holdInstalls: record["holdInstalls"] === true,
         disableStockInfluence: record["disableStockInfluence"] === true,
+        hideDashboard: record["hideDashboard"] === true,
     };
 }
 

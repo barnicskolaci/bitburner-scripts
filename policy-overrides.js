@@ -5,6 +5,7 @@ export const defaultPolicyOverrides = Object.freeze({
     disabledScripts: [],
     holdInstalls: false,
     disableStockInfluence: false,
+    hideDashboard: false,
 });
 export function scriptBaseName(script) {
     return String(script ?? "").split("/").pop() ?? "";
@@ -24,6 +25,7 @@ export function parsePolicyOverrides(text) {
         disabledScripts: [...new Set(disabled.filter((s) => typeof s === "string" && s.length > 0).map(scriptBaseName))],
         holdInstalls: record["holdInstalls"] === true,
         disableStockInfluence: record["disableStockInfluence"] === true,
+        hideDashboard: record["hideDashboard"] === true,
     };
 }
 export function serializePolicyOverrides(overrides) {

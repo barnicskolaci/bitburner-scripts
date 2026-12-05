@@ -90,6 +90,9 @@ export async function main(ns: NS): Promise<void> {
     ns.ui.openTail();
     ns.ui.resizeTail(560, 640);
     ns.ui.setTailTitle("Control panel");
+    // Running the panel means you want it: clear a previous Hide so autopilot keeps it open again.
+    const startOverrides = readPolicyOverrides(ns);
+    if (startOverrides.hideDashboard) ns.write(policyOverridesFile, serializePolicyOverrides({ ...startOverrides, hideDashboard: false }), "w");
 
     const React = (globalThis as unknown as { React: ReactLike }).React;
     const e = (type: string, props: object | null, ...children: unknown[]) => React.createElement(type, props, ...children);
@@ -185,6 +188,11 @@ export async function main(ns: NS): Promise<void> {
                     () => save({ ...readPolicyOverrides(ns), disableStockInfluence: !o.disableStockInfluence },
                         o.disableStockInfluence ? "Hack batcher will push prices toward our positions again." : "Hack batcher stops pushing stock prices."),
                     "hack.js grows servers of stocks we hold long and hacks those we short, with {stock:true}."),
+                btn("Hide panel", null, () => {
+                    save({ ...readPolicyOverrides(ns), hideDashboard: true }, "Hidden.");
+                    ns.ui.closeTail();
+                    ns.exit();
+                }, "Close the panel; autopilot will not reopen it until you run dashboard.js again."),
                 btn("Dev menu", null, () => { message = openDevMenu(); dirty = true; }, "Open the game's built-in developer menu page.")),
             e("div", null, e("span", { style: { color: th.secondary, marginRight: "6px" } }, "IPvGO board"),
                 ...goSizes.map(size => btn(`${size}x${size}`, goSize === size, () => setGoSize(size)))),

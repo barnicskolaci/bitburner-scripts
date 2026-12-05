@@ -88,6 +88,10 @@ export async function main(ns) {
     ns.ui.openTail();
     ns.ui.resizeTail(560, 640);
     ns.ui.setTailTitle("Control panel");
+    // Running the panel means you want it: clear a previous Hide so autopilot keeps it open again.
+    const startOverrides = readPolicyOverrides(ns);
+    if (startOverrides.hideDashboard)
+        ns.write(policyOverridesFile, serializePolicyOverrides({ ...startOverrides, hideDashboard: false }), "w");
     const React = globalThis.React;
     const e = (type, props, ...children) => React.createElement(type, props, ...children);
     let message = "";
@@ -165,7 +169,11 @@ export async function main(ns) {
             return at > Date.now() ? `countdown: ${Math.ceil((at - Date.now()) / 1000)}s` : "auto (faction-manager decides)";
         })()));
         // Policies
-        const policies = e("div", { style: box }, h("Policies"), e("div", null, btn(o.holdInstalls ? "Installs: HELD" : "Installs: auto", !o.holdInstalls, () => save({ ...readPolicyOverrides(ns), holdInstalls: !o.holdInstalls }, o.holdInstalls ? "Installs back on auto." : "Installs held: faction-manager will keep buying but not reset."), "Hold stops faction-manager from handing off to ascend.js (no aug install / reset)."), btn(o.disableStockInfluence ? "Stock push: off" : "Stock push: on", !o.disableStockInfluence, () => save({ ...readPolicyOverrides(ns), disableStockInfluence: !o.disableStockInfluence }, o.disableStockInfluence ? "Hack batcher will push prices toward our positions again." : "Hack batcher stops pushing stock prices."), "hack.js grows servers of stocks we hold long and hacks those we short, with {stock:true}."), btn("Dev menu", null, () => { message = openDevMenu(); dirty = true; }, "Open the game's built-in developer menu page.")), e("div", null, e("span", { style: { color: th.secondary, marginRight: "6px" } }, "IPvGO board"), ...goSizes.map(size => btn(`${size}x${size}`, goSize === size, () => setGoSize(size)))));
+        const policies = e("div", { style: box }, h("Policies"), e("div", null, btn(o.holdInstalls ? "Installs: HELD" : "Installs: auto", !o.holdInstalls, () => save({ ...readPolicyOverrides(ns), holdInstalls: !o.holdInstalls }, o.holdInstalls ? "Installs back on auto." : "Installs held: faction-manager will keep buying but not reset."), "Hold stops faction-manager from handing off to ascend.js (no aug install / reset)."), btn(o.disableStockInfluence ? "Stock push: off" : "Stock push: on", !o.disableStockInfluence, () => save({ ...readPolicyOverrides(ns), disableStockInfluence: !o.disableStockInfluence }, o.disableStockInfluence ? "Hack batcher will push prices toward our positions again." : "Hack batcher stops pushing stock prices."), "hack.js grows servers of stocks we hold long and hacks those we short, with {stock:true}."), btn("Hide panel", null, () => {
+            save({ ...readPolicyOverrides(ns), hideDashboard: true }, "Hidden.");
+            ns.ui.closeTail();
+            ns.exit();
+        }, "Close the panel; autopilot will not reopen it until you run dashboard.js again."), btn("Dev menu", null, () => { message = openDevMenu(); dirty = true; }, "Open the game's built-in developer menu page.")), e("div", null, e("span", { style: { color: th.secondary, marginRight: "6px" } }, "IPvGO board"), ...goSizes.map(size => btn(`${size}x${size}`, goSize === size, () => setGoSize(size)))));
         // Modules
         const moduleButtons = modules.map(m => {
             const off = isScriptDisabledByOverrides(o, m.script);

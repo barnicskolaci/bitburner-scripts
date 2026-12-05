@@ -30,6 +30,7 @@ type AutopilotBenchmarkPrevious = {
 };
 
 import { writeBenchmark, benchmarkRevision, benchmarkClock } from './benchmark-policy.js';
+import { readPolicyOverrides } from './policy-overrides.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { liquidateAugmentationStocks } from './helpers.js';
 import {
@@ -247,7 +248,6 @@ export async function main(ns: NS): Promise<void> {
     let prioritizeHackForDaedalus = false, prioritizeHackForWd = false;
     let lastDaedalusJoinAttempt = 0;
     let lastScriptsCheck = 0; // Last time we got a listing of all running scripts
-    let dashboardLaunched = false; // Open the control panel once per autopilot start; closing it is respected until the next start.
     let homeRam = 0; // Amount of RAM on the home server, last we checked
     let killScripts: string[] = []; // A list of scripts flagged to be restarted due to changes in priority
     let criticalAutopilotRamReserve = 0; // Home RAM needed for autopilot's own temp-helper scripts.
@@ -1261,10 +1261,10 @@ export async function main(ns: NS): Promise<void> {
         // See if home ram has improved. We hold back on launching certain scripts if we are low on home RAM
         homeRam = ns.getServerMaxRam("home");
 
-        if (!dashboardLaunched && !options['disable-dashboard'] && !options['no-tail-windows'] && homeRam >= 64) {
-            dashboardLaunched = true;
-            if (!findScript('dashboard.js')) launchScriptHelper(ns, 'dashboard.js', [], true, { silentSuccess: true });
-        }
+        // Keep the control panel open across resets and updates, unless the user hid it from the panel itself.
+        if (!options['disable-dashboard'] && !options['no-tail-windows'] && homeRam >= 64 &&
+            !readPolicyOverrides(ns).hideDashboard && !findScript('dashboard.js'))
+            launchScriptHelper(ns, 'dashboard.js', [], true, { silentSuccess: true });
 
         const casinoBootstrapPending = !options['disable-casino'] && !ranCasino &&
             resetInfo.currentNode != 8 && player.money < 300000;
