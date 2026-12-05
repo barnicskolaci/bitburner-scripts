@@ -79,6 +79,7 @@ const argsSchema = [
     ['next-bn', 0], // If we destroy the current BN, the next BN to start
     ['disable-auto-destroy-bn', false], // Set to true if you do not want to auto destroy this BN when done
     ['disable-intelligence-harvest', false], // Skip both bounded intelligence purchase passes.
+    ['disable-dashboard', false], // Do not open the dashboard.js control panel when autopilot starts.
     ['disable-opportunistic-soa', false],
     ['disable-hybrid-rolling', false], // Retain hybrid allocation but restore burst scheduling.
     ['disable-early-cycle-policy', false], // Restore the previous ordinary early-install policy.
@@ -199,6 +200,7 @@ export async function main(ns) {
     let prioritizeHackForDaedalus = false, prioritizeHackForWd = false;
     let lastDaedalusJoinAttempt = 0;
     let lastScriptsCheck = 0; // Last time we got a listing of all running scripts
+    let dashboardLaunched = false; // Open the control panel once per autopilot start; closing it is respected until the next start.
     let homeRam = 0; // Amount of RAM on the home server, last we checked
     let killScripts = []; // A list of scripts flagged to be restarted due to changes in priority
     let criticalAutopilotRamReserve = 0; // Home RAM needed for autopilot's own temp-helper scripts.
@@ -1200,6 +1202,11 @@ export async function main(ns) {
         }
         // See if home ram has improved. We hold back on launching certain scripts if we are low on home RAM
         homeRam = ns.getServerMaxRam("home");
+        if (!dashboardLaunched && !options['disable-dashboard'] && !options['no-tail-windows'] && homeRam >= 64) {
+            dashboardLaunched = true;
+            if (!findScript('dashboard.js'))
+                launchScriptHelper(ns, 'dashboard.js', [], true, { silentSuccess: true });
+        }
         const casinoBootstrapPending = !options['disable-casino'] && !ranCasino &&
             resetInfo.currentNode != 8 && player.money < 300000;
         if (casinoBootstrapPending) {
