@@ -456,6 +456,12 @@ export function hybridRamBudget({hosts,moneyFraction,hasXpTarget=true,utilizatio
     const allowances=new Map(hosts.map(h=>[h.name,Math.max(0,h.capacity-h.used-(reservations.get(h.name)||0))]));
     return {capacity,money,xp,free,budget,moneyTarget,xpTarget,moneyAllowance,reservations,allowances};
 }
+// Hybrid XP waves are weaken-only and end at waveEnd. A fixed 5 s gap starves them once
+// weaken time drops below it (high hacking/INT), so relaunch as soon as the wave is over.
+export function hybridXpLaunchDue({now,lastLaunch,waveEnd,maxGap=5000,minGap=1000}){
+    const since=now-(Number(lastLaunch)||0);
+    return since>=maxGap||(since>=minGap&&now>=(Number(waveEnd)||0));
+}
 export function hybridXpAllowance({free,capacity,xp,xpTarget,moneyAfter,moneyTarget,moneyDemand}){
     const idle=Math.max(0,free-capacity*.05);
     // Do not repeatedly lend RAM that a blocked money pipeline is waiting to claim.
