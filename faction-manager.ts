@@ -423,9 +423,11 @@ function isPurchaseTargetAug(aug: AugmentationData): boolean {
 
 function getReqDonationForAug(aug: AugmentationData, factionOrFactionName: FactionData | string | null = null): number {
     if (!shouldAllowDonationForAug(aug)) return 0;
-    const joinedFactionName = aug.getFromJoined();
+    // Resolve the supplier lazily, as the original JS did: getFromJoined() sorts donation candidates by calling this
+    // function with an explicit faction, so an eager call recursed until "Maximum call stack size exceeded" once a
+    // joined faction allowed donations (faction-manager crash loop from 2026-12-05 15:32Z).
     const faction = typeof factionOrFactionName === 'string' ? factionData[factionOrFactionName] :
-        factionOrFactionName ?? (joinedFactionName ? factionData[joinedFactionName] : undefined);
+        factionOrFactionName ?? factionData[aug.getFromJoined() ?? ""];
     if (!canDonateToFaction(faction)) return 0;
     return getReqDonationForRep(aug.reputation, faction);
 }
