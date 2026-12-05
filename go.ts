@@ -63,6 +63,7 @@ const argsSchema = [
     ['cheat-chance-threshold', 0.9], // Don't cheat if our success chance is less than this
     ['logtime', false], // Logs time time it takes for each player to take their move
     ['runOnce', false], // Will only play one game if enabled
+    ['board-size', 5], // Board size for new games (5, 7, 9 or 13). Small boards are much lighter on CPU.
 ] as const;
 
 export function autocomplete(data: { flags: (schema: readonly (readonly [string, unknown])[]) => void }, _args: unknown[]): string[] {
@@ -78,6 +79,7 @@ export async function main(ns: NS) {
     let cheatChanceThreshold = 1.0;
     let logtime = false;
     let runOnce = true;
+    let boardSize: 5 | 7 | 9 | 13 = 5;
     let currentValidMovesTurn = 0; //The turn count that the currentValidMoves is valid for
     let turn = 0;
     let START = performance.now();
@@ -142,6 +144,8 @@ export async function main(ns: NS) {
 
         logtime = runOptions.logtime;
         runOnce = runOptions.runOnce;
+        const requestedSize = Number(runOptions['board-size']);
+        boardSize = requestedSize === 7 || requestedSize === 9 || requestedSize === 13 ? requestedSize : 5;
 
         const sourceFiles = await getActiveSourceFiles(ns, true);
         // Enable cheats if we have SF14.2 or higher (unless the user disabled cheats).
@@ -428,8 +432,8 @@ export async function main(ns: NS) {
         if (typeof gameInfo !== 'object' || !('type' in gameInfo)) return;
         if (gameInfo.type === "gameOver") {
             if (runOnce) ns.exit()
-            try { ns.go.resetBoardState(randomOpponent(opponent2), 13) }
-            catch { ns.go.resetBoardState(randomOpponent(opponent), 13) }
+            try { ns.go.resetBoardState(randomOpponent(opponent2), boardSize) }
+            catch { ns.go.resetBoardState(randomOpponent(opponent), boardSize) }
             turn = 0
             ns.clearLog()
         }

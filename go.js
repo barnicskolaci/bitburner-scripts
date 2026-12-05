@@ -47,6 +47,7 @@ const argsSchema = [
     ['cheat-chance-threshold', 0.9], // Don't cheat if our success chance is less than this
     ['logtime', false], // Logs time time it takes for each player to take their move
     ['runOnce', false], // Will only play one game if enabled
+    ['board-size', 5], // Board size for new games (5, 7, 9 or 13). Small boards are much lighter on CPU.
 ];
 export function autocomplete(data, _args) {
     data.flags(argsSchema);
@@ -60,6 +61,7 @@ export async function main(ns) {
     let cheatChanceThreshold = 1.0;
     let logtime = false;
     let runOnce = true;
+    let boardSize = 5;
     let currentValidMovesTurn = 0; //The turn count that the currentValidMoves is valid for
     let turn = 0;
     let START = performance.now();
@@ -120,6 +122,8 @@ export async function main(ns) {
             return; // Prevent multiple instances of this script from being started, even with different args.
         logtime = runOptions.logtime;
         runOnce = runOptions.runOnce;
+        const requestedSize = Number(runOptions['board-size']);
+        boardSize = requestedSize === 7 || requestedSize === 9 || requestedSize === 13 ? requestedSize : 5;
         const sourceFiles = await getActiveSourceFiles(ns, true);
         // Enable cheats if we have SF14.2 or higher (unless the user disabled cheats).
         cheats = !runOptions['disable-cheats'] && (sourceFiles[14] ?? 0) >= 2;
@@ -515,10 +519,10 @@ export async function main(ns) {
             if (runOnce)
                 ns.exit();
             try {
-                ns.go.resetBoardState(randomOpponent(opponent2), 13);
+                ns.go.resetBoardState(randomOpponent(opponent2), boardSize);
             }
             catch {
-                ns.go.resetBoardState(randomOpponent(opponent), 13);
+                ns.go.resetBoardState(randomOpponent(opponent), boardSize);
             }
             turn = 0;
             ns.clearLog();
