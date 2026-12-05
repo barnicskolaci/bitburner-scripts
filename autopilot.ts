@@ -42,7 +42,7 @@ import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 
-const autopilotVersion = "2026-12-02-conditional-bootstrap.1";
+const autopilotVersion = "2026-12-05-casino-infiltration.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
@@ -50,6 +50,8 @@ const factionManagerInstallRefreshInterval = 60 * 1000;
 const preCasinoInfiltrationFile = "/Temp/autopilot-pre-casino-infiltration.txt";
 const preCasinoInfiltrationResultFile = "/Temp/autopilot-pre-casino-infiltration-result.txt";
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
+const casinoInfiltrationFile = "/Temp/autopilot-casino-infiltration.txt";
+const casinoInfiltrationResultFile = "/Temp/autopilot-casino-infiltration-result.txt";
 const earlyBootstrapPurchasesFile = `/Temp/early-bootstrap-purchases-${autopilotVersion}.txt`;
 const casinoEarningsLimit = 10e9;
 const casinoSkipMoneyThreshold = 10e9;
@@ -133,6 +135,7 @@ const argsSchema = [ // The set of all command line arguments
     ['disable-wait-for-4s', false], // If true, will doesn't wait for the 4S Tix API to be acquired under any circumstantes
     ['disable-rush-gangs', false], // Set to true to disable focusing work-for-faction on Karma until gangs are unlocked
     ['disable-casino', false], // Set to true to disable running the casino.js script automatically
+    ['disable-casino-infiltration', false], // Set to true to skip the one MegaCorp cash infiltration tried before the casino
     ['disable-corporation', false], // Set to true to disable running corporation automation when BN3/SF3.3 makes it available
     ['disable-darknet', false], // Set to true to disable running Bitburner 3.0 darknet automation
     ['disable-grafting', false], // Set to true to disable conservative augmentation grafting automation
@@ -1617,6 +1620,10 @@ export async function main(ns: NS): Promise<void> {
             }
         }
 
+        // One MegaCorp cash infiltration pays more than the whole casino cap in about a minute
+        // (casino: ~8 minutes). On success the wealth check above skips the casino; on failure fall back.
+        if (await maybeCasinoInfiltration(ns, player)) return true;
+
         // If we aren't in Aevum already, wait until we have the 200K required to travel (plus some extra buffer to actually spend at the casino)
         if (player.city != "Aevum" && player.money < 300000) {
             log_once(ns, `INFO: Waiting until we have ${formatMoney(300000)} to travel to Aevum and run casino.js`);
@@ -1647,6 +1654,40 @@ export async function main(ns: NS): Promise<void> {
         log(ns, `INFO: Spawning casino.js for roulette so autopilot frees RAM before roulette starts.`, true, 'info');
         launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette', ...(options['disable-darknet']?['--disable-darknet']:[]),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
+        return true;
+    }
+
+    /** True while the pre-casino MegaCorp infiltration is running or was just launched.
+     *  Ported from claude/exciting-bardeen-alynup b37bc32. */
+    async function maybeCasinoInfiltration(ns: NS, player: { city: string }): Promise<boolean> {
+        if (options['disable-casino-infiltration'] || homeRam <= 8) return false;
+        const runner = getFilePath('infiltration-runner.js');
+        const running = findScriptHelper('infiltration-runner.js', getRunningScriptsDirect(ns),
+            s => s.args.includes('--cash') && s.args.includes('MegaCorp'));
+        if (running) { log_once(ns, `INFO: Waiting for the pre-casino MegaCorp cash infiltration (pid ${running.pid}).`); return true; }
+        const state = parseJsonSafe(ns.read(casinoInfiltrationFile)) as { lastAugReset?: number } | null;
+        if (state?.lastAugReset == resetInfo.lastAugReset) {
+            const result = parseJsonSafe(ns.read(casinoInfiltrationResultFile)) as { success?: boolean; reason?: string } | null;
+            if (!result?.success)
+                log_once(ns, `INFO: Pre-casino MegaCorp infiltration ended (${result?.reason ?? 'unknown'}); falling back to the casino.`);
+            return false;
+        }
+        if (player.city != "Sector-12") return false; // MegaCorp is in Sector-12; do not spend scarce cash on travel.
+        const runnerRam = ns.getScriptRam(runner, 'home');
+        if (!(runnerRam > 0) || getHomeFreeRam(ns) < runnerRam + 8) return false;
+        await killScript(ns, 'work-for-factions.js'); // Faction work would steal UI focus from the solver.
+        await killScript(ns, 'daemon.js');
+        if (singularityAvailable && getHomeFreeRam(ns) >= runnerRam + 4.6)
+            await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
+        ns.write(casinoInfiltrationFile, JSON.stringify({ lastAugReset: resetInfo.lastAugReset, ts: Date.now() }), "w");
+        ns.write(casinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
+        const pid = ns.run(runner, 1, '--city', 'Sector-12', '--company', 'MegaCorp', '--cash',
+            '--result-file', casinoInfiltrationResultFile);
+        if (!pid) {
+            log(ns, `WARNING: Could not start the pre-casino MegaCorp infiltration; falling back to the casino.`, false, 'warning');
+            return false;
+        }
+        log(ns, `INFO: Trying one MegaCorp cash infiltration (pid ${pid}) before the casino.`, true, 'info');
         return true;
     }
 
