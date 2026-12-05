@@ -14,6 +14,8 @@ const hook = registerHooks({
                     bitNode = reset.currentNode;
                     options = {};
                     playerData = { money: 1e9 };
+                    stockValue = 0;
+                    ownedAugmentations = []; installedAugmentations = []; purchaseableAugs = [];
                     desiredStatsFilters = ['hacking'];
                     factionNames = ['The Syndicate'];
                     factionData = {
@@ -22,7 +24,7 @@ const hook = registerHooks({
                     augmentationData = {
                         'Next upgrade': new AugmentationData('Next upgrade', 1000, 1e6, { hacking: 1.1 }, [])
                     };
-                    return evaluateCurrentReset(ns, reset, status);
+                    return evaluateCurrentReset(ns, reset, status, getRecentFactionWorkIdleStatus(ns, reset));
                 }
             `
         };
@@ -33,40 +35,50 @@ hook.deregister();
 
 const now = Date.now();
 const minute = 60_000;
-const reset = { currentNode: 10, lastAugReset: now - 100 * minute };
+const reset = { currentNode: 10, lastNodeReset: now - 200 * minute, lastAugReset: now - 100 * minute };
 const status = {
     awaiting_install_augs: ['First upgrade', 'Second upgrade', 'Third upgrade'],
-    affordable_augs: []
+    affordable_augs: [],
+    total_rep_cost: 0,
+    total_aug_cost: 0
 };
 const target = {
     factionName: 'The Syndicate', status: 'active', lastAugReset: reset.lastAugReset,
     currentRep: 800, targetRep: 1000, remainingRep: 200, etaMs: 2 * minute,
-    updated: now - 2 * minute
+    updated: now - 1.5 * minute
 };
 const idle = {
     reason: 'nothing-actionable', lastAugReset: reset.lastAugReset, updated: now - minute
 };
 
-function evaluate(repTarget, idleStatus) {
+// Near-term waits apply only to young cycles; old cycles install queued batches.
+const young = { ...reset, lastAugReset: now - 30 * minute };
+const inCycle = (r, value) => value && { ...value, lastAugReset: r.lastAugReset };
+
+async function evaluate(repTarget, idleStatus, r = reset) {
     const files = {
-        '/Temp/work-for-factions-rep-target-history.txt': JSON.stringify([repTarget]),
-        '/Temp/work-for-factions-idle-status.txt': JSON.stringify(idleStatus)
+        '/Temp/work-for-factions-rep-target-history.txt': JSON.stringify([inCycle(r, repTarget)]),
+        '/Temp/work-for-factions-idle-status.txt': JSON.stringify(idleStatus === null ? null : inCycle(r, idleStatus))
     };
-    return evaluateFixture({ read: path => files[path] || '' }, reset, status);
+    return evaluateFixture({ read: path => files[path] || '', write: () => {} }, r, status);
 }
 
-const abandoned = evaluate(target, idle);
+const abandoned = await evaluate(target, idle);
 assert.equal(abandoned.waitNear, false, 'newer same-cycle idle report clears the old reputation ETA');
 assert.equal(abandoned.install, true, 'the queued batch can install after the reputation work stopped');
-assert.equal(evaluate({ ...target, updated: now }, idle).waitNear, true, 'resumed work can still defer the install');
-assert.equal(evaluate({ ...target, updated: idle.updated }, idle).waitNear, true,
+assert.equal((await evaluate(target, idle, young)).waitNear, false, 'idle report clears the ETA in a young cycle');
+assert.equal((await evaluate({ ...target, updated: now }, idle, young)).waitNear, true, 'resumed work can still defer the install');
+assert.equal((await evaluate({ ...target, updated: idle.updated }, idle, young)).waitNear, true,
     'reputation reports at the same millisecond retain their existing precedence');
-assert.equal(evaluate(target, { ...idle, lastAugReset: reset.lastAugReset - 1 }).waitNear, true,
+assert.equal((await evaluateFixture({ read: path => ({
+        '/Temp/work-for-factions-rep-target-history.txt': JSON.stringify([inCycle(young, target)]),
+        '/Temp/work-for-factions-idle-status.txt': JSON.stringify({ ...idle, lastAugReset: young.lastAugReset - 1 })
+    })[path] || '', write: () => {} }, young, status)).waitNear, true,
     'idle from a prior cycle is ignored');
-assert.equal(evaluate(target, { ...idle, updated: 'invalid' }).waitNear, true,
+assert.equal((await evaluate(target, { ...idle, updated: 'invalid' }, young)).waitNear, true,
     'malformed idle report does not clear valid reputation work');
-assert.equal(evaluate({ ...target, updated: 'invalid' }, null).waitNear, false,
+assert.equal((await evaluate({ ...target, updated: 'invalid' }, null, young)).waitNear, false,
     'malformed reputation timestamp cannot defer the install');
-assert.equal(evaluate({ ...target, updated: now + minute }, null).waitNear, false,
+assert.equal((await evaluate({ ...target, updated: now + minute }, null, young)).waitNear, false,
     'future reputation timestamp cannot defer the install');
-console.log('8 faction reputation reset checks passed');
+console.log('9 faction reputation reset checks passed');

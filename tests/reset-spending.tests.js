@@ -9,7 +9,7 @@ ok(evaluateResetHomeRam(a).allow,"affordable positive ROI before optional spend"
 ok(evaluateResetHomeRam({...a,protectedCost:98e10}).reason==="protected-batch","protect core batch");
 ok(evaluateResetHomeRam({...a,snapshot:{...s,productiveUtilization:.3}}).reason==="no-sustained-productive-pressure","no unproductive upgrade");
 ok(evaluateResetHomeRam({...a,snapshot:null}).reason==="missing-or-stale-scheduler","no fresh sample");
-ok(evaluateResetHomeRam({...a,homeRam:4096,snapshot:null}).reason==="home-bootstrap","bootstrap");
+ok(evaluateResetHomeRam({...a,homeRam:4096,snapshot:null}).reason==="missing-or-stale-scheduler","no ROI waiver at reset without a measured target");
 ok(evaluateResetHomeRam({...a,lastPurchase:{nodeStart:1,augStart:2,ts:99000}}).reason==="recent-expansion","one upgrade");
 ok(evaluateResetHomeRam({...a,cost:2e11,protectedCost:7e11}).reason==="cash-fraction-limit","cash cap");
 function mock({positions=[2,0],pid=1,throws=false,expired=false}={}){

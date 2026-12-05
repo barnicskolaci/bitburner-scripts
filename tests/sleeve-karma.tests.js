@@ -55,6 +55,7 @@ async function nextAction({
         bladeburnerCooldown = [];
         followPlayerSleeve = company ? 0 : null;
         bitNodeCrimeSuccess = nodeCrimeRate;
+        numSleeves = 1;
         const work = company ? {type: 'COMPANY', companyName: company} : {};
         pickSleeveTask(ns, player, work, {currentNode}, 0, sleeve, canTrain, 0, plan);
     `, context);

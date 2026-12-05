@@ -444,7 +444,10 @@ export async function launchStockHelper(ns, options, host, script, copied, logge
     const args = ["--origin", "home", "--promotion-v2", REFRESH_GENERATION, options.refreshGeneration || 0, "--interval", options["stock-promotion-interval"],
         ...(options["promote-stock"] ? ["--promote-stock", String(options["promote-stock"])] : []),
         ...(options["verbose-terminal"] ? ["--verbose-terminal"] : [])];
-    const ram = ns.getScriptRam(script, host), plan = promotionRamPlan(ns, host, ram, reserve);
+    const ram = ns.getScriptRam(script, host);
+    if (!(ram > 0))
+        return { reason: "invalid-script-ram", pid: 0, requiredRam: ram };
+    const plan = promotionRamPlan(ns, host, ram, reserve);
     if (!plan)
         return { reason: "insufficient-ram", pid: 0, requiredRam: ram, freeRam: Math.max(0, ns.getServerMaxRam(host) - ns.getServerUsedRam(host) - reserve) };
     const stopped = [];
