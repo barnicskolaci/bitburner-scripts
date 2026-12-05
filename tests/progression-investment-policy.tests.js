@@ -1,4 +1,4 @@
-import { infiltrationCombatFloor, chooseCombatInvestment, chooseHarvestCandidate, nearHarvestEta, balancedCombatTargets, backgroundCombatStopReason, boundedBackgroundCombatEnabled } from "../progression-investment-policy.js";
+import { infiltrationCombatFloor, chooseCombatInvestment, chooseHarvestCandidate, usefulHarvestNames, nearHarvestEta, balancedCombatTargets, backgroundCombatStopReason, boundedBackgroundCombatEnabled } from "../progression-investment-policy.js";
 const tests=[];
 const eq=(name,actual,expected)=>{if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error(name+": "+JSON.stringify(actual)+" != "+JSON.stringify(expected));tests.push(name);};
 eq("uneven stats qualify",infiltrationCombatFloor({strength:1,defense:1,dexterity:1,agility:1000,charisma:1000},3,1),0);
@@ -18,6 +18,9 @@ eq("repeat NF",chooseHarvestCandidate({offers,owned:["A","B","C","NeuroFlux Gove
 eq("reputation gate",chooseHarvestCandidate({offers:[row("A",1,99)],owned:[],cash:100}),null);
 eq("cash gate",chooseHarvestCandidate({offers:[row("A",10)],owned:[],cash:9}),null);
 eq("failed offer excluded",chooseHarvestCandidate({offers,owned:[],cash:10,blocked:["F|B"]}).name,"A");
+eq("useful filter skips off-goal",chooseHarvestCandidate({offers,owned:[],cash:10,useful:new Set(["A"])}).name,"A");
+eq("useful filter keeps NF",chooseHarvestCandidate({offers,owned:["A"],cash:10,useful:new Set(["A"])}).name,"NeuroFlux Governor");
+eq("useful includes prereqs",[...usefulHarvestNames(offers,n=>n==="C")].sort(),["A","C"]);
 eq("near ETA",nearHarvestEta({gap:100,repGain:50,elapsedMs:3000,remainingMs:30000}),6000);
 eq("no observed rate",nearHarvestEta({gap:100,repGain:0,elapsedMs:3000,remainingMs:30000}),null);
 eq("long grind",nearHarvestEta({gap:1000,repGain:50,elapsedMs:3000,remainingMs:120000}),null);

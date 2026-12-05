@@ -1,6 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
-import { usesDaedalusVictoryPriority } from './victory-policy.js';
-import { chooseHarvestCandidate, nearHarvestEta } from './progression-investment-policy.js';
+import { usesDaedalusVictoryPriority, bn3ProgressionGain } from './victory-policy.js';
+import { chooseHarvestCandidate, nearHarvestEta, usefulHarvestNames } from './progression-investment-policy.js';
 function isHarvestPhase(value) {
     return value === 'pre-pill' || value === 'pre-reset' || value === 'final';
 }
@@ -76,7 +76,21 @@ export async function main(ns) {
     const failures = [];
     let nearWaitMs = 0;
     let reason = "exhausted-ready-offers";
-    const prereqs = new Map(), blocked = new Set();
+    const prereqs = new Map(), blocked = new Set(), goalValue = new Map();
+    const isGoalAug = (name) => {
+        let value = goalValue.get(name);
+        if (value === undefined) {
+            try {
+                value = name === "Neuroreceptor Management Implant" ||
+                    bn3ProgressionGain(ns.singularity.getAugmentationStats(name)) > 1.0001;
+            }
+            catch {
+                value = false;
+            }
+            goalValue.set(name, value);
+        }
+        return value;
+    };
     const offers = () => {
         const rows = [];
         for (const faction of ns.getPlayer().factions) {
@@ -120,7 +134,10 @@ export async function main(ns) {
         while (Date.now() < deadline && bought.length < maxPurchases) {
             const owned = ns.singularity.getOwnedAugmentations(true), cash = ns.getPlayer().money;
             const rows = offers();
-            const candidate = chooseHarvestCandidate({ offers: rows, owned, cash, blocked: [...blocked] });
+            // Before the victory install, only buy what speeds up reaching w0r1d_d43m0n's hacking level: each extra aug
+            // multiplies every later price (NeuroFlux included) by 1.9, so off-goal augs (combat, Hacknet, SoA) cost real progress.
+            const useful = phase === "pre-reset" ? usefulHarvestNames(rows, isGoalAug) : null;
+            const candidate = chooseHarvestCandidate({ offers: rows, owned, cash, blocked: [...blocked], useful });
             if (candidate && Date.now() < deadline) {
                 let ok = false;
                 try {

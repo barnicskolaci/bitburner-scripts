@@ -28,10 +28,26 @@ export function chooseCombatInvestment({ skills, candidates, companyHold = false
         Math.max(1000, candidate.etaMs);
     return valid.sort((a, b) => score(b) - score(a) || a.etaMs - b.etaMs)[0] || null;
 }
-export function chooseHarvestCandidate({ offers, owned, cash, blocked = [], }) {
+/** Names worth buying toward the goal: those with value, plus (transitively) their missing prerequisites. */
+export function usefulHarvestNames(offers, isValuable) {
+    const prereqs = new Map();
+    for (const offer of offers)
+        prereqs.set(offer.name, offer.prereqs);
+    const useful = new Set(), queue = [...prereqs.keys()].filter(isValuable);
+    while (queue.length) {
+        const name = queue.pop();
+        if (useful.has(name))
+            continue;
+        useful.add(name);
+        queue.push(...(prereqs.get(name) ?? []));
+    }
+    return useful;
+}
+export function chooseHarvestCandidate({ offers, owned, cash, blocked = [], useful = null, }) {
     const have = new Set(owned);
     const failed = new Set(blocked);
     const eligible = offers.filter((offer) => !failed.has(`${offer.faction}|${offer.name}`) &&
+        (!useful || offer.name === "NeuroFlux Governor" || useful.has(offer.name)) &&
         (offer.name === "NeuroFlux Governor" || !have.has(offer.name)) &&
         offer.prereqs.every((prerequisite) => have.has(prerequisite)) &&
         Number.isFinite(offer.price) && offer.price >= 0 && offer.price <= cash && offer.rep >= offer.requiredRep);

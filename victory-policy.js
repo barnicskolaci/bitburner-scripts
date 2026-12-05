@@ -97,6 +97,7 @@ export function bn3GangBudget(sources, cash) {
     const spent = Math.max(0, -(Number(entries.find(([k]) => k === "gang_expenses")?.[1]) || 0));
     return Math.max(0, Math.min(cash * .01, income * .005 - spent));
 }
+export const worldDaemonRecoveryFactor = 0.9;
 export function worldDaemonResetValue({ target, hacking, xp, mult, xpRate, ageMs, levelGain = 1, expGain = 1 }) {
     const out = { allow: false, target, hacking, xp, mult, xpRate, levelGain, expGain };
     if (![target, hacking, xp, mult, xpRate, ageMs, levelGain, expGain].every(Number.isFinite) ||
@@ -107,7 +108,9 @@ export function worldDaemonResetValue({ target, hacking, xp, mult, xpRate, ageMs
         return { ...out, currentSeconds, reason: "observe-post-install-recovery" };
     if (!(levelGain > 1 || expGain > 1))
         return { ...out, currentSeconds, reason: "no-hacking-multiplier-gain" };
-    const resetSeconds = 1200 + bn3RequiredXp(target, mult * levelGain) / (xpRate * .5 * expGain);
+    // Post-install recovery was measured on 2026-12-05: 2,814 hacking within 8 min of the 15:00Z install, i.e. ~30k XP/s
+    // against a late-cycle 22k XP/s. The old 0.5 discount blocked every hacking-XP install while the direct ETA was years.
+    const resetSeconds = 1200 + bn3RequiredXp(target, mult * levelGain) / (xpRate * worldDaemonRecoveryFactor * expGain);
     // Do not restart a cycle that's already nearly finished. A useful multiplier
     // must beat the current route even with a substantial recovery discount.
     const allow = Number.isFinite(resetSeconds) && resetSeconds < currentSeconds * .8;

@@ -10,7 +10,7 @@ async function simulate({victory=true,failA=false,expired=false,phase="final",pi
         singularity:{
         checkFactionInvitations:()=>["G"],joinFaction:f=>(joined.push(f),true),
         getFactionRep:()=>100,getAugmentationsFromFaction:f=>f==="F"?["A","B","C","NeuroFlux Governor"]:["B"],
-        getAugmentationPrereq:n=>n==="C"?["A"]:[],getAugmentationRepReq:()=>100,
+        getAugmentationPrereq:n=>n==="C"?["A"]:[],getAugmentationStats:n=>({A:{hacking_exp:1.2},B:{hacking:1.05}})[n]??{strength:1.5},getAugmentationRepReq:()=>100,
         getAugmentationPrice:n=>prices[n]*2**(owned.length-initialOwned),getOwnedAugmentations:(queued)=>queued?[...owned]:[],
         getCurrentWork:()=>null,purchaseAugmentation:(f,n)=>{attempts.push(f+"|"+n);if(failA&&n==="A")return false;
             const cost=prices[n]*2**(owned.length-initialOwned);if(cost>cash)throw Error("overbudget");cash-=cost;owned.push(n);return true;}
@@ -29,7 +29,7 @@ export async function runTests() {
     if(e.owned[0]!=="The Red Pill"||!e.owned.includes("A")||e.result.phase!=="pre-pill")throw Error("pre-pill purchase gate");
     if(f.attempts.length||f.joined.length!==1)throw Error("missing pill gate");
     const g=await simulate({phase:"pre-reset",victory:false});
-    if(!g.owned.includes("A")||!g.result.completed||g.result.phase!=="pre-reset")throw Error("ordinary reset sweep");
+    if(!g.owned.includes("A")||g.owned.includes("C")||!g.result.completed||g.result.phase!=="pre-reset")throw Error("ordinary reset sweep");
     const h=await simulate({phase:"pre-reset",node:8});
     if(h.attempts.length||h.result.reason!=="specialized-route")throw Error("specialized reset gate");
     const i=await simulate({phase:"pre-reset",exclusions:{augs:["A","NeuroFlux Governor"],factions:["G"]}});

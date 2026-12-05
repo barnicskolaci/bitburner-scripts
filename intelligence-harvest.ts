@@ -1,7 +1,7 @@
 import type { NS } from '@ns';
 import { writeBenchmark } from './benchmark-policy.js';
-import { usesDaedalusVictoryPriority } from './victory-policy.js';
-import { chooseHarvestCandidate, nearHarvestEta } from './progression-investment-policy.js';
+import { usesDaedalusVictoryPriority, bn3ProgressionGain } from './victory-policy.js';
+import { chooseHarvestCandidate, nearHarvestEta, usefulHarvestNames } from './progression-investment-policy.js';
 
 type HarvestPhase = 'pre-pill' | 'pre-reset' | 'final';
 type HarvestFaction = Parameters<NS['singularity']['purchaseAugmentation']>[0];
@@ -72,7 +72,18 @@ export async function main(ns: NS): Promise<void> {
     const failures: string[] = [];
     let nearWaitMs = 0;
     let reason = "exhausted-ready-offers";
-    const prereqs = new Map<string, string[]>(), blocked = new Set<string>();
+    const prereqs = new Map<string, string[]>(), blocked = new Set<string>(), goalValue = new Map<string, boolean>();
+    const isGoalAug = (name: string): boolean => {
+        let value = goalValue.get(name);
+        if (value === undefined) {
+            try {
+                value = name === "Neuroreceptor Management Implant" ||
+                    bn3ProgressionGain(ns.singularity.getAugmentationStats(name) as unknown as Record<string, number>) > 1.0001;
+            } catch { value = false; }
+            goalValue.set(name, value);
+        }
+        return value;
+    };
     const offers = (): HarvestOffer[] => {
         const rows: HarvestOffer[] = [];
         for (const faction of ns.getPlayer().factions) {
@@ -105,7 +116,10 @@ export async function main(ns: NS): Promise<void> {
         while (Date.now() < deadline && bought.length < maxPurchases) {
             const owned = ns.singularity.getOwnedAugmentations(true), cash = ns.getPlayer().money;
             const rows = offers();
-            const candidate = chooseHarvestCandidate({ offers: rows, owned, cash, blocked: [...blocked] });
+            // Before the victory install, only buy what speeds up reaching w0r1d_d43m0n's hacking level: each extra aug
+            // multiplies every later price (NeuroFlux included) by 1.9, so off-goal augs (combat, Hacknet, SoA) cost real progress.
+            const useful = phase === "pre-reset" ? usefulHarvestNames(rows, isGoalAug) : null;
+            const candidate = chooseHarvestCandidate({ offers: rows, owned, cash, blocked: [...blocked], useful });
             if (candidate && Date.now() < deadline) {
                 let ok = false;
                 try { ok = ns.singularity.purchaseAugmentation(candidate.faction, candidate.name); } catch {}
