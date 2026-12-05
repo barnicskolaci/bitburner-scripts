@@ -1167,6 +1167,7 @@ export async function main(ns) {
                         '--priority-target',
                         priority ? priorityHomeRam : 0,
                         '--cash-fraction', cashFraction(),
+                        '--wealth-policy', true,
                         '--adaptive-upgrades', false,
                         // BN8 uses RAM to influence stock prices, not to earn direct hack income.
                         '--roi-gate', bitNodeN !== 8

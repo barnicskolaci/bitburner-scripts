@@ -156,6 +156,17 @@ export function cashFractionPurchase({ cost, cash, fraction = 0, reserve = 0, sl
         return { ...out, reason: "reserved-cash" };
     return { ...out, allow: true, reason: "cash-fraction-purchase", progressionReserve: sleeveGoal ? 0 : Math.max(0, reserve || 0) };
 }
+export function homeWealthPurchase({ cost, cash, stocks, reserve = 0, sleeveFundable = false }) {
+    const cap = Math.max(0, cash + Math.max(0, stocks)) * .1;
+    if (![cost, cash, stocks, reserve].every(Number.isFinite) || cost <= 0 || cost > cap)
+        return { allow: false, reason: "home-wealth-limit" };
+    if (sleeveFundable)
+        return { allow: false, reason: "sleeve-purchase-fundable" };
+    if (cash - Math.max(0, reserve) < cost)
+        return { allow: false, reason: cash + Math.max(0, stocks) - Math.max(0, reserve) >= cost
+                ? "home-wealth-liquidation-needed" : "reserved-cash", progressionReserve: Math.max(0, reserve) };
+    return { allow: true, reason: "home-wealth-purchase", progressionReserve: Math.max(0, reserve) };
+}
 export function incomePurchaseAllowed(cost, cap, cash, reserve = 0) {
     return [cost, cap, cash, reserve].every(Number.isFinite) && cost > 0 && cost < cap && cost <= cash - Math.max(0, reserve);
 }
@@ -362,6 +373,9 @@ export function checkInfrastructure(ns, inputs) {
         goal, reset, now });
     const install = readInstallState(ns, "/Temp/faction-manager-install-state.txt");
     const intent = readResetIntent(ns, "reset-intent.txt");
+    if (inputs.kind === "home" && inputs.homeWealth &&
+        inputs.cost > Math.max(0, inputs.cash + Math.max(0, inputs.homeWealth.stocks)) * .1)
+        return { allow: false, reason: "home-wealth-limit", progressionReserve: reserve };
     if (inputs.kind === "cloud" && ((install?.lastAugReset === reset.lastAugReset && num(install.installCountdown) > now) ||
         (intent?.nodeStart === reset.lastNodeReset && intent?.augStart === reset.lastAugReset)))
         return { allow: false, reason: "reset-imminent", progressionReserve: reserve };
@@ -374,6 +388,18 @@ export function checkInfrastructure(ns, inputs) {
             return decision;
     }
     const sleeveGoal = readSleeveFunding(ns);
+    if (inputs.kind === "home" && inputs.homeWealth &&
+        !(install?.lastAugReset === reset.lastAugReset && num(install.installCountdown) > now) &&
+        !(intent?.nodeStart === reset.lastNodeReset && intent?.augStart === reset.lastAugReset)) {
+        const sleeveFundable = !!sleeveGoal && Math.max(inputs.cash, Number(sleeveGoal.cash) || 0) +
+            Math.max(0, Number(sleeveGoal.stocks) || 0) >= sleeveGoal.target;
+        const decision = homeWealthPurchase({ cost: inputs.cost, cash: inputs.cash, stocks: inputs.homeWealth.stocks,
+            reserve, sleeveFundable });
+        if (decision.allow)
+            return decision;
+        if (sleeveFundable || decision.reason === "home-wealth-liquidation-needed")
+            return { ...decision, progressionReserve: reserve };
+    }
     if (["cloud", "home"].includes(inputs.kind) && Number.isFinite(inputs.addedRam) && inputs.addedRam > 0) {
         const cheap = cashFractionPurchase({ cost: inputs.cost, cash: inputs.cash, ...(inputs.cashFraction === undefined ? {} : { fraction: inputs.cashFraction }), reserve, sleeveGoal });
         if (cheap.allow)

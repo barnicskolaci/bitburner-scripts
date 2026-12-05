@@ -66,6 +66,7 @@ Project guidance for coding agents in `bitburner-scripts`.
 - While faction reputation is being ground, Hacknet hashes prioritize `Generate Coding Contract` before server money/security boosts.
 - `reserve.txt` is cash-only for concrete near-term actions, not long-term savings. If no concrete action is near-term, write `0`.
 - Affordability gates include liquidatable stock value unless there is a specific reason not to. Reserve only the cash gap not covered by stocks; liquidate or hand off when net worth can fund an action but cash cannot.
+- Daemon-managed home RAM upgrades may cost up to 10% of current cash plus liquidatable stocks per upgrade; protect concrete reserves and request stock liquidity when needed.
 - `faction-manager.js --purchase` respects `reserve.txt`; if liquidating stocks for a positive-cost aug order, write the planned reserve, pause/kill stockmaster as appropriate, and abort partial purchases if liquidation fails. Do not liquidate stocks for empty or zero-cost orders.
 - `faction-manager.js --manage-installs` status shows planned cost, cash, stocks, existing reserve, cash+stocks budget, cash still needed, and concise blocker. Label affordable install-time top-ups as top-ups, not blockers.
 - `daemon.js` omits `--reserve 0` for stockmaster in autopilot mode so stockmaster reads `reserve.txt`. If stockmaster sees impossible mixed long/short positions, close both and recover.

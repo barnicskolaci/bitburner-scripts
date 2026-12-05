@@ -1,6 +1,6 @@
 import { writeBenchmark } from '../benchmark-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
-import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, log, optionalNumberOption } from '../helpers.js'
+import { formatMoney, formatRam, getConfiguration, getNsDataThroughFile, getStocksValue, log, optionalNumberOption } from '../helpers.js'
 import type { InfrastructureDecision } from '../infrastructure-policy.js';
 import { checkInfrastructure, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore, readSleeveFunding } from '../infrastructure-policy.js';
 
@@ -13,6 +13,7 @@ interface RamManagerOptions {
     budget: number;
     reserve: number | null;
     'cash-fraction': number;
+    'wealth-policy': boolean;
 }
 
 type HomeRamRecord = object;
@@ -46,10 +47,28 @@ function queryBoolean(ns: NS, command: string): Promise<boolean> {
     return getNsDataThroughFile(ns, command, null, [], false, 5, 50, false, parseBooleanResult);
 }
 
+export async function liquidateForHomeRam(ns: NS): Promise<boolean> {
+    const pid=ns.run("stockmaster.js",1,"--liquidate","--keep-trader","--liquidation-pause-ms",60000);
+    if(!pid)return false;
+    const deadline=Date.now()+30000;
+    while(ns.isRunning(pid)&&Date.now()<deadline)await ns.sleep(100);
+    if(ns.isRunning(pid)){ns.kill(pid);return false;}
+    return true;
+}
+export async function requestHomeRamLiquidity(ns: NS, homeRam: number, cost: number, reserve: number): Promise<boolean> {
+    const trader=ns.ps("home").some(p=>p.filename.split('/').pop()==="stockmaster.js"&&!p.args.includes("--liquidate"));
+    if(!trader)return false;
+    const cycle=ns.getResetInfo();
+    await ns.write("/Temp/home-ram-priority.txt",JSON.stringify({homeRam,cost,reserve:Math.max(0,reserve),updated:Date.now(),
+        nodeStart:cycle.lastNodeReset,augStart:cycle.lastAugReset}),"w");
+    return true;
+}
+
 const argsSchema = [
     ['priority-target', 0],
     ['adaptive-upgrades', false],
     ['cash-fraction', 0], // Allow small automatic purchases without speculative ROI.
+    ['wealth-policy', false], // Allow home RAM purchases within ten percent of cash plus stocks.
     ['roi-gate', false], // Enabled by daemon for ordinary hacking nodes; manual and reset spending unchanged.
     ['budget', 0.2], // Spend up to this much of current cash on ram upgrades per tick (Default is high, because these are permanent for the rest of the BN)
     optionalNumberOption('reserve'), // Reserve this much cash before determining spending budgets (defaults to contents of reserve.txt if not specified)
@@ -141,14 +160,18 @@ export async function main(ns: NS): Promise<unknown> {
     }
     if(options['roi-gate']&&ns.getServerMaxRam("home")>=options['priority-target']&&
         await tryUpgradeHomeCore(ns,getNsDataThroughFile,{reserve,record,cashFraction:0}))return;
+    let stocks=0;
     // Quickly buy as many upgrades as we can within the budget
     do {
+        if(options['wealth-policy']) {
+            try { const value=await getStocksValue(ns); stocks=Number.isFinite(value)?Math.max(0,value):0; } catch { stocks=0; }
+        }
         const cost = await queryNumber(ns, `ns.singularity.getUpgradeHomeRamCost()`);
         let currentRam = await queryNumber(ns, `ns.getServerMaxRam(ns.args[0])`, ["home"]);
         if (cost >= Number.MAX_VALUE || currentRam == max_ram)
             return log(ns, `INFO: We're at max home RAM (${formatRam(currentRam)})`);
-        if(currentRam>=options['priority-target']&&!adaptivePriority)ns.rm('/Temp/home-ram-priority.txt');
-        if (currentRam < options['priority-target'] &&
+        if((options['wealth-policy']||currentRam>=options['priority-target'])&&!adaptivePriority)ns.rm('/Temp/home-ram-priority.txt');
+        if (!options['wealth-policy'] && currentRam < options['priority-target'] &&
             Number.isFinite(cost) && cost > 0) {
 
             // Publish the protected batch/victory reserve as well as the RAM quote.
@@ -170,11 +193,24 @@ export async function main(ns: NS): Promise<unknown> {
 
         const nextRam = currentRam * 2;
         let roi: InfrastructureDecision | null=null;
-        if (options['roi-gate']||cashFraction>0) {
+        if (options['roi-gate']||cashFraction>0||options['wealth-policy']) {
             if(currentRam>=8192)ns.rm("/Temp/home-ram-priority.txt");
-            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction,homeRamTarget:options['priority-target']});
+            roi = checkInfrastructure(ns, {kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction,homeRamTarget:options['priority-target'],...(options['wealth-policy']?{homeWealth:{stocks}}:{})});
+            if(roi.reason==="home-wealth-liquidation-needed"){
+                if(await requestHomeRamLiquidity(ns,currentRam,cost,roi.progressionReserve||0)){
+                    return log(ns,"INFO: Home RAM upgrade is within the wealth limit; requesting stock liquidity.");
+                }
+                if(!await claimInfrastructurePurchase(ns))return log(ns,"INFO: Another infrastructure purchase is in progress.");
+                try {
+                    const currentCost=await queryNumber(ns, 'ns.singularity.getUpgradeHomeRamCost()');
+                    if(currentCost!==cost||ns.getServerMaxRam("home")!==currentRam)return;
+                    if(!await liquidateForHomeRam(ns))return log(ns,"INFO: Home RAM purchase deferred; stock liquidation did not complete.");
+                    try { const value=await getStocksValue(ns); stocks=Number.isFinite(value)?Math.max(0,value):0; } catch { stocks=0; }
+                    roi=checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:currentRam,cashFraction,homeRamTarget:options['priority-target'],homeWealth:{stocks}});
+                } finally { releaseInfrastructurePurchase(ns); }
+            }
             record("infrastructure_roi_evaluation", {kind:"home",currentRam,nextRam,cost,...roi});
-            if (!roi.allow && (options['roi-gate']||roi.reason==='sleeve-purchase-fundable')) {
+            if (!roi.allow && (options['roi-gate']||options['wealth-policy']||roi.reason==='sleeve-purchase-fundable')) {
                 explain(roi,cost,currentRam);
                 return log(ns, `INFO: Home RAM ROI gate: ${roi.reason}`);
             }
@@ -190,29 +226,31 @@ export async function main(ns: NS): Promise<unknown> {
         // An approved ROI decision already enforces its own live budget and reserve.
         // Do not reapply a stale startup budget to a progression-ETA exception.
         const etaApproved=roi?.allow&&roi.reason==="red-pill-home-eta-improved";
-        if (spendable < cost && roi?.reason!=="cash-fraction-purchase"&&!etaApproved){
+        if (spendable < cost && !["cash-fraction-purchase","home-wealth-purchase"].includes(roi?.reason ?? "")&&!etaApproved){
             explain({...roi,allow:false,reason:"manager-budget-limit",spendable},cost,currentRam);
             return log(ns, `Money we're allowed to spend (${formatMoney(spendable)}) is less than the cost (${formatMoney(cost)}) to upgrade ${upgradeDesc}`);
         }
         let locked=false,success=false;
-        if(options['roi-gate']||roi?.reason==='cash-fraction-purchase'){
+        if(options['roi-gate']||["cash-fraction-purchase","home-wealth-purchase"].includes(roi?.reason ?? "")){
             locked=await claimInfrastructurePurchase(ns);
             if(!locked)return log(ns,"INFO: Another infrastructure purchase is in progress.");
         }
         try{
             if(locked){
-                roi=checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:ns.getServerMaxRam("home"),cashFraction,homeRamTarget:options['priority-target']});
+                roi=checkInfrastructure(ns,{kind:"home",cost,addedRam:currentRam,cash:ns.getServerMoneyAvailable("home"),reserve,homeRam:ns.getServerMaxRam("home"),cashFraction,homeRamTarget:options['priority-target'],...(options['wealth-policy']?{homeWealth:{stocks}}:{})});
                 if(!roi.allow||ns.getServerMaxRam("home")!==currentRam){explain({...roi,allow:false,reason:roi.allow?"capacity-changed":roi.reason},cost,currentRam);return;}
             }
             success=roi?.reason==="cash-fraction-purchase"?
                 await getNsDataThroughFile(ns,`(() => {
                     const cost=ns.singularity.getUpgradeHomeRamCost(),cash=ns.getServerMoneyAvailable("home");
-                    return cost>0&&cost<=ns.args[0]&&cost<cash*ns.args[1]&&cash-cost>=ns.args[2]&&ns.singularity.upgradeHomeRam();
-                })()`,"/Temp/home-ram-cash-purchase.txt",[cost,cashFraction,Math.max(0,roi.progressionReserve||0)],false,5,50,false,parseBooleanResult):
+                    return cost>0&&cost<=ns.args[0]&&cost<cash*ns.args[1]&&cash-cost>=ns.args[2]&&
+                        (!ns.args[3]||cost<=(cash+ns.args[4])*.1)&&ns.singularity.upgradeHomeRam();
+                })()`,"/Temp/home-ram-cash-purchase-v2.txt",[cost,cashFraction,Math.max(0,roi.progressionReserve||0),options['wealth-policy'],stocks],false,5,50,false,parseBooleanResult):
                 await getNsDataThroughFile(ns,`(() => {
                     const cost=ns.singularity.getUpgradeHomeRamCost(),cash=ns.getServerMoneyAvailable("home");
-                    return ns.getServerMaxRam("home")===ns.args[0]&&cost>0&&cost<=ns.args[1]&&cash-cost>=ns.args[2]&&ns.singularity.upgradeHomeRam();
-                })()`,"/Temp/home-ram-roi-purchase.txt",[currentRam,cost,Math.max(0,roi?.progressionReserve??reserve)],false,5,50,false,parseBooleanResult);
+                    return ns.getServerMaxRam("home")===ns.args[0]&&cost>0&&cost<=ns.args[1]&&cash-cost>=ns.args[2]&&
+                        (!ns.args[3]||cost<=(cash+ns.args[4])*.1)&&ns.singularity.upgradeHomeRam();
+                })()`,"/Temp/home-ram-roi-purchase-v2.txt",[currentRam,cost,Math.max(0,roi?.progressionReserve??reserve),options['wealth-policy'],stocks],false,5,50,false,parseBooleanResult);
             if(success&&locked)await markInfrastructurePurchase(ns,"home",cost,roi);
         }finally{if(locked)releaseInfrastructurePurchase(ns);}
         if(roi)explain({...roi,allow:success,reason:success?roi.reason:"purchase-failed"},cost,currentRam);
@@ -231,7 +269,7 @@ export async function main(ns: NS): Promise<unknown> {
             log(ns, `WARNING: Expected to upgrade ${upgradeDesc}, but new home ram is ${newMaxRam}`, true, 'warning');
         // Only loop again if we successfully upgraded home ram, to see if we can upgrade further
         spendable -= cost;
-        if (options['roi-gate'] && !(typeof roi?.reason === "string" && ["cash-fraction-purchase","home-bootstrap"].includes(roi.reason))) return; // Observe one expansion at a time at every RAM tier.
+        if (options['roi-gate'] && !(typeof roi?.reason === "string" && ["cash-fraction-purchase","home-wealth-purchase","home-bootstrap"].includes(roi.reason))) return; // Observe one expansion at a time at every RAM tier.
         await ns.sleep(100); // On the off-chance we have an infinite loop bug, this makes us killable.
-    } while (spendable > 0 || cashFraction>0)
+    } while (spendable > 0 || cashFraction>0 || options['wealth-policy'])
 }
