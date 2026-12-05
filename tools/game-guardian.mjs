@@ -94,7 +94,7 @@ export function startGuardian({ out, port = 9222, interval = 60, remoteApi = fal
   const stateFile = path.join(out, "game-state.json"), historyFile = path.join(out, "game-state.jsonl");
   const consoleFile = path.join(out, "game-console.log"), pauseFile = path.join(out, "guardian-pause.txt");
   let socket = null, nextId = 1, emptyChecks = 0, lastAutopilotArgs = [], historyLines = 0;
-  let lastRecovery = 0, lastRecoveryWasUpdate = false;
+  let lastRecovery = 0, lastRecoveryWasUpdate = false, lastUpdaterNudge = 0;
   let offlineChecks = 0, lastReconnect = 0;
   const pending = new Map();
   const now = () => new Date().toISOString();
@@ -190,6 +190,27 @@ export function startGuardian({ out, port = 9222, interval = 60, remoteApi = fal
         await record({ incident: "remote-api-reconnect", status });
         appendConsole(`REMOTE API: offline for ${offlineChecks} checks; asked the game to reconnect (${status})`);
       } catch (e) { await record({ incident: "remote-api-reconnect-failed", error: String(e.message ?? e) }); }
+    }
+    // Updater starved: autopilot relaunches auto-update.js after every install, and an updater older than 471d244
+    // restarts its 20-min timer each time, so in BN8 frequent-install mode (installs every 2-10 min) no GitHub check
+    // ran from 15:41 to 17:15 on 2026-12-05 and 3 commits sat undeployed. auto-update-log.txt (copied here by the
+    // collector) shows it: only "started:" lines for a long time. Then run `auto-update.js --now` once, at most every
+    // 45 min, and only while autopilot is up (the crash-loop path above handles the rest). --now on an up-to-date
+    // branch is one GitHub request; on a new commit the updater pulls and restarts autopilot itself.
+    if (autopilot && Date.now() - lastUpdaterNudge > 45 * 60000) {
+      const lines = (await fs.readFile(path.join(out, "auto-update-log.txt"), "utf8").catch(() => "")).trim().split("\n");
+      const lastReal = lines.filter(l => l && !/ started: /.test(l)).pop();
+      const lastRealMs = lastReal ? Date.parse(lastReal.slice(0, 24)) : 0;
+      const startsSince = lines.filter(l => / started: /.test(l) && Date.parse(l.slice(0, 24)) > lastRealMs).length;
+      if (lines.length > 1 && Date.now() - lastRealMs > 45 * 60000 && startsSince >= 3) {
+        lastUpdaterNudge = Date.now();
+        const command = "run auto-update.js --now";
+        try {
+          await evaluate(runExpression(command));
+          await record({ incident: "updater-nudge", command, startsSince, lastReal: lastReal ?? null, page: snap.page });
+          appendConsole(`UPDATER NUDGE: no update check logged for ${Math.round((Date.now() - lastRealMs) / 60000)} min (${startsSince} restarts); ran "${command}"`);
+        } catch (e) { await record({ incident: "updater-nudge-failed", command, error: String(e.message ?? e) }); }
+      }
     }
     if (emptyChecks >= 2) {
       const paused = await fs.stat(pauseFile).then(() => true, () => false);
