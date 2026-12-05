@@ -10,6 +10,7 @@
 const configFile = "auto-update.txt";
 const shaFile = "auto-update-sha.txt";
 const logFile = "auto-update-log.txt";
+const lastCheckFile = "auto-update-last-check.txt"; // ms timestamp of the last GitHub check, survives restarts
 const argsSchema = [
     ["github", "barnicskolaci"],
     ["repository", "bitburner-scripts"],
@@ -46,7 +47,11 @@ export async function main(ns) {
     for (const p of ns.ps("home")) if (p.filename === ns.getScriptName() && p.pid !== ns.pid) ns.kill(p.pid);
     log(ns, `started: ${cfg.github}/${cfg.repository}@${cfg.branch}, every ${cfg.interval} min`);
 
-    let wait = flags.now ? 0 : cfg.interval * 60000;
+    // Autopilot relaunches this script after every aug install / script restart (every few minutes in BN8
+    // frequent-install mode). A fresh 20-min timer on each start meant no check ever ran, so count the
+    // interval from the last real check instead.
+    const lastCheck = Number(ns.read(lastCheckFile)) || 0;
+    let wait = flags.now ? 0 : Math.max(0, Math.min(cfg.interval * 60000, lastCheck + cfg.interval * 60000 - Date.now()));
     let pending = null; // head already fetched while a busy script blocked the deploy: recheck locally, not via GitHub
     while (true) {
         await ns.sleep(wait);
@@ -54,6 +59,7 @@ export async function main(ns) {
         let sha = pending;
         pending = null;
         if (!sha) {
+            ns.write(lastCheckFile, String(Date.now()), "w");
             try { sha = await headSha(cfg); }
             catch (e) { log(ns, `WARN: could not read branch head: ${e}`); continue; }
         }
