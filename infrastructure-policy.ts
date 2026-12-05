@@ -688,7 +688,7 @@ export function homeWeakThreads(threads: number,cores: number): number {
     if(!Number.isSafeInteger(threads)||threads<1||!Number.isFinite(cores)||cores<1)return threads;
     return Math.max(1,Math.ceil(threads/(1+(cores-1)/16)));
 }
-const corePurchaseFile="/Temp/home-core-last-purchase.txt";
+export const corePurchaseFile="/Temp/home-core-last-purchase.txt";
 export function evaluateHomeCore({cash,reserve=0,protectedCost=0,cost,cores,snapshot:s,reset,now,lastCore,sleeveGoal=null,cashFraction=0}: {
     cash: number; reserve?: number; protectedCost?: number; cost: number; cores: number;
     snapshot: InfrastructureSnapshot | null; reset: ResetInfo; now: number; lastCore: HomeCorePurchase | null;

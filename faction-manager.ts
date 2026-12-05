@@ -3067,7 +3067,7 @@ async function purchaseDesiredAugs(ns: NS, ignoreFactionProgressBlocker = false)
                 await tryUpgradeHomeCore(ns,getNsDataThroughFile,{protectedCost,resetMode:true,record:(event,fields)=>benchmarkPurchase(ns,event,{phase:"before-core-batch",...fields})});
                 playerData=await getPlayerInfo(ns);
                 const decision=checkResetHomeRam(ns,{cash:getPlayerData().money,protectedCost,cost,homeRam});
-                benchmarkPurchase(ns,"reset_home_ram_evaluation",{cash,protectedCost,cost,homeRam,...decision});
+                benchmarkPurchase(ns,"reset_home_ram_evaluation",{cash:getPlayerData().money,cashBeforeCore:cash,protectedCost,cost,homeRam,...decision});
                 if(decision.allow&&await claimInfrastructurePurchase(ns)){
                     try{
                         const liveCash=(await getPlayerInfo(ns)).money;

@@ -484,7 +484,7 @@ export function homeWeakThreads(threads, cores) {
         return threads;
     return Math.max(1, Math.ceil(threads / (1 + (cores - 1) / 16)));
 }
-const corePurchaseFile = "/Temp/home-core-last-purchase.txt";
+export const corePurchaseFile = "/Temp/home-core-last-purchase.txt";
 export function evaluateHomeCore({ cash, reserve = 0, protectedCost = 0, cost, cores, snapshot: s, reset, now, lastCore, sleeveGoal = null, cashFraction = 0 }) {
     const out = { allow: false, reason: null, cores, cost, homeWeakenRam: s?.homeWeakenRam ?? null, homeGrowRam: s?.homeGrowRam ?? null,
         estimatedRamSaved: null, estimatedExtraIncome: null, paybackMs: null };
