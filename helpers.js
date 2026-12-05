@@ -1027,6 +1027,10 @@ export function getConfiguration(ns, argsSchema) {
             throw new Error("The argument parser did not return an options object.");
         const finalOptions = {};
         for (const [key, value] of Object.entries(parsedOptions)) {
+            if (key === "_" && Array.isArray(value) && value.every(isScriptArgument)) {
+                finalOptions[key] = value;
+                continue;
+            }
             if (!isConfigurationValue(value))
                 throw new Error(`The argument parser returned an unsupported value for "${key}".`);
             finalOptions[key] = value;

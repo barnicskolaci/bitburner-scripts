@@ -1079,8 +1079,12 @@ export function getConfiguration<const TSchema extends readonly ConfigurationEnt
         // As a result, we may wish to stop using ns.flags below and implement our own arg parsing, as painful as that may be.
         const parsedOptions: unknown = Reflect.apply(ns.flags, ns, [overriddenSchema]);
         if (!isRecord(parsedOptions)) throw new Error("The argument parser did not return an options object.");
-        const finalOptions: Record<string, ConfigurationValue> = {};
+        const finalOptions: Record<string, ConfigurationValue | readonly ScriptArgument[]> = {};
         for (const [key, value] of Object.entries(parsedOptions)) {
+            if (key === "_" && Array.isArray(value) && value.every(isScriptArgument)) {
+                finalOptions[key] = value;
+                continue;
+            }
             if (!isConfigurationValue(value)) throw new Error(`The argument parser returned an unsupported value for "${key}".`);
             finalOptions[key] = value;
         }

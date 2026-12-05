@@ -36,6 +36,11 @@ assert.deepEqual(
   { 'initial-max-targets': 3 },
   'an optional numeric flag accepts an explicit number',
 );
+assert.deepEqual(
+  getConfiguration(configurationNs({ enabled: true, _: [42, false, 'extra'] }), [['enabled', true]]),
+  { enabled: true, _: [42, false, 'extra'] },
+  'positional arguments preserve numbers, booleans, and strings',
+);
 
 const value = { positiveInfinity: Infinity, negativeInfinity: -Infinity, notANumber: NaN, big: 12n, map: new Map([['a', 1]]), set: new Set(['x']) };
 const roundTrip = JSON.parse(JSON.stringify(value, jsonReplacer), jsonReviver);
