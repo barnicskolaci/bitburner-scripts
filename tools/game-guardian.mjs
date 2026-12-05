@@ -81,7 +81,7 @@ const reconnectExpression = String.raw`(() => {
   return String(r.status());
 })()`;
 
-const controllerPattern = /(?:^|\/)(?:autopilot|casino(?:-roulette|-blackjack)?|ascend|infiltration-runner|money-infiltration|git-pull|auto-update)\.js$/;
+const controllerPattern = /(?:^|\/)(?:autopilot|casino(?:-roulette|-blackjack)?|ascend|infiltration-runner|money-infiltration|git-pull)\.js$/;
 
 const runExpression = command => String.raw`(() => {
   const t = globalThis.__bbGuardian?.terminal;
