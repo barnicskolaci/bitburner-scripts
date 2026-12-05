@@ -2,7 +2,6 @@
 // No augmentation install, stock liquidation or deletion of local runtime state.
 const savedArgsFile="refresh-autopilot-args.txt";
 const pullStatus="/Temp/refresh-pull-status.txt";
-const pullUrl="https://raw.githubusercontent.com/barnicskolaci/bitburner-scripts/main/git-pull.js";
 const basename=f=>String(f).split("/").pop();
 const normalize=p=>p.startsWith("/")?p.slice(1):p;
 const readJson=(ns,f)=>{try{return JSON.parse(ns.read(f)||"null");}catch{return null;}};
@@ -39,6 +38,12 @@ function remoteAccess(ns,host,net){
 
 export async function main(ns){
     if(ns.getHostname()!=="home"){ns.tprint("ERROR: Run refresh.js on home.");return;}
+    const branchFlag=ns.args[0]==="--branch";
+    const branch=branchFlag?ns.args[1]:"main";
+    if(typeof branch!=="string"||!branch.trim()){
+        ns.tprint("ERROR: Supply a branch name after --branch.");return;
+    }
+    const explicitArgs=branchFlag?ns.args.slice(2):ns.args;
     if(ns.ps("home").some(p=>p.pid!==ns.pid&&["refresh.js","restart.js"].includes(basename(p.filename)))){
         ns.tprint("ERROR: Refresh already running.");return;
     }
@@ -47,7 +52,7 @@ export async function main(ns){
     }
     const processes=ns.ps("home");
     const active=processes.find(p=>basename(p.filename)==="autopilot.js");
-    const args=refreshArgs(ns.args,active?.args,readJson(ns,savedArgsFile));
+    const args=refreshArgs(explicitArgs,active?.args,readJson(ns,savedArgsFile));
     await ns.write(savedArgsFile,JSON.stringify(args),"w");
     ns.tprint("INFO: Refresh 1/3: stopping automation.");
     const controllers=new Set(["autopilot.js","daemon.js","work-for-factions.js","faction-manager.js","casino.js","casino-roulette.js"]);
@@ -78,11 +83,12 @@ export async function main(ns){
     const solver=ns.fileExists("infiltrate.js","home")?ns.run("infiltrate.js",1,"--stop","--quiet","--internal-stop"):0;
     if(solver)while(ns.isRunning(solver))await ns.sleep(50);
     ns.tprint("INFO: Refresh 2/3: updating from GitHub.");
+    const pullUrl="https://raw.githubusercontent.com/barnicskolaci/bitburner-scripts/"+encodeURIComponent(branch)+"/git-pull.js";
     if(!await ns.wget(pullUrl+"?ts="+Date.now(),"git-pull.js")){
         ns.tprint("ERROR: Could not refresh git-pull.js. Automation remains stopped; retry refresh.");return;
     }
     ns.rm(pullStatus);
-    const pid=ns.run("git-pull.js",1,"--strict-listing","--skip-cleanup","--preserve-config","--status-file",pullStatus);
+    const pid=ns.run("git-pull.js",1,"--branch",branch,"--strict-listing","--skip-cleanup","--preserve-config","--status-file",pullStatus);
     if(!pid){ns.tprint("ERROR: Could not launch updater. Automation remains stopped.");return;}
     while(ns.isRunning(pid))await ns.sleep(100);
     const result=readJson(ns,pullStatus);
