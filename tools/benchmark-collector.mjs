@@ -19,7 +19,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import path from "node:path";
 
-const opts = { host: "127.0.0.1", port: 12525, out: process.cwd(), poll: 120, server: "home", devtools: 9222 };
+const opts = { host: "127.0.0.1", port: 12525, out: process.cwd(), poll: 120, server: "home", devtools: 9222, "push-json": "" };
 for (let i = 2; i < process.argv.length; i += 2) {
   const key = process.argv[i].replace(/^--/, "");
   if (!(key in opts)) throw new Error(`Unknown option --${key}`);
@@ -153,7 +153,23 @@ function serve(socket) {
   };
   status.connected = true; status.connectedAt = new Date().toISOString(); saveStatus();
   console.log(`${status.connectedAt} game connected`);
-  poll();
+  pushPackage(rpc).finally(poll);
+}
+
+// --push-json <file>: once per file, write a [{filename, file: JSON string}] package (e.g. SphyxOS.txt) to the game's
+// home over the Remote API. A "<file>.pushed" marker next to it prevents re-pushing after a reconnect or restart.
+async function pushPackage(rpc) {
+  const file = opts["push-json"];
+  if (!file || await fs.stat(file + ".pushed").then(() => true, () => false)) return;
+  let ok = 0, failed = [];
+  try {
+    for (const item of JSON.parse(await fs.readFile(file, "utf8"))) {
+      try { await rpc("pushFile", { server: opts.server, filename: item.filename, content: JSON.parse(item.file) }); ok++; }
+      catch (e) { failed.push(`${item.filename}: ${e?.message ?? e}`); }
+    }
+    await fs.writeFile(file + ".pushed", JSON.stringify({ at: new Date().toISOString(), ok, failed }, null, 1));
+    console.log(`${new Date().toISOString()} pushed ${ok} file(s) from ${file}; ${failed.length} failed`);
+  } catch (e) { console.error(`push-json failed: ${e?.message ?? e}`); }
 }
 
 let active = null;
