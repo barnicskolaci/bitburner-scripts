@@ -1202,14 +1202,18 @@ function getConcreteFactionRepTargetBlockerForTarget(ns: NS, target: FactionRepT
         .filter(aug => aug.name != strNF && !aug.owned && isPurchaseTargetAug(aug))
         .filter(aug => aug.prereqs.every(prereq => ownedOrPlanned.has(prereq)))
         .filter(aug => aug.reputation <= targetRep && !plannedNonNf.has(aug.name))
-        .map(aug => {
-            const sortedWithCandidate = normalizePurchaseOrderPrereqs(ns, [...purchaseableAugs, aug],
+        // Nearest rep first. Each accepted aug raises the stacked price of the rest (1.9x per queued aug), so
+        // only wait for the set that fits the budget *together*; the rest belongs to the next short cycle.
+        // (Checking each aug alone kept BN8 grinding BitRunners to 1m rep for a ~$62b batch against a $9.5b budget.)
+        .sort((a, b) => (a.reputation - b.reputation) || (b.price - a.price) || a.name.localeCompare(b.name))
+        .reduce((chosen: { aug: AugmentationData; budgetGap: number }[], aug) => {
+            const sortedWithCandidate = normalizePurchaseOrderPrereqs(ns, [...purchaseableAugs, ...chosen.map(c => c.aug), aug],
                 'faction-progress blocker candidate');
             const [, candidateRepCost, candidateAugCost] = computeCosts(sortedWithCandidate);
-            return { aug, totalCost: candidateRepCost + candidateAugCost };
-        })
-        .map(candidate => ({ ...candidate, budgetGap: Math.max(0, candidate.totalCost - budget) }))
-        .filter(candidate => candidate.totalCost <= budget || (allowNearBudget && candidate.budgetGap <= nearBudgetGap))
+            const budgetGap = Math.max(0, candidateRepCost + candidateAugCost - budget);
+            if (budgetGap == 0 || (allowNearBudget && chosen.length == 0 && budgetGap <= nearBudgetGap)) chosen.push({ aug, budgetGap });
+            return chosen;
+        }, [])
         .sort((a, b) => (b.aug.reputation - a.aug.reputation) || (b.aug.price - a.aug.price) || a.aug.name.localeCompare(b.aug.name));
     const missingTargets = missingCandidates.map(candidate => candidate.aug);
     if (missingTargets.length == 0) return null;
