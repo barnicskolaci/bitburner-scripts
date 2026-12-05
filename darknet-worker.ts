@@ -51,6 +51,14 @@ const RESOURCE_VERSION = "--resource-v1";
 const REFRESH_GENERATION = "--refresh-generation";
 const generationOf = (p: Pick<ProcessInfo, 'args'>): number => {const i=p.args.indexOf(REFRESH_GENERATION);return i<0?0:Number(p.args[i+1])||0;};
 const KARMA_VERSION = "--karma-v1";
+// darkweb has 16 GB and this worker must fit it: the reset-info call (1 GB) pushed it to 16.5 GB and every launch
+// failed from 2026-12-01 to 12-05. The root launcher passes "--reset-start nodeStart:augStart" instead.
+const RESET_START = "--reset-start";
+let resetStart: { lastNodeReset: number; lastAugReset: number } | null = null;
+function parseResetStart(value: unknown): { lastNodeReset: number; lastAugReset: number } | null {
+    const parts = String(value ?? "").split(":").map(Number), node = parts[0] ?? NaN, aug = parts[1] ?? NaN;
+    return Number.isFinite(node) && Number.isFinite(aug) && node > 0 && aug > 0 ? { lastNodeReset: node, lastAugReset: aug } : null;
+}
 const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
 interface KarmaSample { host: string; pid: number; nodeStart: number; augStart: number; startedAt: number; opened: number; natural: number; phishing: number; naturalKarma: number; phishingKarma: number; unreportedKarmaCaches: number; }
 type PromotionWorker = ProcessInfo & { ram: number; phish: boolean };
@@ -130,7 +138,8 @@ export async function main(ns: NS): Promise<void> {
     const maxAttempts = Math.max(1, Number(options["max-attempts-per-host"]) || 160);
     // One cumulative counter per worker lifetime; the home collector differences snapshots.
     try {
-        const reset = ns.getResetInfo();
+        resetStart = parseResetStart(options["reset-start"]);
+        const reset = resetStart ?? { lastNodeReset: 0, lastAugReset: 0 };
         karmaSample = {host:ns.getHostname(),pid:ns.pid,nodeStart:reset.lastNodeReset,
             augStart:reset.lastAugReset,startedAt:Date.now(),opened:0,natural:0,phishing:0,
             naturalKarma:0,phishingKarma:0,unreportedKarmaCaches:0};
@@ -199,7 +208,7 @@ async function relayStockPromotion(ns: NS,generation=0): Promise<void> {
         const requestFile="/Temp/darknet-promotion-relay.txt";
         const statusFile="/Temp/darknet-stock-status.txt";
         const request=JSON.parse(ns.read(requestFile)||"null");
-        const reset=ns.getResetInfo();
+        const reset=resetStart??{lastNodeReset:request?.nodeStart,lastAugReset:request?.augStart};
         if(!request||request.augStart!==reset.lastAugReset||request.nodeStart!==reset.lastNodeReset||
             now<request.ts||now-request.ts>90000||!request.enabled||Number(request.generation||0)!==generation)return;
         let current=null;
@@ -255,12 +264,13 @@ function parseOptions(args: readonly NS['args'][number][]): WorkerOptions {
         "resource-v1": false,
         "promotion-relay-v1": false,
         "refresh-generation": 0,
+        "reset-start": "",
         "karma-v1": false,
         "verbose-terminal": false,
         "self-test": false,
         help: false,
     };
-    const valueOptions = new Set(["origin", "interval", "max-attempts-per-host", "refresh-generation"]);
+    const valueOptions = new Set(["origin", "interval", "max-attempts-per-host", "refresh-generation", "reset-start"]);
     for (let i = 0; i < args.length; i++) {
         const rawArg = args[i];
         if (typeof rawArg !== "string" || !rawArg.startsWith("--")) continue;
@@ -750,6 +760,7 @@ async function spreadToNeighbor(ns: NS, script: string, target: string, password
         if (ns.fileExists(STATE_FILE, ns.getHostname())) await ns.scp(STATE_FILE, target, ns.getHostname());
         if (ns.fileExists(TOPOLOGY_FILE, ns.getHostname())) await ns.scp(TOPOLOGY_FILE, target, ns.getHostname());
         const args = ["--origin", ns.getHostname(), "--interval", interval, "--dedicated-phishing", KARMA_VERSION,REFRESH_GENERATION,generation];
+        if (resetStart) args.push(RESET_START, `${resetStart.lastNodeReset}:${resetStart.lastAugReset}`);
         if(managedResources)args.push(RESOURCE_VERSION);
         if (verboseTerminal) args.push("--verbose-terminal");
         for(const process of reclaim)ns.kill(process.pid);

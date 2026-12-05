@@ -278,6 +278,7 @@ export async function main(ns) {
                 "--dedicated-phishing",
                 "--karma-v1",
                 "--promotion-relay-v1", REFRESH_GENERATION, generation,
+                "--reset-start", `${ns.getResetInfo().lastNodeReset}:${ns.getResetInfo().lastAugReset}`,
             ];
             if (!options["legacy-resource-allocation"])
                 workerArgs.push("--resource-v1");
