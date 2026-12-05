@@ -60,6 +60,7 @@ lowRam.getServerMoneyAvailable = () => 1000;
 lowRam.getMoneySources = () => ({ sinceInstall: { casino: 0 } });
 lowRam.run = (...args) => { handoff = args; return 47; };
 await main(lowRam);
+assert.ok(!lowRam.calls.logs.some(line => line.includes('previously enabled the flag')), 'disabled flags must not be reported as enabled');
 assert.deepEqual(handoff, [
     'spawn-handoff.js',
     { threads: 1, ramOverride: 3.6, temporary: true },
