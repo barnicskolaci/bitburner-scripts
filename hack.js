@@ -1,5 +1,6 @@
 import { allowSpareXp, recoverSpareCeiling } from './infiltration-reward-policy.js';
 import { writeBenchmark, benchmarkClock } from './benchmark-policy.js';
+import { readPolicyOverrides } from './policy-overrides.js';
 import { formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort, hashCode, disableLogs, log, getFilePath, getConfiguration, getNsDataThroughFile_Custom, runCommand_Custom, waitForProcessToComplete_Custom, tryGetBitNodeMultipliers_Custom, getActiveSourceFiles_Custom, getFnRunViaNsExec, tail, autoRetry, getErrorInfo } from './helpers.js';
 import { infrastructureSnapshotFile, observeInfrastructure, measureInfrastructureUsage, homeWeakThreads, homeShareLeaseFile, pendingHomeShareRam, classifyInfrastructureWorker, hybridCashGoalFile, hybridMoneyFraction, hybridRamBudget, hybridXpAllowance, readSleeveFunding, tuneHybridDensity, rollingBatchPlan, hybridReclaimPlan, fitHybridBatches, hybridXpLaunchDue } from './infrastructure-policy.js';
 import { stockPositionFile, darknetStockStatusFile, darknetStockLauncherFile, freshPromotionStatus, parseStockPositions, stockDirection, stockTargetBoost } from './stock-influence-policy.js';
@@ -737,7 +738,7 @@ export async function main(ns) {
                     }
                     catch { }
                 }
-                stockPositions = options['disable-stock-influence'] || xpOnly || Date.now() < Number(ns.read("/Temp/stockmaster-liquidation-pause.txt") || 0) ?
+                stockPositions = options['disable-stock-influence'] || readPolicyOverrides(ns).disableStockInfluence || xpOnly || Date.now() < Number(ns.read("/Temp/stockmaster-liquidation-pause.txt") || 0) ?
                     [] : parseStockPositions(ns.read(stockPositionFile));
                 stockBoosts = new Map();
                 stockDirections = new Map();

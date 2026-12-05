@@ -1,6 +1,7 @@
 import type { NS } from '@ns';
 import { allowSpareXp, recoverSpareCeiling } from './infiltration-reward-policy.js';
 import { writeBenchmark, benchmarkClock } from './benchmark-policy.js';
+import { readPolicyOverrides } from './policy-overrides.js';
 import {
     formatMoney, formatRam, formatDuration, formatDateTime, formatNumber, formatNumberShort,
     hashCode, disableLogs, log, getFilePath, getConfiguration,
@@ -803,7 +804,7 @@ export async function main(ns: NS): Promise<void> {
                             homeSharePendingRam+=lease.pendingRam;
                     }catch{}
                 }
-                stockPositions=options['disable-stock-influence']||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
+                stockPositions=options['disable-stock-influence']||readPolicyOverrides(ns).disableStockInfluence||xpOnly||Date.now()<Number(ns.read("/Temp/stockmaster-liquidation-pause.txt")||0)?
                     []:parseStockPositions(ns.read(stockPositionFile));
                 stockBoosts=new Map();stockDirections=new Map();
                 for(const p of stockPositions){

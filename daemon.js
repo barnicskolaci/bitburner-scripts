@@ -1,4 +1,5 @@
 import { writeBenchmark } from './benchmark-policy.js';
+import { readPolicyOverrides, isScriptDisabledByOverrides } from './policy-overrides.js';
 import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, remainingIncomeBudget, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan, readSleeveFunding } from './infrastructure-policy.js';
 import { automatedProfitReportFile } from './profit-analysis-policy.js';
 import { progressionHomeRamFloor, hackRunnerHomeRamFloor, workForFactionsHomeSlot } from './victory-policy.js';
@@ -1320,7 +1321,8 @@ export async function main(ns) {
     // Helper that gets the either invokes a function that returns a value, or returns the value as-is if it is not a function.
     const funcResultOrValue = async (fnOrVal) => typeof fnOrVal === 'function' ? await fnOrVal() : fnOrVal;
     const scriptBaseName = (script) => String(script || "").split('/').pop() ?? '';
-    const isScriptDisabled = (script) => options['disable-script'].some((disabled) => disabled == script || scriptBaseName(disabled) == scriptBaseName(script));
+    const isScriptDisabled = (script) => options['disable-script'].some((disabled) => disabled == script || scriptBaseName(disabled) == scriptBaseName(script)) ||
+        isScriptDisabledByOverrides(readPolicyOverrides(ns), script); // dashboard.js module toggles
     const argsEqual = (a = [], b = []) => a.length == b.length && a.every((value, index) => String(value) == String(b[index]));
     const hasHomeRamAfterLaunch = (tool) => tool.ignoreReservedRam ||
         homeServer.totalRam(true) < 32 ||
