@@ -11,6 +11,7 @@ import {
 import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain } from './victory-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { reputationForFavor } from './favor-policy.js';
+import { bestFactionWorkRate, focusPenaltyFor } from './faction-work-rate-policy.js';
 import { isNeuroFluxLeftoverPolicy } from './neuroflux-policy.js';
 import { companyPromotionCandidates, estimateCompanyUnlock, companyFavorAfterReset, rankCompanyUnlocks, selectCompanyJob } from './company-policy.js';
 import { dismissIdleNotification } from './ui-idle.js';
@@ -3105,6 +3106,7 @@ export async function workForSingleFaction(ns: NS, factionName: string, forceThr
                 faction: factionName, rep: currentReputation, target: factionRepRequired, targetAugmentation,
                 favor: startingFavor, favorThreshold, favorRepRequired, highestRepAug,
                 directRate: direct?.bestRepRate, directWork: direct?.bestWork,
+                directRateSource: direct?.rateSource,
                 infiltrationRate: infilRate, infiltrationLocation: candidate?.location?.name,
                 expectedRep: candidate?.reward?.tradeRep,
                 estimatedRunMs: candidate ? estimateInfiltrationRunTimeMs(candidate) : null,
@@ -4154,10 +4156,26 @@ async function measureCompanyRepGainRate(ns: NS, companyName: string): Promise<n
  * @param {NS} ns
  * @param {string} factionName The name of the faction to work for
  * @returns {Promise<FactionWorkType>} The faction work type measured to give the best reputation gain rate */
-type DetectedFactionWork = { bestWork: FactionWorkType; bestRepRate: number };
+type DetectedFactionWork = { bestWork: FactionWorkType; bestRepRate: number; rateSource: "formula" | "probe" };
+/** factionGains(...).reputation per cycle for each work type the faction offers, or null without Formulas.exe. */
+async function formulaFactionWorkRep(ns: NS, factionName: string): Promise<Record<string, unknown> | null> {
+    try {
+        const result = await getNsDataThroughFile(ns,
+            `(()=>{if(!ns.fileExists("Formulas.exe","home"))return null;const p=ns.getPlayer(),f=ns.singularity.getFactionFavor(ns.args[0]);` +
+            `return Object.fromEntries(ns.singularity.getFactionWorkTypes(ns.args[0]).map(t=>[t,ns.formulas.work.factionGains(p,t,f).reputation]));})()`,
+            "/Temp/faction-work-formula.txt", [factionName]);
+        return result && typeof result === "object" ? result as Record<string, unknown> : null;
+    } catch { return null; }
+}
 async function detectBestFactionWork(ns: NS, factionName: string, includeRate: true): Promise<DetectedFactionWork>;
 async function detectBestFactionWork(ns: NS, factionName: string, includeRate?: false): Promise<FactionWorkType>;
 async function detectBestFactionWork(ns: NS, factionName: string, includeRate = false): Promise<FactionWorkType | DetectedFactionWork> {
+    // Exact rate from the game's formula: no switching between work types, no 3 s samples skewed by lag bursts.
+    const formula = bestFactionWorkRate(await formulaFactionWorkRep(ns, factionName), focusPenaltyFor(hasFocusPenalty, shouldFocus));
+    if (formula) {
+        const bestWork = formula.bestWork as FactionWorkType;
+        return includeRate ? { bestWork, bestRepRate: formula.bestRepRate, rateSource: "formula" } : bestWork;
+    }
     let bestWork: FactionWorkType | undefined, bestRepRate = 0;
     for (const work of Object.values(ns.enums.FactionWorkType)) {
         if (!(await startWorkForFaction(ns, factionName, work, shouldFocus))) {
@@ -4176,7 +4194,7 @@ async function detectBestFactionWork(ns: NS, factionName: string, includeRate = 
         mainLoopStart = 0; // Force break out of whatever work loop we're in to update info (maybe we formed a gang with the faction we were working for?)
         throw Error(`The faction "${factionName}" does not support any of the known work types. Cannot work for this faction!`);
     }
-    return includeRate ? { bestWork, bestRepRate } : bestWork;
+    return includeRate ? { bestWork, bestRepRate, rateSource: "probe" } : bestWork;
 }
 
 /** @param {NS} ns
