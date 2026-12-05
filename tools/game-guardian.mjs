@@ -6,8 +6,11 @@
 //   game-state.json    latest snapshot: page, focus, current work, money, skills, home RAM, scripts on home
 //   game-state.jsonl   history of snapshots plus incidents (kept to the last ~3000 lines)
 //   game-console.log   uncaught page errors, console errors and page reloads, with timestamps
-// If no script runs on home for two checks in a row (a reload after a freeze, a crash, a bad deploy),
-// it types `run autopilot.js <last seen args>` into the game's terminal and records a "recovery" incident.
+// If no controller script (autopilot, casino, ascend, infiltration runner, git-pull) runs on home for two checks
+// in a row (a reload after a freeze, a crash, a bad deploy, a crashed post-install casino), it types
+// `run autopilot.js <last seen args>` into the game's terminal and records a "recovery" incident.
+// Leftover hacking workers don't count: after the 2026-12-05 15:00 install a crashed casino-roulette left one
+// Remote/weak-target.js running, which kept the old "no scripts at all" check from ever firing.
 // Pause recovery by creating guardian-pause.txt in --out (delete it to resume).
 // With remoteApi (set when started by the collector, which is the Remote API server), it also reconnects the
 // game's Remote API when it stays Offline: the game's own auto-reconnect is off when its reconnection delay is 0.
@@ -77,6 +80,8 @@ const reconnectExpression = String.raw`(() => {
   r.connect();
   return String(r.status());
 })()`;
+
+const controllerPattern = /(?:^|\/)(?:autopilot|casino(?:-roulette|-blackjack)?|ascend|infiltration-runner|money-infiltration|git-pull|auto-update)\.js$/;
 
 const runExpression = command => String.raw`(() => {
   const t = globalThis.__bbGuardian?.terminal;
@@ -167,7 +172,7 @@ export function startGuardian({ out, port = 9222, interval = 60, remoteApi = fal
     const latencyMs = Date.now() - started;
     const autopilot = snap.scripts.find(s => /(^|\/)autopilot\.js$/.test(s.file));
     if (autopilot) lastAutopilotArgs = autopilot.args;
-    emptyChecks = snap.scripts.length === 0 ? emptyChecks + 1 : 0;
+    emptyChecks = snap.scripts.some(s => controllerPattern.test(s.file)) ? 0 : emptyChecks + 1;
     const state = { ts: now(), latencyMs, lastAutopilotArgs, emptyChecks, ...snap };
     await fs.writeFile(stateFile, JSON.stringify(state, null, 2)).catch(() => { });
     await record({ latencyMs, page: snap.page, focus: snap.focus, work: snap.work, money: Math.round(snap.money),
@@ -192,7 +197,7 @@ export function startGuardian({ out, port = 9222, interval = 60, remoteApi = fal
       try {
         await evaluate(runExpression(command));
         await record({ incident: "recovery", command, page: snap.page });
-        appendConsole(`RECOVERY: no scripts running for ${emptyChecks} checks; ran "${command}"`);
+        appendConsole(`RECOVERY: no controller script running for ${emptyChecks} checks; ran "${command}"`);
         emptyChecks = 0;
       } catch (e) { await record({ incident: "recovery-failed", command, error: String(e.message ?? e) }); }
     }
