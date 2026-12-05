@@ -1,5 +1,6 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { inspectionPauseRemaining } from './infiltration-reward-policy.js';
+import { readPolicyOverrides } from './policy-overrides.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { soaNames, surplusSoaBudget } from './soa-policy.js';
 import { evaluateEarlyCycle, favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset } from './early-cycle-policy.js';
@@ -1521,6 +1522,8 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
 async function launchAscendForManagedInstall(ns, status, summary, resetInfo, minimumNeuroFlux = 0, finalRedPill = false) {
     if (inspectionPauseRemaining() > 0)
         return '[MANUAL INSPECTION] Reset handoff postponed.';
+    if (readPolicyOverrides(ns).holdInstalls)
+        return '[DASHBOARD] Install held by policy override.';
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
         '--on-reset-script', getOptions()['on-reset-script']];
     const exclusions = getOptions()['omit-aug'].map(a => a.replaceAll("_", " "));
@@ -1866,6 +1869,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     const cashRootGateActive = getOptions()['purchase-mode'] === 'cashroot-only' && !installedAugmentations.includes(augCashRoot) && !cashRootReady;
     const bn3FirstInstallNfFallback = bn3FirstInstall && status.affordable_count_ex_nf == 0 &&
         status.awaiting_install_count_ex_nf == 0 && (status.affordable_count_nf > 0 || status.awaiting_install_count_nf > 0);
+    if (bn8RedPillMode && bn8TrpReady) {
+        // Do not buy the Pill here: ascend.js sells stocks, buys the batch most-expensive-first and NeuroFlux,
+        // then buys The Red Pill last. Buying it here first installed it alone with $146b still in stocks.
+        return { status: await launchAscendForManagedInstall(ns, status, summary, resetInfo, 0, true) };
+    }
     if (bn8RedPillMode && getPlayerData().factions.includes("Daedalus") && !bn8TrpReady) {
         const interval = 60 * 1000;
         if (Date.now() - state.lastBn8TrpPurchaseAttempt < interval) {

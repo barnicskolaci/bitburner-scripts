@@ -92,7 +92,9 @@ export async function main(ns) {
         return log(ns, "ERROR: You cannot automate installing augmentations until you have unlocked singularity access (SF4).", true, 'error');
     ns.disableLog('sleep');
     const reset = ns.getResetInfo();
-    const managed = options['managed-reset-sweep'] && usesDaedalusVictoryPriority(reset.currentNode) &&
+    // A final Red Pill install is always managed (verified stock sale, sweep, Red Pill last), including BN8,
+    // which has no Daedalus victory priority but must not install the Pill alone while cash sits in stocks.
+    const managed = (options['managed-reset-sweep'] && usesDaedalusVictoryPriority(reset.currentNode) || options['install-augmentations'] && options['final-red-pill']) &&
         (options.reset || options['install-augmentations']) && !options['cashroot-only'];
     const record = (event, fields) => { writeBenchmark(ns, { event, ...fields }, "ascend", reset); };
     const installing = !!(options.reset || options['install-augmentations']);

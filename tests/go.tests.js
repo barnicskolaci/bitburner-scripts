@@ -9,6 +9,7 @@ assert.deepEqual(capturedFlags, [
   ['cheat-chance-threshold', 0.9],
   ['logtime', false],
   ['runOnce', false],
+  ['board-size', 5],
 ]);
 
 {
