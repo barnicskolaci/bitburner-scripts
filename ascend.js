@@ -69,8 +69,9 @@ const argsSchema = [
     ['ticks-to-wait-for-additional-purchases', 10], // Don't reset until we've gone this many game ticks without any new purchases being made (10 * 200ms (game tick time) ~= 2 seconds)
     ['max-wait-time', 60000], // The maximum number of milliseconds we'll wait for external scripts to purchase whatever permanent upgrades they can before we ascend anyway.
     ['prioritize-home-ram', false], // If set to true, will spend as much money as possible on upgrading home RAM before buying augmentations
+    ['final-red-pill', false], // Buy The Red Pill from Daedalus as the very last purchase (it is free but raises later prices); abort the install if it fails.
 ];
-const ascendVersion = "2026-12-01-neuroflux-reset.1";
+const ascendVersion = "2026-12-05-red-pill-last.1";
 const augCashRoot = "CashRoot Starter Kit";
 export function autocomplete(data, args) {
     Reflect.apply(data.flags, data, [argsSchema]);
@@ -112,7 +113,7 @@ export async function main(ns) {
     const minimumNeuroFlux = options['minimum-neuroflux'];
     if (minimumNeuroFlux !== 0 && (!Number.isSafeInteger(minimumNeuroFlux) || minimumNeuroFlux < 1 || !allowFinalNf))
         return log(ns, 'ERROR: Invalid NeuroFlux installation request.', true, 'error');
-    const uniqueSweepExclusions = JSON.stringify({ ...exclusions, augs: [...new Set([...exclusions.augs, nfName])] });
+    const uniqueSweepExclusions = JSON.stringify({ ...exclusions, augs: [...new Set([...exclusions.augs, nfName, ...(installing && options['final-red-pill'] ? ["The Red Pill"] : [])])] });
     // If installation fails after stopping autopilot, restart its normal entry point.
     // The faction manager will resume only a same-cycle committed batch, with backoff.
     let recoveryArmed = false;
@@ -244,7 +245,8 @@ export async function main(ns) {
         let purchasedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations(true)', parseStringArrayResult, '/Temp/player-augs-purchased.txt');
         let installedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations()', parseStringArrayResult, '/Temp/player-augs-installed.txt');
         let noAugsToInstall = purchasedAugmentations.length == installedAugmentations.length;
-        if (noAugsToInstall && !options['allow-soft-reset'] && !managed)
+        const finalRedPill = installing && options['final-red-pill'];
+        if (noAugsToInstall && !options['allow-soft-reset'] && !managed && !finalRedPill)
             return log(ns, `ERROR: See above faction-manager.js logs - there are no new purchased augs. ` +
                 `Specify --allow-soft-reset to proceed without any purchased augs.`, true, 'error');
         // STEP 2 (If Deferred): Upgrade home RAM after purchasing augmentations if this option was set.
@@ -285,7 +287,7 @@ export async function main(ns) {
             purchasedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations(true)', parseStringArrayResult, '/Temp/player-augs-purchased.txt');
             installedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations()', parseStringArrayResult, '/Temp/player-augs-installed.txt');
             noAugsToInstall = purchasedAugmentations.length === installedAugmentations.length;
-            if (noAugsToInstall && !options['allow-soft-reset'])
+            if (noAugsToInstall && !options['allow-soft-reset'] && !finalRedPill)
                 return log(ns, "ERROR: No queued augmentations; refusing reset.", true, "error");
         }
         else if (!options['prioritize-home-ram'])
@@ -365,6 +367,20 @@ export async function main(ns) {
             await sweepNeuroFlux(ns, record, exclusions.factions);
         else if (installing)
             record("neuroflux_policy", { phase: "final-live-sweep", reason: "excluded-or-special-mode" });
+        if (finalRedPill) {
+            const redPill = "The Red Pill";
+            let ok = false, error = null;
+            try {
+                ok = await queryData(ns, 'ns.singularity.getOwnedAugmentations(true).includes(ns.args[1])||ns.singularity.purchaseAugmentation(ns.args[0],ns.args[1])', parseBooleanResult, '/Temp/final-red-pill.txt', ["Daedalus", redPill]);
+            }
+            catch (e) {
+                error = String(e);
+            }
+            record("final_red_pill_purchase", { ok, error });
+            if (!ok)
+                return log(ns, "ERROR: Final Red Pill purchase failed; refusing reset so it can be retried. " + (error ?? ""), true, "error");
+            log(ns, "INFO: Bought The Red Pill as the last purchase before install.", true, "info");
+        }
         if (installing) {
             purchasedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations(true)', parseStringArrayResult, '/Temp/player-augs-purchased.txt');
             installedAugmentations = await queryData(ns, 'ns.singularity.getOwnedAugmentations()', parseStringArrayResult, '/Temp/player-augs-installed.txt');

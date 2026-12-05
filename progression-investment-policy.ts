@@ -80,7 +80,7 @@ export function chooseHarvestCandidate<T extends HarvestCandidate>({
     offer.prereqs.every((prerequisite) => have.has(prerequisite)) &&
     Number.isFinite(offer.price) && offer.price >= 0 && offer.price <= cash && offer.rep >= offer.requiredRep);
   return eligible.sort((a, b) => Number(a.name === "NeuroFlux Governor") - Number(b.name === "NeuroFlux Governor") ||
-    a.price - b.price || a.name.localeCompare(b.name) || b.rep - a.rep)[0] || null;
+    b.price - a.price || a.name.localeCompare(b.name) || b.rep - a.rep)[0] || null;
 }
 
 export interface NearHarvestEtaInput {

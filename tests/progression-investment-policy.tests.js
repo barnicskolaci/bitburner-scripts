@@ -12,12 +12,12 @@ eq("long candidate rejected",chooseCombatInvestment({skills:{defense:16},candida
 eq("already reached",chooseCombatInvestment({skills:{defense:200},candidates:[candidates[0]]}),null);
 const row=(name,price,rep=100,requiredRep=100,prereqs=[],faction="F")=>({name,price,rep,requiredRep,prereqs,faction});
 const offers=[row("B",10),row("A",5),row("NeuroFlux Governor",1),row("C",2,100,100,["A"])];
-eq("cheap ready unique before NF",chooseHarvestCandidate({offers,owned:[],cash:10}).name,"A");
-eq("prereq unlock",chooseHarvestCandidate({offers,owned:["A"],cash:10}).name,"C");
+eq("expensive ready unique first, NF last",chooseHarvestCandidate({offers,owned:[],cash:10}).name,"B");
+eq("prereq unlock",chooseHarvestCandidate({offers,owned:["A","B"],cash:10}).name,"C");
 eq("repeat NF",chooseHarvestCandidate({offers,owned:["A","B","C","NeuroFlux Governor"],cash:1}).name,"NeuroFlux Governor");
 eq("reputation gate",chooseHarvestCandidate({offers:[row("A",1,99)],owned:[],cash:100}),null);
 eq("cash gate",chooseHarvestCandidate({offers:[row("A",10)],owned:[],cash:9}),null);
-eq("failed offer excluded",chooseHarvestCandidate({offers,owned:[],cash:10,blocked:["F|A"]}).name,"B");
+eq("failed offer excluded",chooseHarvestCandidate({offers,owned:[],cash:10,blocked:["F|B"]}).name,"A");
 eq("near ETA",nearHarvestEta({gap:100,repGain:50,elapsedMs:3000,remainingMs:30000}),6000);
 eq("no observed rate",nearHarvestEta({gap:100,repGain:0,elapsedMs:3000,remainingMs:30000}),null);
 eq("long grind",nearHarvestEta({gap:1000,repGain:50,elapsedMs:3000,remainingMs:120000}),null);

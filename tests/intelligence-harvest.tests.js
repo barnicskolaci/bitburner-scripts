@@ -20,7 +20,7 @@ async function simulate({victory=true,failA=false,expired=false,phase="final",pi
 export async function runTests() {
     const a=await simulate(),b=await simulate({failA:true}),c=await simulate({victory:false}),d=await simulate({expired:true}),
         e=await simulate({phase:"pre-pill",victory:false}),f=await simulate({phase:"pre-pill",pillQueued:false,victory:false});
-    if(a.owned[0]!=="A"||a.owned[1]!=="C"||!a.owned.includes("NeuroFlux Governor")||
+    if(a.owned[0]!=="B"||a.owned[1]!=="A"||a.owned[2]!=="C"||!a.owned.includes("NeuroFlux Governor")||
         a.result.estimatedIntelligenceXp!==15*a.owned.length+7.5)throw Error("purchase integration "+JSON.stringify(a));
     if(b.owned.includes("A")||b.owned.includes("C")||b.attempts.filter(x=>x==="F|A").length!==1||!b.owned.includes("B"))
         throw Error("failure integration "+JSON.stringify(b));

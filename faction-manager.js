@@ -1511,7 +1511,7 @@ function getInstallBatchNeuroFluxRepTopUpBlocker() {
         return null;
     return { faction: augNfFaction.name, currentRep: augNfFaction.reputation, nextRep: nextNfRep, repGap, nextCost: nextNfCost, remainingBudget, budget };
 }
-async function launchAscendForManagedInstall(ns, status, summary, resetInfo, minimumNeuroFlux = 0) {
+async function launchAscendForManagedInstall(ns, status, summary, resetInfo, minimumNeuroFlux = 0, finalRedPill = false) {
     if (inspectionPauseRemaining() > 0)
         return '[MANUAL INSPECTION] Reset handoff postponed.';
     const ascendArgs = ['--install-augmentations', true, '--skip-faction-manager-purchase', '--spend-all-before-install',
@@ -1523,11 +1523,13 @@ async function launchAscendForManagedInstall(ns, status, summary, resetInfo, min
     ascendArgs.push("--sweep-exclusions", JSON.stringify({ augs: exclusions, factions: getOptions()['ignore-faction'].map(f => f.replaceAll("_", " ")) }));
     if (usesDaedalusVictoryPriority(bitNode) && !["cashroot-only", "soa-only"].includes(getOptions()['purchase-mode'] ?? "")) {
         ascendArgs.push("--managed-reset-sweep");
-        if (bn3VictoryPreparation(bitNode, new Set(installedAugmentations).size, getCurrentBitNodeMultipliers().DaedalusAugsRequirement) && !ownedAugmentations.includes(augTRP))
+        if (bn3VictoryPreparation(bitNode, new Set(installedAugmentations).size, getCurrentBitNodeMultipliers().DaedalusAugsRequirement) && !ownedAugmentations.includes(augTRP) && !finalRedPill)
             ascendArgs.push('--disable-reset-sweep');
-        if (getOptions()['disable-intelligence-harvest'] && ownedAugmentations.includes(augTRP) && !installedAugmentations.includes(augTRP))
+        if (getOptions()['disable-intelligence-harvest'] && (finalRedPill || ownedAugmentations.includes(augTRP)) && !installedAugmentations.includes(augTRP))
             ascendArgs.push("--disable-reset-sweep");
     }
+    if (finalRedPill)
+        ascendArgs.push("--final-red-pill");
     if (minimumNeuroFlux)
         ascendArgs.push("--minimum-neuroflux", minimumNeuroFlux);
     else if (summary.pendingAugInclNfCount == 0)
@@ -1709,16 +1711,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                     "Daedalus priority: continue Red Pill infiltration while grafting in the background." };
         }
         if (trpReady || ownedAugmentations.includes(augTRP)) {
-            if (!ownedAugmentations.includes(augTRP)) {
-                purchaseableAugs = [trp];
-                [purchaseFactionRepCosts] = computeCosts(purchaseableAugs);
-                if (!(await purchaseManagedAugs(ns, state, "no-neuroflux", true)) ||
-                    !ownedAugmentations.includes(augTRP))
-                    return { status: "Daedalus priority: Red Pill purchase will be retried." };
-            }
-            // Ascend now performs the same harvest after final liquidation and the RAM decision.
+            // The Red Pill is free but still raises later prices 1.9x, so ascend buys it last,
+            // after the harvest (most expensive first) and the NeuroFlux sweep, and aborts if it fails.
+            const finalRedPill = !ownedAugmentations.includes(augTRP);
             const ready = buildAugmentationStatus();
-            return { status: await launchAscendForManagedInstall(ns, ready, getPendingAugmentationSummary(ready), resetInfo), installing: true };
+            return { status: await launchAscendForManagedInstall(ns, ready, getPendingAugmentationSummary(ready), resetInfo, 0, finalRedPill), installing: true };
         }
         const threshold = getFavorToDonate();
         const now = Date.now();
