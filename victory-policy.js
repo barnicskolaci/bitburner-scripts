@@ -36,6 +36,16 @@ export function hackRunnerHomeRamFloor({running, homeMaxRam, homeUsedRam, hackRa
     return progressionHomeRamFloor([homeUsedRam,hackRam],keep);
 }
 
+// hack.js fills home up to the helper burst reserve with XP workers, and
+// work-for-factions.js may not use that reserve, so a late (re)launch can stall
+// for a long time. When home is large, keep a constant slot for it beside the reserve.
+// Constant while enabled, so hack.js args (restartOnArgsChange) do not flip.
+export function workForFactionsHomeSlot({enabled, homeMaxRam, reserve=0, wffRam, hackRam}){
+    if(!enabled||![homeMaxRam,wffRam,hackRam].every(Number.isFinite)||wffRam<=0||homeMaxRam<=0)return 0;
+    const keep=Number.isFinite(reserve)&&reserve>0?reserve:0;
+    return homeMaxRam>=2*(keep+wffRam+Math.max(0,hackRam))?wffRam:0;
+}
+
 // Once BN3's count gate is met, ordinary resets must accelerate hacking victory.
 export function bn3VictoryPreparation(node, installed, required=30){
     return node===3&&Number.isFinite(required)&&required>0&&installed>=required;

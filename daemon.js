@@ -1,7 +1,7 @@
 import { writeBenchmark } from './benchmark-policy.js';
 import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, remainingIncomeBudget, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan, readSleeveFunding } from './infrastructure-policy.js';
 import { automatedProfitReportFile } from './profit-analysis-policy.js';
-import { progressionHomeRamFloor, hackRunnerHomeRamFloor } from './victory-policy.js';
+import { progressionHomeRamFloor, hackRunnerHomeRamFloor, workForFactionsHomeSlot } from './victory-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
     formatMoney, formatRam, formatDuration,
@@ -396,9 +396,17 @@ export async function main(ns) {
 
         const total = ns.getServerMaxRam("home");
 
-        const reserve = total >= homeReservedRam + pending +
-            ns.getScriptRam(getFilePath("hack.js"), "home") ?
+        const hackRam = ns.getScriptRam(getFilePath("hack.js"), "home");
+        let reserve = total >= homeReservedRam + pending + hackRam ?
             homeReservedRam + pending : homeReservedRam;
+        const wffDisabled = (options['disable-script'] ?? []).some(d => String(d).split('/').pop() == 'work-for-factions.js');
+        reserve += workForFactionsHomeSlot({
+            enabled: options['autopilot-mode'] && options['casino-complete'] && !options['money-focus'] && !wffDisabled &&
+                !options['bn3-first-install'] && !options['cashroot-priority'] &&
+                (options['singularity-confirmed'] || 4 in dictSourceFiles),
+            homeMaxRam: total, reserve, hackRam,
+            wffRam: Math.max(helperBurstRam.workForFactions, ns.getScriptRam(getFilePath("work-for-factions.js"), "home") || 0),
+        });
 
         args = setOrReplaceArg(args, "--reserved-ram", reserve);
         args = setOrReplaceArg(args, "--double-reserve-threshold", Number.MAX_SAFE_INTEGER);
