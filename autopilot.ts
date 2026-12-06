@@ -141,6 +141,7 @@ const argsSchema = [ // The set of all command line arguments
     ['disable-corporation', false], // Set to true to disable running corporation automation when BN3/SF3.3 makes it available
     ['disable-darknet', false], // Set to true to disable running Bitburner 3.0 darknet automation
     ['disable-grafting', false], // Set to true to disable conservative augmentation grafting automation
+    ['stanek-max-charges', 30], // Passed to stanek.js as --max-charges. Charging holds all home RAM (no hacking, no faction work); the charge-count bonus scales only ^0.07, so 120 charges cost ~15-20 min per reset for a few % more stanek effect.
     ['spend-hashes-on-server-hacking-threshold', 0.1], // Threshold for how good hacking multipliers must be to merit spending hashes for boosting hack income. Set to a large number to disable this entirely.
     ['on-completion-script', null], // Spawn this script when we defeat the bitnode
     ['on-completion-script-args', []], // Optional args to pass to the script when we defeat the bitnode
@@ -1477,8 +1478,9 @@ export async function main(ns: NS): Promise<void> {
         let stanekRunning = (13 in unlockedSFs) && findScript('stanek.js') !== undefined;
         if ((13 in unlockedSFs) && !stanekLaunched && !stanekRunning && installedAugmentations.includes(augStanek)) {
             stanekLaunched = true; // Once we've know we've launched stanek once, we never have to again this reset.
-            const stanekArgs = ["--on-completion-script", getFilePath('daemon.js')]
+            const stanekArgs: AutopilotScriptArgument[] = ["--on-completion-script", getFilePath('daemon.js')]
             if (options['no-tail-windows']) stanekArgs.push('--no-tail'); // Relay the option to suppress tail windows
+            stanekArgs.push('--max-charges', Number(options['stanek-max-charges']));
             if (daemonArgs.length >= 0) stanekArgs.push("--on-completion-script-args", JSON.stringify(daemonArgs)); // Pass in all the args we wanted to run daemon.js with
             launchScriptHelper(ns, 'stanek.js', stanekArgs);
             stanekRunning = true;
