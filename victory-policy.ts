@@ -97,6 +97,17 @@ export function bn3GangBudget(sources: unknown,cash: number){
     const spent=Math.max(0,-(Number(entries.find(([k])=>k==="gang_expenses")?.[1])||0));
     return Math.max(0,Math.min(cash*.01,income*.005-spent));
 }
+/** Outside gang-centric nodes the gang buys respect, not money. Its cumulative
+ * spending since install may use 10% of all income, or twice the gang's own
+ * income when that is larger. Unknown sources keep the old uncapped budget. */
+export function gangSpendBudget(sources: unknown){
+    if(!sources||typeof sources!=="object")return Number.POSITIVE_INFINITY;
+    const entries: [string, unknown][]=Object.entries(sources);
+    const num=(k: string)=>{const n=Number(entries.find(([key])=>key===k)?.[1]);return Number.isFinite(n)?n:0;};
+    const income=entries.reduce((sum: number,[k,n])=>sum+(k!=="total"&&typeof n==="number"&&Number.isFinite(n)&&n>0?n:0),0);
+    const spent=Math.max(0,-num("gang_expenses"));
+    return Math.max(0,Math.max(income*.10,Math.max(0,num("gang"))*2)-spent);
+}
 
 
 /** After the Pill, compare hacking XP to the actual World Daemon requirement.

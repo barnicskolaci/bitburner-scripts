@@ -97,6 +97,18 @@ export function bn3GangBudget(sources, cash) {
     const spent = Math.max(0, -(Number(entries.find(([k]) => k === "gang_expenses")?.[1]) || 0));
     return Math.max(0, Math.min(cash * .01, income * .005 - spent));
 }
+/** Outside gang-centric nodes the gang buys respect, not money. Its cumulative
+ * spending since install may use 10% of all income, or twice the gang's own
+ * income when that is larger. Unknown sources keep the old uncapped budget. */
+export function gangSpendBudget(sources) {
+    if (!sources || typeof sources !== "object")
+        return Number.POSITIVE_INFINITY;
+    const entries = Object.entries(sources);
+    const num = (k) => { const n = Number(entries.find(([key]) => key === k)?.[1]); return Number.isFinite(n) ? n : 0; };
+    const income = entries.reduce((sum, [k, n]) => sum + (k !== "total" && typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0), 0);
+    const spent = Math.max(0, -num("gang_expenses"));
+    return Math.max(0, Math.max(income * .10, Math.max(0, num("gang")) * 2) - spent);
+}
 export const worldDaemonRecoveryFactor = 0.9;
 export function worldDaemonResetValue({ target, hacking, xp, mult, xpRate, ageMs, levelGain = 1, expGain = 1 }) {
     const out = { allow: false, target, hacking, xp, mult, xpRate, levelGain, expGain };

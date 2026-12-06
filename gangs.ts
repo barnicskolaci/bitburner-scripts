@@ -4,7 +4,7 @@ import {
     formatMoney, formatNumberShort, formatDuration
 } from './helpers.js'
 
-import { bn3GangBudget } from './victory-policy.js';
+import { bn3GangBudget, gangSpendBudget } from './victory-policy.js';
 import { writeBenchmark } from './benchmark-policy.js';
 type ResetInfo = Pick<Awaited<ReturnType<NS['getResetInfo']>>, 'currentNode' | 'lastNodeReset'>;
 interface GangGenInfo {
@@ -782,6 +782,13 @@ async function tryUpgradeMembers(ns: NS, dictMembers: Record<string, GangMemberI
         const remaining=bn3GangBudget(sources,Math.max(0,homeMoney));
         augBudget=Math.min(augBudget,remaining);
         budget=Math.min(budget,remaining*.25);
+    } else if(resetInfo.currentNode!==2&&resetInfo.currentNode!==8){
+        // Members lose equipment on ascension; uncapped re-buys ate 35-60% of BN7 hacking income.
+        let sources=null;
+        try{sources=await getNsDataThroughFile(ns,'ns.getMoneySources().sinceInstall','/Temp/gang-income-budget.txt',[],false,1,50,true);}catch{}
+        const remaining=gangSpendBudget(sources);
+        augBudget=Math.min(augBudget,remaining);
+        budget=Math.min(budget,remaining);
     }
     // Find out what outstanding equipment can be bought within our budget
     for (const equip of equipments) {
