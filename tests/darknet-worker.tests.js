@@ -21,12 +21,16 @@ function runTests(buildCandidates) {
         ["MathML", { modelId: "MathML", data: "6 * (7 + 1)" }, ["48"]],
         ["Pr0verFl0", { modelId: "Pr0verFl0", passwordLength: 4 }, ["AAAAAAAA"]],
         ["PHP 5.4", { modelId: "PHP 5.4", data: "1[]2╬3" }, ["123", "132", "213", "231", "312", "321"]],
-        ["AccountsManager_4.2 len1", { modelId: "AccountsManager_4.2", passwordLength: 1 }, ["0", "1", "2"], actual =>
-            actual.length === 10 && actual.at(-1) === "9" && !actual.includes("10") ? "" :
-                `expected 10 one-digit candidates ending at 9, got ${actual.length} ending at ${actual.at(-1)}`],
-        ["AccountsManager_4.2 len2", { modelId: "AccountsManager_4.2", passwordLength: 2 }, ["00", "01", "02"], actual =>
-            actual.length === 100 && actual.at(-1) === "99" && !actual.includes("100") ? "" :
-                `expected 100 two-digit candidates ending at 99, got ${actual.length} ending at ${actual.at(-1)}`],
+        // AccountsManager_4.2 is a live binary search ("Higher"/"Lower"); see tests/darknet-solver-policy.tests.js.
+        ["AccountsManager_4.2", { modelId: "AccountsManager_4.2", passwordLength: 2 }, [], actual => actual.length === 0 ? "" : `AccountsManager_4.2 should return empty array`],
+        ["TopPass length filter", { modelId: "TopPass", passwordLength: 6, passwordFormat: "alphabetic" }, ["qwerty", "dragon"], actual =>
+            actual.every(candidate => /^[A-Za-z]{6}$/.test(candidate)) ? "" : `TopPass filter kept ${actual.filter(candidate => !/^[A-Za-z]{6}$/.test(candidate)).join(",")}`],
+        ["EuroZone Free length filter", { modelId: "EuroZone Free", passwordLength: 5 }, ["Italy", "Malta", "Spain"], actual =>
+            actual.length === 3 ? "" : `expected 3 five-letter countries, got ${actual.join(",")}`],
+        ["Laika4 length filter", { modelId: "Laika4", passwordLength: 3, passwordFormat: "alphabetic" }, ["max"], actual =>
+            actual.length === 1 ? "" : `expected only max, got ${actual.join(",")}`],
+        ["PHP 5.4 no leading zero", { modelId: "PHP 5.4", data: "012" }, ["102", "120", "201", "210"], actual =>
+            actual.length === 4 ? "" : `expected 4 permutations without leading zero, got ${actual.join(",")}`],
         ["Factori-Os divisible by 1 len2", { modelId: "Factori-Os", passwordHint: "The password is divisible by 1 ;)", passwordLength: 2 }, ["00", "01", "02"], actual =>
             actual.length === 100 && actual.at(-1) === "99" ? "" :
                 `expected 100 two-digit candidates ending at 99, got ${actual.length} ending at ${actual.at(-1)}`],

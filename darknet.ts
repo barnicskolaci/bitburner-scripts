@@ -265,7 +265,7 @@ export async function main(ns: NS): Promise<void> {
 
             const rootCrawler=findRunningProcess(ns,darkweb,worker);
             if(rootCrawler&&workerGeneration(rootCrawler)>generation){await ns.sleep(interval);continue;}
-            if(!await ns.scp(worker, darkweb, "home"))throw Error("Could not copy crawler to darkweb");
+            if(!await ns.scp([worker, "darknet-solver-policy.js"], darkweb, "home"))throw Error("Could not copy crawler to darkweb");
             if (phishingWorker && ns.fileExists(phishingWorker, "home")) await ns.scp(phishingWorker, darkweb, "home");
             if (!options["disable-migration"] && ns.fileExists(migrationWorker, "home")) await ns.scp(migrationWorker, darkweb, "home");
             let stockCopy=null;

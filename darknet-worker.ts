@@ -1,4 +1,9 @@
 import type { NS, ProcessInfo } from '@ns';
+import {
+    charsetForFormat, filterDictionary, romanTooHigh, solveBinarySearch, solveGuessNumber, solveKingOfTheHill,
+    solveLabyrinth, solveMastermind, solveSortedEcho, solveTripleModulo, uniqueNumericPermutations,
+    type Direction, type LabCell, type LabMoveResult, type Probe, type SolveOutcome,
+} from './darknet-solver-policy.js';
 
 type WorkerOptionValue = string | number | boolean;
 type WorkerOptions = Record<string, WorkerOptionValue>;
@@ -43,6 +48,8 @@ const SERVICE_UNAVAILABLE = 503;
 const STATE_FILE = "/Temp/darknet-passwords.txt";
 const TOPOLOGY_FILE = "/Temp/darknet-topology.txt";
 const STASIS_FILE = "stasis.js";
+/** Imported by this worker, so it must travel with it to every darknet host. */
+const SOLVER_FILE = "darknet-solver-policy.js";
 const STORM_FILE = "darknet-storm.js";
 const PHISHING_FILE = "darknet-phishing.js";
 const SHARE_FILE = "share-home-worker.js";
@@ -366,7 +373,12 @@ async function solveAndAuthenticate(ns: NS, target: string, details: DarknetServ
     if (details.modelId === "2G_cellular") return await solveTimingAndAuthenticate(ns, target, details, verboseTerminal);
     if (details.modelId === "RateMyPix.Auth") return await solvePepperAndAuthenticate(ns, target, details, verboseTerminal);
     if (details.modelId === "Factori-Os") return await solveFactoriOsAndAuthenticate(ns, target, details, verboseTerminal);
-    if (details.modelId === "DeepGreen") return await solveLogLeakAndAuthenticate(ns, target, details, verboseTerminal);
+    const feedbackSolver = getFeedbackSolver(details);
+    if (feedbackSolver) {
+        const outcome = await feedbackSolver(makeProbe(ns, target, details.modelId));
+        return reportOutcome(ns, target, details, outcome, verboseTerminal);
+    }
+    if (details.modelId === "(The Labyrinth)") return await solveLabyrinthAndAuthenticate(ns, target, verboseTerminal);
 
     const candidates = buildCandidates(details).slice(0, maxAttempts);
     if (candidates.length === 0) {
@@ -387,38 +399,99 @@ async function solveAndAuthenticate(ns: NS, target: string, details: DarknetServ
     return null;
 }
 
-async function solveLogLeakAndAuthenticate(ns: NS, target: string, details: DarknetServerDetails, verboseTerminal: boolean): Promise<string | null> {
-    const candidates = await getLogLeakCandidates(ns, target, details);
-    for (const candidate of candidates) {
-        const result = await ns.dnet.authenticate(target, candidate, 0);
-        if (result.code === SUCCESS) {
-            terminalLog(ns, verboseTerminal, `SUCCESS: Darknet authenticated ${target} (${details.modelId}, log leak).`);
-            return candidate;
-        }
-        if (result.code === SERVICE_UNAVAILABLE) return null;
-        if (result.code !== AUTH_FAILURE) ns.print(`INFO: Auth ${target} failed: ${result.message} (${result.code})`);
+/** Solvers that need per-guess feedback from the server logs (see darknet-solver-policy.ts). */
+function getFeedbackSolver(details: DarknetServerDetails): ((probe: Probe) => Promise<SolveOutcome>) | null {
+    const model = details.modelId;
+    const passwordLength = Math.max(1, Number(details.passwordLength) || 1);
+    const data = String(details.data ?? "");
+    if (model === "DeepGreen") {
+        const charset = charsetForFormat(details.passwordFormat);
+        return charset ? probe => solveMastermind(probe, passwordLength, charset) : null;
     }
-    ns.print(`INFO: No usable leaked password found for ${target} model=${details.modelId}; full solver not implemented yet.`);
+    if (model === "AccountsManager_4.2") return probe => solveGuessNumber(probe, passwordLength);
+    if (model === "BellaCuore" && data.includes(",")) {
+        const [min, max] = data.split(",").map(part => romanToNumber(part.trim()));
+        if (min == null || max == null || !Number.isFinite(min) || !Number.isFinite(max)) return null;
+        return probe => solveBinarySearch(probe, min, max, romanTooHigh);
+    }
+    if (model === "PHP 5.4") return probe => solveSortedEcho(probe, data.replace(/\D/g, ""));
+    if (model === "BigMo%od") return probe => solveTripleModulo(probe, passwordLength);
+    if (model === "KingOfTheHill") return probe => solveKingOfTheHill(probe, passwordLength);
     return null;
 }
 
-async function getLogLeakCandidates(ns: NS, target: string, details: DarknetServerDetails): Promise<string[]> {
-    let result;
-    try {
-        result = await ns.dnet.heartbleed(target, { peek: true, logsToCapture: 32 });
-    } catch (error) {
-        ns.print(`WARN: Could not heartbleed log leaks from ${target}: ${formatError(error)}`);
-        return [];
+/** Adapts ns.dnet.authenticate + heartbleed to the solver probe: each failure carries the server's feedback data. */
+function makeProbe(ns: NS, target: string, label: string): Probe {
+    return async (guess: string) => {
+        const result = await ns.dnet.authenticate(target, guess, 0);
+        if (result.code === SUCCESS) return { status: "success" };
+        if (result.code === SERVICE_UNAVAILABLE) return { status: "unavailable" };
+        if (result.code !== AUTH_FAILURE) return { status: "error", message: `${result.message} (${result.code})` };
+        const feedback = await getLatestAuthFeedback(ns, target, guess, parseAttemptFeedback, label);
+        const data = feedback?.data;
+        return {
+            status: "fail",
+            data: typeof data === "string" || typeof data === "number" || typeof data === "boolean" ? String(data) : undefined,
+            message: typeof feedback?.message === "string" ? feedback.message : undefined,
+        };
+    };
+}
+
+/** Any password-attempt log line; the attempt must match exactly so unrelated noise never counts as feedback. */
+function parseAttemptFeedback(log: string): AuthFeedback | null {
+    const parsed = parsePasswordResponseLog(log);
+    if (parsed?.passwordAttempted == null || parsed.data == null) return null;
+    return parsed;
+}
+
+function reportOutcome(ns: NS, target: string, details: DarknetServerDetails, outcome: SolveOutcome, verboseTerminal: boolean): string | null {
+    if (outcome.password != null) {
+        terminalLog(ns, verboseTerminal, `SUCCESS: Darknet authenticated ${target} (${details.modelId}, ${outcome.attempts} attempts).`);
+        return outcome.password;
     }
-    if (!result.success) {
-        ns.print(`INFO: Could not heartbleed log leaks from ${target}: ${result.message} (${result.code})`);
-        return [];
+    ns.print(`INFO: ${details.modelId} solver failed for ${target} after ${outcome.attempts} attempts: ${outcome.reason ?? "unknown"}`);
+    return null;
+}
+
+/** The Labyrinth: walk the maze with "go <direction>" attempts, reading position from labreport(). */
+async function solveLabyrinthAndAuthenticate(ns: NS, target: string, verboseTerminal: boolean): Promise<string | null> {
+    let last: LabCell | null = null;
+    const look = async (): Promise<LabCell | null> => {
+        let report;
+        try {
+            report = await ns.dnet.labreport();
+        } catch (error) {
+            ns.print(`WARN: labreport failed: ${formatError(error)}`);
+            return null;
+        }
+        const coords = isRecord(report) ? report['coords'] : null;
+        if (!isRecord(report) || report['success'] !== true || !Array.isArray(coords)) return null;
+        last = {
+            x: Number(coords[0]), y: Number(coords[1]),
+            open: { north: report['north'] === true, east: report['east'] === true, south: report['south'] === true, west: report['west'] === true },
+        };
+        return last;
+    };
+    const move = async (direction: Direction): Promise<LabMoveResult> => {
+        const before: LabCell | null = last;
+        const result = await ns.dnet.authenticate(target, `go ${direction}`, 0);
+        if (result.code === SUCCESS) return { status: "success", password: typeof result.data === "string" ? result.data : undefined };
+        if (result.code === SERVICE_UNAVAILABLE) return { status: "unavailable" };
+        if (result.code !== AUTH_FAILURE) {
+            ns.print(`INFO: Labyrinth move ${direction} on ${target}: ${result.message} (${result.code})`);
+            return { status: "error" };
+        }
+        const after = await look();
+        if (!after || !before) return { status: "error" };
+        return after.x !== before.x || after.y !== before.y ? { status: "moved" } : { status: "blocked" };
+    };
+    const outcome = await solveLabyrinth(look, move);
+    if (outcome.password != null) {
+        terminalLog(ns, verboseTerminal, `SUCCESS: Darknet solved the labyrinth ${target} in ${outcome.moves} moves.`);
+        return outcome.password;
     }
-    const candidates: string[] = [];
-    for (const log of result.logs ?? []) {
-        candidates.push(...parseLeakedPasswordCandidates(target, details, parsePasswordResponseLog(log)));
-    }
-    return unique(candidates);
+    ns.print(`INFO: Labyrinth ${target} not solved after ${outcome.moves} moves: ${outcome.reason ?? "unknown"}`);
+    return null;
 }
 
 async function solveFactoriOsAndAuthenticate(ns: NS, target: string, details: DarknetServerDetails, verboseTerminal: boolean): Promise<string | null> {
@@ -754,7 +827,7 @@ async function spreadToNeighbor(ns: NS, script: string, target: string, password
             }
             return;
         }
-        const files=[script,PHISHING_FILE,STASIS_FILE,STORM_FILE,...(managedResources?[SHARE_FILE]:[])]
+        const files=[script,SOLVER_FILE,PHISHING_FILE,STASIS_FILE,STORM_FILE,...(managedResources?[SHARE_FILE]:[])]
             .filter(f=>ns.fileExists(f,ns.getHostname()));
         if(!await ns.scp(files,target,ns.getHostname()))return;
         if (ns.fileExists(STATE_FILE, ns.getHostname())) await ns.scp(STATE_FILE, target, ns.getHostname());
@@ -849,11 +922,12 @@ function buildCandidates(details: DarknetServerDetails): string[] {
     const passwordLength = Number(details.passwordLength ?? 0);
     if (model === "ZeroLogon") return [""];
     if (model === "DeskMemo_3.1") return [lastHintToken(hint)];
-    if (model === "FreshInstall_1.0") return ["admin", "password", "0000", "12345"];
+    const format = String(details.passwordFormat ?? "");
+    if (model === "FreshInstall_1.0") return filterDictionary(["admin", "password", "0000", "12345"], passwordLength, format);
     if (model === "CloudBlare(tm)") return [data.replace(/\D/g, "")];
-    if (model === "Laika4") return ["fido", "spot", "rover", "max"];
-    if (model === "TopPass") return COMMON_PASSWORDS;
-    if (model === "EuroZone Free") return EU_COUNTRIES;
+    if (model === "Laika4") return filterDictionary(["fido", "spot", "rover", "max"], passwordLength, format);
+    if (model === "TopPass") return filterDictionary(COMMON_PASSWORDS, passwordLength, format);
+    if (model === "EuroZone Free") return filterDictionary(EU_COUNTRIES, passwordLength, "");
     if (model === "BellaCuore") return solveRoman(data);
     if (model === "PrimeTime 2") return [String(largestKnownPrimeFactor(Number(data)))];
     if (model === "110100100") return [data.split(/\s+/).map(bits => String.fromCharCode(parseInt(bits, 2))).join("")];
@@ -861,8 +935,7 @@ function buildCandidates(details: DarknetServerDetails): string[] {
     if (model === "OctantVoxel") return [String(Math.round(parseBaseN(data)))];
     if (model === "MathML") return [String(parseArithmeticExpression(data))];
     if (model === "Pr0verFl0") return ["A".repeat(Math.max(1, details.passwordLength * 2))];
-    if (model === "PHP 5.4") return permuteString(data.replace(/\D/g, ""));
-    if (model === "AccountsManager_4.2") return sequentialNumericPasswords(passwordLength);
+    if (model === "PHP 5.4") return uniqueNumericPermutations(data.replace(/\D/g, ""), 200);
     if (model === "Factori-Os") return solveFactoriOs(hint, passwordLength);
     return [];
 }
@@ -935,17 +1008,6 @@ function solveFactoriOs(hint: string, passwordLength: number): string[] {
     const candidates = sequentialNumericPasswords(passwordLength);
     if (!Number.isFinite(divisor) || divisor <= 1) return candidates;
     return candidates.filter(candidate => Number(candidate) % divisor === 0);
-}
-
-function permuteString(value: string): string[] {
-    if (value.length <= 1) return [value];
-    const results = new Set<string>();
-    for (let i = 0; i < value.length; i++) {
-        const char = value[i] ?? "";
-        const remaining = value.slice(0, i) + value.slice(i + 1);
-        for (const permutation of permuteString(remaining)) results.add(char + permutation);
-    }
-    return [...results];
 }
 
 function parseYesntFeedback(log: string): AuthFeedback | null {
