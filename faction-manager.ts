@@ -124,6 +124,9 @@ const nfCountMult = 1.14; // Factors that control how NeuroFlux prices scale
 let augCountMult: number | null = 1.9; // The multiplier for the cost increase of augmentations (changes based on SF11 level)
 const maxInstallBatchNeuroFluxRepTopUp = 25000;
 const activeFactionRepTargetMaxAge = 10 * 60 * 1000;
+// A completed rep target only holds installs long enough for one work-for-factions scan to pick a
+// higher-rep target; after that, gym/crime work in between must not stall the install for the full 10 min.
+const completedFactionRepTargetGraceMs = 3 * 60 * 1000;
 const longFactionRepGrindEarlyInstallEtaMs = 45 * 60 * 1000;
 const longFactionRepGrindEarlyInstallMinAugs = 4;
 const shortFactionRepTargetNearBudgetGap = 1_000_000_000;
@@ -1226,6 +1229,7 @@ function getRecentConcreteFactionRepTargetBlockers(ns: NS, resetInfo: ResetSnaps
     idleStatus: FactionIdleStatus | null = getRecentFactionWorkIdleStatus(ns, resetInfo)): ConcreteRepBlocker[] {
     return getRecentFactionRepTargets(ns, resetInfo)
         .filter(target => !isFactionRepTargetSuperseded(target, idleStatus))
+        .filter(target => target.status != "complete" || hasRecentFactionWorkTimestamp(target, completedFactionRepTargetGraceMs))
         .map(target => getConcreteFactionRepTargetBlockerForTarget(ns, target))
         .filter((blocker): blocker is ConcreteRepBlocker => blocker !== null)
         .sort((a, b) => {
