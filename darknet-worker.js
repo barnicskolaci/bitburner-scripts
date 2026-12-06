@@ -821,7 +821,26 @@ async function spreadToNeighbor(ns, script, target, password, interval, verboseT
         const requiredRam = ns.getScriptRam(script, ns.getHostname());
         const maxRam = ns.getServerMaxRam(target);
         const reclaimable = reclaim.reduce((sum, p) => sum + p.threads * ns.getScriptRam(p.filename, target), 0);
-        const freeRam = maxRam - ns.getServerUsedRam(target) + reclaimable;
+        let freeRam = maxRam - ns.getServerUsedRam(target) + reclaimable;
+        // The owner's blocked RAM often leaves a 16 GB host just short of a crawler: free it first.
+        for (let round = 0; round < 8 && requiredRam > 0 && maxRam >= requiredRam && freeRam < requiredRam; round++) {
+            let blocked = 0;
+            try {
+                blocked = ns.dnet.getBlockedRam(target);
+            }
+            catch {
+                break;
+            }
+            if (!(blocked > 0) || freeRam + blocked < requiredRam)
+                break;
+            const result = await ns.dnet.memoryReallocation(target);
+            if (!result.success)
+                break;
+            const before = freeRam;
+            freeRam = maxRam - ns.getServerUsedRam(target) + reclaimable;
+            if (freeRam <= before)
+                break;
+        }
         if (requiredRam <= 0 || maxRam < requiredRam || freeRam < requiredRam) {
             const key = `${target}:${requiredRam}:${maxRam}`;
             if (!skippedSpreadForRam.has(key)) {
