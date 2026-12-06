@@ -1179,9 +1179,11 @@ export function unEscapeArrayArgs(args: string[]): string[] {
     const firstArg = args[0];
     if (args.length === 1 && firstArg?.startsWith("[")) {
         const parsed: unknown = JSON.parse(firstArg);
-        if (!Array.isArray(parsed) || !parsed.every((value: unknown) => typeof value === "string"))
-            throw new Error("Serialized array arguments must contain only strings.");
-        return parsed;
+        // Callers such as autopilot serialize mixed args (e.g. ["--stock-cash-frac", 0.1]); ns.run args arrive as text
+        // anyway, so accept primitives and stringify them. Only nested arrays/objects are rejected.
+        if (!Array.isArray(parsed) || !parsed.every((value: unknown) => ["string", "number", "boolean"].includes(typeof value)))
+            throw new Error("Serialized array arguments must contain only strings, numbers or booleans.");
+        return parsed.map((value: unknown) => String(value));
     }
     // Otherwise, args wrapped in quotes should have those quotes removed.
     const escapeChars = ['"', "'", "`"];
