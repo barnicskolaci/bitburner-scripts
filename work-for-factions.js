@@ -4491,6 +4491,11 @@ async function releaseCompletedGangCrime(ns, reset) {
 // One bounded idle pass, then rescan invitations and reputation. Never farm cash
 // instead of an active graft or Bladeburner action; never deliberately reset for NFG.
 async function tryIdleProgression(ns) {
+    // BN6/BN7: bladeburner.js waits for 100 in every combat stat before joining,
+    // and nothing else trains them. Use idle time for short gym blocks until then.
+    if ((currentBitnode === 6 || currentBitnode === 7) && !options['invites-only'] && !hasRedPillPurchased &&
+        await tryBladeburnerJoinTraining(ns))
+        return true;
     if (![1, 2, 3, 4, 5, 10, 11, 12].includes(currentBitnode) || options['invites-only'] ||
         options['get-invited-to-every-faction'] || hasRedPillPurchased)
         return false;
@@ -4550,6 +4555,19 @@ async function tryIdleProgression(ns) {
         return true;
     }
     return false;
+}
+async function tryBladeburnerJoinTraining(ns) {
+    const player = await getPlayerInfo(ns);
+    if (getMinCombatStat(player) >= 100)
+        return false;
+    playerInBladeburner = playerInBladeburner || await getNsDataValidated(ns, 'ns.bladeburner.inBladeburner()', null, null, value => parseBoolean(value, 'Bladeburner membership'));
+    if (playerInBladeburner)
+        return false;
+    const started = await tryAdaptiveCombatInvestment(ns, "Bladeburner join", null, 100);
+    if (started)
+        benchmarkWork(ns, "idle_progression", { action: "bladeburner-join-training",
+            strength: player.skills.strength, defense: player.skills.defense, dexterity: player.skills.dexterity, agility: player.skills.agility });
+    return started;
 }
 function idleCashPolicy(node, gap, moneyMultiplier) {
     if (!(moneyMultiplier > 0))
