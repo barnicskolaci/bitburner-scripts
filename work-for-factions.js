@@ -4496,7 +4496,7 @@ async function tryIdleProgression(ns) {
     if ((currentBitnode === 6 || currentBitnode === 7) && !options['invites-only'] && !hasRedPillPurchased &&
         await tryBladeburnerJoinTraining(ns))
         return true;
-    if (![1, 2, 3, 4, 5, 10, 11, 12].includes(currentBitnode) || options['invites-only'] ||
+    if (![1, 2, 3, 4, 5, 9, 10, 11, 12].includes(currentBitnode) || options['invites-only'] ||
         options['get-invited-to-every-faction'] || hasRedPillPurchased)
         return false;
     const player = await getPlayerInfo(ns), work = await getCurrentWorkInfo(ns);
