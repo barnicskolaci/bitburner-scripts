@@ -21,7 +21,7 @@ import { liquidateAugmentationStocks } from './helpers.js';
 import { evaluateNeuroFluxReset, quoteNeuroFluxLevels, inferNeuroFluxLevels, meetsInstallCount, queuedAugmentationPriceMultiplier } from './neuroflux-policy.js';
 import { adaptiveResetDecision as adaptiveResetDecisionPolicy } from './reset-install-policy.js';
 import { parseResetIntent } from './reset-intent-policy.js';
-import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy, getAugmentationPurchaseTotalCost } from './augmentation-budget-policy.js';
+import { getAffordablePrefixByPurchaseOrder as getAffordablePrefixByPurchaseOrderPolicy, getAugmentationPurchaseTotalCost, refillDroppedWithinBudget } from './augmentation-budget-policy.js';
 import { findPurchaseOrderPrereqIssues, formatPurchaseOrderPrereqIssues } from './augmentation-prereq-policy.js';
 import { getAugmentationBudgetDropCandidate, shouldDemoteRedPillBudgetPriority } from './augmentation-drop-policy.js';
 import { sortAugmentationsInPurchaseOrder } from './augmentation-order-policy.js';
@@ -2911,6 +2911,22 @@ async function managePurchaseableAugs(ns: NS, outputRows: string[], accessibleAu
             log(ns, `Dropping lower-priority aug from the purchase order: \"${augToDrop.name}\". New total cost: ${costAfter}`);
         }
     } while (restart);
+    // The trim above drops one aug at a time and never reconsiders it, so a cheap aug dropped while expensive ones
+    // were still planned stays out even when it fits again (BN7 2026-12-06: 3 augs for $12.1b of a $27.7b budget,
+    // Neurotrainer I fitting at $12.2b, install waiting for 5 for over 2 hours). Put such augs back.
+    if (bitNode != 8 && dropped.length > 0) {
+        const refilled = refillDroppedWithinBudget(purchaseableAugs, dropped.map(d => d.aug),
+            order => { const [, rep, aug] = computeCosts(normalizePurchaseOrderPrereqs(ns, order, 'budget refill candidate')); return rep + aug; },
+            budget, simulatedOwnedAugmentations);
+        if (refilled.length > purchaseableAugs.length) {
+            const readded = new Set(refilled.filter(aug => !purchaseableAugs.includes(aug)));
+            purchaseableAugs = normalizePurchaseOrderPrereqs(ns, refilled, 'purchase order after budget refill');
+            [purchaseFactionRepCosts, totalRepCost, totalAugCost] = computeCosts(purchaseableAugs);
+            dropped = dropped.filter(d => !readded.has(d.aug));
+            log(ns, `Re-added ${readded.size} dropped aug(s) that fit the budget after trimming: ${[...readded].map(a => a.name).join(", ")}. ` +
+                `New total cost: ${getCostString(totalAugCost, totalRepCost)}`);
+        }
+    }
 
     const bn3DaedalusBlockers = getBn3DaedalusBatchBlockers(purchaseableAugs);
     if (bn3DaedalusBlockers.length > 0 && purchaseableAugs.some(aug => aug.name == augTRP)) {

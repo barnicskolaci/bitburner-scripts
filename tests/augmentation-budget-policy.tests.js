@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { getAffordablePrefixByPurchaseOrder, getAugmentationPurchaseTotalCost } from '../augmentation-budget-policy.js';
+import { getAffordablePrefixByPurchaseOrder, getAugmentationPurchaseTotalCost, refillDroppedWithinBudget } from '../augmentation-budget-policy.js';
 
 const augs = [{ name: 'A', price: 100 }, { name: 'B', price: 100 }, { name: 'C', price: 50 }];
 const affordable = (budget, multiplier = 1.5, order = augs) =>
@@ -26,4 +26,25 @@ assert.equal(getAugmentationPurchaseTotalCost([{ price: 100 }, { price: 100 }, {
 assert.equal(getAugmentationPurchaseTotalCost([{ price: 100 }, { price: 25 }], 1), 125,
     'a unit multiplier leaves prices unscaled');
 
-console.log('14 augmentation budget policy checks passed');
+// Refill: price-descending order with a 1.9 count multiplier, as faction-manager sorts it.
+const byPrice = order => order.slice().sort((a, b) => b.price - a.price);
+const cost = order => getAugmentationPurchaseTotalCost(byPrice(order), 1.9);
+const big = { name: 'PCMatrix', price: 6000, prereqs: [] };
+const mid = { name: 'Neuroreceptor', price: 1650, prereqs: [] };
+const cheap = { name: 'Neurotrainer I', price: 12, prereqs: [] };
+const cheap2 = { name: 'Synaptic', price: 22, prereqs: [] };
+const needsMissing = { name: 'Combat Rib II', price: 1, prereqs: ['Combat Rib I'] };
+const refill = (planned, candidates, budget, owned) => refillDroppedWithinBudget(planned, candidates, cost, budget, owned)
+    .map(a => a.name).sort();
+assert.deepEqual(refill([big, mid], [cheap, cheap2], 12000), ['Neuroreceptor', 'Neurotrainer I', 'PCMatrix', 'Synaptic'],
+    'dropped cheap augs that fit with the remaining order are re-added');
+assert.deepEqual(refill([big, mid], [cheap, cheap2], cost([big, mid, cheap2])), ['Neuroreceptor', 'Neurotrainer I', 'PCMatrix'],
+    'the cheapest resulting total is added first, and nothing past the budget');
+assert.deepEqual(refill([big, mid], [cheap], cost([big, mid]) + 1), ['Neuroreceptor', 'PCMatrix'],
+    'an aug that does not fit stays dropped');
+assert.deepEqual(refill([big], [needsMissing], 1e9), ['PCMatrix'], 'missing prerequisites block a refill');
+assert.deepEqual(refill([big], [needsMissing], 1e9, ['Combat Rib I']), ['Combat Rib II', 'PCMatrix'],
+    'owned prerequisites allow a refill');
+assert.deepEqual(refill([big], [big], 1e9), ['PCMatrix'], 'planned augs are not added twice');
+
+console.log('20 augmentation budget policy checks passed');
