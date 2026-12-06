@@ -201,6 +201,7 @@ export async function main(ns) {
     let prioritizeHackForDaedalus = false, prioritizeHackForWd = false;
     let lastDaedalusJoinAttempt = 0;
     let lastScriptsCheck = 0; // Last time we got a listing of all running scripts
+    let lastWdCrackAttempt = 0; // Last time we tried to root w0r1d_d43m0n ourselves
     let homeRam = 0; // Amount of RAM on the home server, last we checked
     let killScripts = []; // A list of scripts flagged to be restarted due to changes in priority
     let criticalAutopilotRamReserve = 0; // Home RAM needed for autopilot's own temp-helper scripts.
@@ -920,7 +921,16 @@ export async function main(ns) {
         // We cannot technically destroy WD until we have root. If we recently reset, we may have to wait a bit
         // for daemon.js to get a little money, buy the crack tools, and nuke the server first.
         if (bnComplete) {
-            const caveRooted = ns.hasRootAccess("w0r1d_d43m0n");
+            let caveRooted = ns.hasRootAccess("w0r1d_d43m0n");
+            // Only hack.js roots servers, and it does not run while stanek.js holds home RAM for charging.
+            // Root the World Daemon ourselves (throttled) so a finished BN is not held up by the charge.
+            if (!caveRooted && Date.now() - lastWdCrackAttempt > 30000) {
+                lastWdCrackAttempt = Date.now();
+                const crackPid = launchScriptHelper(ns, '/Tasks/crack-host.js', ['w0r1d_d43m0n'], true, { silentSuccess: true });
+                if (crackPid)
+                    await waitForProcessToComplete(ns, crackPid);
+                caveRooted = ns.hasRootAccess("w0r1d_d43m0n");
+            }
             if (!caveRooted)
                 bnComplete = false;
         }
