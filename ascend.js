@@ -365,8 +365,10 @@ export async function main(ns) {
             }
         }
         // LAST PURCHASE: stop remaining local spenders, then exhaust the real cash/rep budget on NF.
-        if (allowFinalNf)
+        if (allowFinalNf) {
             await sweepNeuroFlux(ns, record, exclusions.factions);
+            await sweepLeftoverHomeUpgrades(ns, record);
+        }
         else if (installing)
             record("neuroflux_policy", { phase: "final-live-sweep", reason: "excluded-or-special-mode" });
         if (finalRedPill) {
@@ -448,6 +450,28 @@ async function sweepNeuroFlux(ns, record, factions, minimum = 0, queuePriceMulti
     catch (e) {
         record('neuroflux_policy', { phase: 'final-live-sweep', reason: 'error', error: String(e) });
         log(ns, `WARNING: Final NeuroFlux sweep failed: ${String(e)}`, true, 'warning');
+    }
+}
+// After the NF sweep (spenders already stopped) any cash left is wiped by the reset, while home RAM and cores persist
+// across installs. BN9 2026-12-06: 20:42 left $29.1b and 21:11 left $17.5b unspent while home 1024->2048 cost $15.9b
+// (refused earlier on ROI) and a second core $7.5b. Spend only what is left: no ROI check, since the alternative is $0.
+async function sweepLeftoverHomeUpgrades(ns, record) {
+    try {
+        const result = await queryData(ns, `(()=>{const s=ns.singularity,cash=()=>ns.getServerMoneyAvailable("home");` +
+            `const cashBefore=cash(),ramBefore=ns.getServerMaxRam("home");let ram=0,cores=0;` +
+            `for(let i=0;i<30&&s.getUpgradeHomeRamCost()<=cash()&&s.upgradeHomeRam();i++)ram++;` +
+            `for(let i=0;i<8&&s.getUpgradeHomeCoresCost()<=cash()&&s.upgradeHomeCores();i++)cores++;` +
+            `return {ram,cores,ramBefore,ramAfter:ns.getServerMaxRam("home"),cashBefore,cashAfter:cash()};})()`, (value) => {
+            if (typeof value !== 'object' || value === null)
+                throw new TypeError('Expected a home upgrade sweep result.');
+            return value;
+        }, '/Temp/final-home-upgrade-sweep.txt');
+        record('home_leftover_sweep', { phase: 'final-live-sweep', ...result });
+        if (result.ram || result.cores)
+            log(ns, `INFO: Spent leftover cash on ${result.ram} home RAM and ${result.cores} core upgrade(s) before reset.`, true, 'info');
+    }
+    catch (e) {
+        record('home_leftover_sweep', { phase: 'final-live-sweep', reason: 'error', error: String(e) });
     }
 }
 // Runs in one RAM-dodged helper: read actual game values after every successful purchase.
