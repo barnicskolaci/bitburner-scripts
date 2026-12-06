@@ -220,8 +220,11 @@ export async function main(ns: NS): Promise<void> {
     const stasis = String(options.stasis);
     const interval = Math.max(1000, Number(options.interval) || 30000);
     const darkweb = "darkweb";
-    const generation=Math.max(1,Number(ns.read("refresh-generation.txt"))||0);
+    let generation=Math.max(1,Number(ns.read("refresh-generation.txt"))||0);
     options.refreshGeneration=generation;
+    const ownSource=ns.read(ns.getScriptName());
+    const codeFiles=[worker,"darknet-solver-policy.js",phishingWorker,migrationWorker,stockWorker,"stock-influence-policy.js",
+        stormWorker,stasis,"share-home-worker.js"];
     let loggedWorkerAlreadyRunning = false;
     let loggedWorkerLaunchFailed = false;
     const loggedHelperStatus: Record<string, string> = {};
@@ -249,6 +252,19 @@ export async function main(ns: NS): Promise<void> {
 
     while (true) {
         try {
+            // An update (git-pull) replaced this script: restart so the new version runs.
+            if(ns.read(ns.getScriptName())!==ownSource){
+                terminalLog(ns, options, `INFO: ${ns.getScriptName()} was updated; restarting.`);
+                ns.spawn(ns.getScriptName(), { threads: 1, spawnDelay: 100 }, ...ns.args);
+                return;
+            }
+            // Darknet scripts changed on home: raise the refresh generation so running workers are replaced.
+            const nextGeneration=refreshGenerationForCode(ns,codeFiles,generation);
+            if(nextGeneration!==generation){
+                terminalLog(ns, options, `INFO: Darknet scripts changed; refresh generation ${generation} -> ${nextGeneration}.`);
+                generation=nextGeneration;
+                options.refreshGeneration=generation;
+            }
             await collectKarma(ns);
             if (!ns.dnet.isDarknetServer(darkweb)) {
                 terminalLog(ns, options, "INFO: Darknet is not unlocked yet. Buy DarkscapeNavigator.exe and rerun.");
@@ -573,4 +589,21 @@ function booleanFlag(flags: FlagValues, name: string): boolean {
     const value = flags[name];
     if (typeof value !== 'boolean') throw new TypeError(`Expected --${name} to be a boolean`);
     return value;
+}
+
+const CODE_SIGNATURE_FILE="/Temp/darknet-code-signature.txt";
+/** Returns the refresh generation to use: bumped (and saved) when any darknet script on home changed. */
+export function refreshGenerationForCode(ns: NS, files: readonly string[], generation: number): number {
+    const signature=codeSignature(files.filter(Boolean).map(file=>file+":"+ns.read(file)).join("|"));
+    if(ns.read(CODE_SIGNATURE_FILE)===signature)return generation;
+    const next=Math.max(generation,Number(ns.read("refresh-generation.txt"))||0)+1;
+    ns.write("refresh-generation.txt",String(next),"w");
+    ns.write(CODE_SIGNATURE_FILE,signature,"w");
+    return next;
+}
+
+function codeSignature(text: string): string {
+    let hash=2166136261;
+    for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,16777619);}
+    return `${text.length}:${(hash>>>0).toString(16)}`;
 }
