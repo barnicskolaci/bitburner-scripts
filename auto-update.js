@@ -90,6 +90,15 @@ export async function main(ns) {
         const deadline = Date.now() + 10 * 60000;
         while (ns.isRunning(pullPid) && Date.now() < deadline) await ns.sleep(1000);
         if (ns.isRunning(pullPid)) { ns.kill(pullPid); log(ns, "WARN: git-pull.js timed out"); continue; }
+        // The pull takes ~15 s; work-for-factions can start an infiltration meanwhile. Killing it mid-run
+        // strands the game on the sidebar-less infiltration page (casino-roulette then fails, 2026-12-07 20:30).
+        const busyDeadline = Date.now() + 10 * 60000;
+        let lateBusy = ns.ps("home").find(p => busyPattern.test(p.filename) && p.filename !== "git-pull.js");
+        if (lateBusy) log(ns, `update ${sha.slice(0, 7)} pulled; waiting for ${lateBusy.filename} before restart`);
+        while (lateBusy && Date.now() < busyDeadline) {
+            await ns.sleep(500);
+            lateBusy = ns.ps("home").find(p => busyPattern.test(p.filename) && p.filename !== "git-pull.js");
+        }
         ns.write(shaFile, sha, "w");
         ns.write(pendingFile, "", "w");
         restart(ns, sha);
