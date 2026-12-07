@@ -473,6 +473,11 @@ export function evaluateResetHomeRam({ cash, protectedCost = 0, cost, homeRam, r
     if (lastPurchase?.nodeStart === reset.lastNodeReset && lastPurchase?.augStart === reset.lastAugReset &&
         now >= lastPurchase.ts && now - lastPurchase.ts < 120000)
         return { allow: false, reason: "recent-expansion" };
+    // The reset sweeps every unprotected dollar into optional augs/NF that are gone after the next
+    // install. Permanent home RAM within the AGENTS.md 10% cap beats that even without a money-lane ROI
+    // (e.g. BN9 World Daemon hybrid XP: $1.5T swept at 13:16Z on 2026-12-07 while 4->8TB at $158.6b was refused).
+    if (cost <= .10 * (cash - protectedCost))
+        return { allow: true, reason: "reset-surplus-permanent-ram" };
     return evaluateInfrastructure({ kind: "home", snapshot, reset, now, lastPurchase, cost, addedRam: homeRam, cash, reserve: protectedCost, homeRam });
 }
 export function checkResetHomeRam(ns, inputs) {

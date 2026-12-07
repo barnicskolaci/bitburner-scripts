@@ -12,6 +12,11 @@ ok(evaluateResetHomeRam({...a,snapshot:null}).reason==="missing-or-stale-schedul
 ok(evaluateResetHomeRam({...a,homeRam:4096,snapshot:null}).reason==="missing-or-stale-scheduler","no ROI waiver at reset without a measured target");
 ok(evaluateResetHomeRam({...a,lastPurchase:{nodeStart:1,augStart:2,ts:99000}}).reason==="recent-expansion","one upgrade");
 ok(evaluateResetHomeRam({...a,cost:2e11,protectedCost:7e11}).reason==="cash-fraction-limit","cash cap");
+// 2026-12-07 BN9 WD reset: $1.6T after liquidation, $7.5b batch, 4->8TB $158.6b, hybrid lane not saturated.
+const wd={...a,cash:1606e9,protectedCost:7.5e9,cost:158.6e9,homeRam:4096,snapshot:{...s,homeRam:4096,productiveUtilization:.48}};
+ok(evaluateResetHomeRam(wd).reason==="reset-surplus-permanent-ram","permanent RAM within 10% of swept surplus");
+ok(evaluateResetHomeRam({...wd,cash:1400e9}).reason==="no-sustained-productive-pressure","over 10% still needs ROI");
+ok(evaluateResetHomeRam({...wd,lastPurchase:{nodeStart:1,augStart:2,ts:99000}}).reason==="recent-expansion","waiver keeps one-upgrade guard");
 function mock({positions=[2,0],pid=1,throws=false,expired=false}={}){
     let p=0,launches=0,alive=false,files={};
     const ns={pid:8,read:f=>files[f]??"",write:async(f,v)=>{files[f]=v;},run:()=>{launches++;alive=!!pid;return pid;},
