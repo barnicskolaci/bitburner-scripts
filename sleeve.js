@@ -438,7 +438,7 @@ async function mainLoop(ns) {
             followPlayerSleeve ??= i; // Skips assignment if previously assigned
     }
     followPlayerSleeve ??= 0; // If all have shock, use the first sleeve
-    if (resetInfo.currentNode === 3 && Date.now() - (lastSleeveBenchmark || 0) >= 60000) {
+    if (Date.now() - (lastSleeveBenchmark || 0) >= (resetInfo.currentNode === 3 ? 60000 : 300000)) {
         lastSleeveBenchmark = Date.now();
         writeBenchmark(ns, { event: "sleeve_progress", sleeves: sleeveInfo.map((s, i) => ({ i, shock: s.shock, sync: s.sync, skills: s.skills, task: task[i] })) }, "sleeve", resetInfo);
     }
