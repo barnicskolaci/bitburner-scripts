@@ -17,7 +17,7 @@ import {
     getHackPerformanceSnapshot, getHackThreadAdjustment, getHackThreadsNeeded, getOptimalPacedCycles,
     getBestXpFarmTarget as getBestXpFarmTargetPolicy, getXpFarmTargetsByExp as getXpFarmTargetsByExpPolicy,
     getWeakenThreadsNeededAfterGrowth, getWeakenThreadsNeededAfterTheft,
-    isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads,
+    isViableMoneyTarget as isViableMoneyTargetPolicy, scalePrepGrowAndWeakenThreads, hackTargetsFile,
 } from './hack-schedule-policy.js';
 
 // Dedicated hacking/prep/targeting runner. daemon.js launches this as a separate Netscript process.
@@ -1119,6 +1119,11 @@ export async function main(ns: NS): Promise<void> {
                     network=getNetworkStats();
                     utilizationPercent=network.totalMaxRam>0?network.totalUsedRam/network.totalMaxRam:0;
                     lastEconomyBenchmark = Date.now();
+                    try {
+                        // daemon.js boosts only servers listed here with hacknet hashes.
+                        await ns.write(hackTargetsFile,JSON.stringify({ts:Date.now(),targeting:targeting.map(t=>t.name)}),"w");
+                        if (daemonHost !== "home") await ns.scp(hackTargetsFile,"home",daemonHost ?? 'home');
+                    } catch {}
                     try {
                         const mode = xpOnly ? "xp" : moneyFocus ? "money" : "normal";
                         // Sample only on the existing minute heartbeat. Ignore helper and XP RAM as investment demand.

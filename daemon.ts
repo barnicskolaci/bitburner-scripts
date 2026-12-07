@@ -3,6 +3,7 @@ import { writeBenchmark } from './benchmark-policy.js';
 import { readPolicyOverrides, isScriptDisabledByOverrides } from './policy-overrides.js';
 import { cloudSpendingRevision, getTrackedCloudSpend, refreshCloudSpending, remainingCloudBudget, currentIncome, incomePurchaseCap, remainingIncomeBudget, homeShareLeaseFile, activeDirectRepTarget, homeSharePlan, readSleeveFunding } from './infrastructure-policy.js';
 import { automatedProfitReportFile } from './profit-analysis-policy.js';
+import { hackTargetsFile, pickHashBoostServer } from './hack-schedule-policy.js';
 import { progressionHomeRamFloor, hackRunnerHomeRamFloor, workForFactionsHomeSlot } from './victory-policy.js';
 // INFRASTRUCTURE-ECONOMY-V1
 import {
@@ -917,6 +918,8 @@ export async function main(ns: NS) {
             }
         }
 
+        // Last time (ms) hack.js reported each server among its live targets.
+        const hashBoostTargetsSeen = new Map<string, number>();
         function getAutopilotSpendHashesArgs() {
             if (!(9 in dictSourceFiles)) return null;
             const repTarget = (() => {
@@ -929,9 +932,15 @@ export async function main(ns: NS) {
             if (0 == bitNodeMults.ScriptHackMoney * bitNodeMults.ScriptHackMoneyGain) return null;
             const candidates = Object.values(dictServerProfitInfo || {})
                 .filter(target => (dictServerRequiredHackinglevels?.[target.hostname] ?? Number.POSITIVE_INFINITY) <= playerHackSkill());
-            const firstCandidate = candidates[0];
-            if (!firstCandidate) return null;
-            const best = candidates.reduce((currentBest, target) => target.gainRate > currentBest.gainRate ? target : currentBest, firstCandidate);
+            try {
+                const report = JSON.parse(ns.read(hackTargetsFile) || "null");
+                if (report && Number.isFinite(report.ts) && Array.isArray(report.targeting))
+                    for (const host of report.targeting)
+                        if (typeof host === "string") hashBoostTargetsSeen.set(host, Math.max(hashBoostTargetsSeen.get(host) ?? 0, report.ts));
+            } catch {}
+            // Boosting a server hack.js never targets wastes every hash (BN9: rho-construction boosted all node, never hacked).
+            const best = pickHashBoostServer(candidates, hashBoostTargetsSeen, Date.now());
+            if (!best) return null;
             const threshold = Number(options['spend-hashes-on-server-hacking-threshold']);
             if (best.gainRate <= threshold && bitNodeN != 9) return null;
             const args: ScriptArg[] = ["--liquidate", "--spend-on-server", best.hostname, "--spend-on", "Increase_Maximum_Money"];

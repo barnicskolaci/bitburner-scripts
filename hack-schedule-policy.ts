@@ -291,3 +291,23 @@ export function buildHackBatchTiming(
     secondWeakenEnd: t4SecondWeakenResolvesAt,
   };
 }
+
+/** hack.js writes {ts, targeting} here every minute so daemon only boosts servers that are actually hacked. */
+export const hackTargetsFile = "/Temp/hack-targets.txt";
+
+export interface HashBoostCandidate { hostname: string; gainRate: number; }
+
+/**
+ * Choose the server to spend hashes on (Increase Maximum Money / Reduce Minimum Security).
+ * Only servers hack.js targeted within `windowMs` qualify, best gainRate first; null when none did.
+ * Without any target report (older hack.js), fall back to the overall best gainRate.
+ */
+export function pickHashBoostServer<T extends HashBoostCandidate>(candidates: T[],
+        recentTargets: ReadonlyMap<string, number> | null, now: number, windowMs = 15 * 60 * 1000): T | null {
+    const best = (list: T[]) => list.reduce<T | null>((top, t) => !top || t.gainRate > top.gainRate ? t : top, null);
+    if (!recentTargets || recentTargets.size === 0) return best(candidates);
+    return best(candidates.filter(t => {
+        const seen = recentTargets.get(t.hostname);
+        return seen !== undefined && now - seen <= windowMs;
+    }));
+}
