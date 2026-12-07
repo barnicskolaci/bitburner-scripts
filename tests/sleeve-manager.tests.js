@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { autocomplete, main } from '../sleeve.js';
+import { autocomplete, main, playerGymStat } from '../sleeve.js';
 
 const helperSource = readFileSync(new URL('../helpers.js', import.meta.url), 'utf8');
 
@@ -50,4 +50,10 @@ assert.ok(noSleeveAccess.calls.commands.every(({ expression }) =>
     expression.includes('ns.ps(') || expression.includes('getOwnedSourceFiles()') || expression === 'ns.getResetInfo()'));
 assert.deepEqual(noSleeveAccess.calls.sleeps, [], 'no game loop starts without BN10/SF10 access');
 
-console.log('2 sleeve manager argument and BN10-access checks passed');
+assert.equal(playerGymStat({ type: 'CLASS', classType: 'agi' }), 'agi', 'player gym workout is mirrored by sleeves');
+assert.equal(playerGymStat({ type: 'CLASS', classType: 'Strength' }), 'str');
+assert.equal(playerGymStat({ type: 'CLASS', classType: 'Algorithms' }), null, 'university study is not gym training');
+assert.equal(playerGymStat({ type: 'FACTION' }), null);
+assert.equal(playerGymStat(null), null);
+
+console.log('3 sleeve manager argument, BN10-access and gym-mirroring checks passed');

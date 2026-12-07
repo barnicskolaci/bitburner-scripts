@@ -108,7 +108,7 @@ function parseSleeveWork(value) {
     if (!isRecord(value))
         throw new TypeError('Invalid current work information.');
     const work = {};
-    for (const key of ['type', 'factionName', 'companyName']) {
+    for (const key of ['type', 'factionName', 'companyName', 'classType']) {
         const entry = value[key];
         if (entry !== undefined) {
             if (typeof entry !== 'string')
@@ -499,6 +499,14 @@ const gangBlock = 1800, gangStep = 60, gangHorizon = 48 * 3600;
 const ix = (values, j) => values[j] ?? 0;
 const gangSkill = (xp, mult) => Math.max(1, Math.floor(mult * (32 * Math.log(Math.max(0, xp) + 534.6) - 200)));
 const gangInt = (intel, weight) => 1 + weight * Math.pow(Math.max(0, intel), .8) / 600;
+/** Gym stat the player is training right now ('str'|'def'|'dex'|'agi'), or null when not at a gym.
+ * Synchronized sleeves share their gym XP with the player, so they can speed up a combat-stat gate. */
+export function playerGymStat(work) {
+    if (work?.type !== "CLASS")
+        return null;
+    const stat = String(work.classType ?? "").toLowerCase().slice(0, 3);
+    return ["str", "def", "dex", "agi"].includes(stat) ? stat : null;
+}
 function numberMap(value) {
     const result = {};
     for (const [k, v] of Object.entries(value))
@@ -928,6 +936,17 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
     if (needsGangKarma) {
         const crime = await bestKarmaCrime(ns, sleeve);
         return await crimeTask(ns, crime ?? "Homicide", i, sleeve, "we want gang karma");
+    }
+    // The player is gym-training a combat stat (e.g. a faction's combat gate): sleeve gym XP is shared with the player
+    // (scaled by sync), which beats the Bladeburner fallback tasks below when the player is not doing Bladeburner work.
+    const gymStat = playerGymStat(playerWorkInfo);
+    if (gymStat && !options['disable-training'] && !options.crime) {
+        const gym = ns.enums.LocationName.Sector12PowerhouseGym;
+        const travel = sleeve.city !== ns.enums.CityName.Sector12 ? cityTravelCost : 0;
+        if (canAffordSleeveSpend(playerInfo, trainingReserve, travel + 12000 * numSleeves) &&
+            (!travel || await getNsDataThroughFile(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', null, [i, ns.enums.CityName.Sector12])))
+            return [`train ${gymStat} (${gym})`, `ns.sleeve.setToGymWorkout(ns.args[0], ns.args[1], ns.args[2])`,
+                [i, gym, gymStat], `sharing gym XP with the player, who is training ${gymStat}`];
     }
     // If the player is in bladeburner, and has already unlocked gangs with Karma, generate contracts and operations
     if (playerInBladeburner) {
