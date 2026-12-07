@@ -272,6 +272,8 @@ export async function main(ns: NS): Promise<string | void> {
         const queued = countQueuedNeuroFlux(installed, purchased);
         if (queued < minimumNeuroFlux)
             return log(ns, `WARNING: Only ${queued}/${minimumNeuroFlux} NeuroFlux levels queued. Keeping the current cycle.`, true, 'warning');
+        // World Daemon installs take this path; cash left after a rep-capped NF sweep is wiped by the reset.
+        await sweepLeftoverHomeUpgrades(ns, record);
         await finishInstall(ns, options, purchased, false);
         return;
     }
