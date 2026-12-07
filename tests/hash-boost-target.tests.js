@@ -17,7 +17,10 @@ assert.equal(pickHashBoostServer(candidates, seen, now)?.hostname, 'phantasy', '
 // A target that dropped out briefly still counts within the window, so the choice does not flap.
 assert.equal(pickHashBoostServer(candidates, new Map([['phantasy', now - 14 * minute], ['n00dles', now]]), now)?.hostname, 'phantasy');
 // Older than the window: no longer eligible.
-assert.equal(pickHashBoostServer(candidates, new Map([['phantasy', now - 16 * minute], ['n00dles', now]]), now)?.hostname, 'n00dles');
+assert.equal(pickHashBoostServer(candidates, new Map([['phantasy', now - 16 * minute], ['max-hardware', now]]), now)?.hostname, 'max-hardware');
+// Only a weak bootstrap target is live (n00dles right after an install): not worth boosting, sell hashes instead.
+assert.equal(pickHashBoostServer(candidates, new Map([['phantasy', now - 16 * minute], ['n00dles', now]]), now), null);
+assert.equal(pickHashBoostServer(candidates, new Map([['n00dles', now]]), now, undefined, 0), candidates[3], 'share floor can be disabled');
 
 // Targets reported, but none are candidates (or all stale): boost nothing.
 assert.equal(pickHashBoostServer(candidates, new Map([['foodnstuff', now]]), now), null);

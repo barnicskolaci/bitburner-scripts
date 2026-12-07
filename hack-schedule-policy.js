@@ -143,14 +143,21 @@ export const hackTargetsFile = "/Temp/hack-targets.txt";
 /**
  * Choose the server to spend hashes on (Increase Maximum Money / Reduce Minimum Security).
  * Only servers hack.js targeted within `windowMs` qualify, best gainRate first; null when none did.
+ * A targeted server whose gainRate is below `minShareOfBest` of the best candidate is not worth boosting
+ * (BN9: after an install hack.js targeted only n00dles for 30+ min while the rest prepped, and every hash
+ * went to n00dles max money for ~$50/s instead of being sold for ~$440k/s); null then too.
  * Without any target report (older hack.js), fall back to the overall best gainRate.
  */
-export function pickHashBoostServer(candidates, recentTargets, now, windowMs = 15 * 60 * 1000) {
+export function pickHashBoostServer(candidates, recentTargets, now, windowMs = 15 * 60 * 1000, minShareOfBest = 0.1) {
     const best = (list) => list.reduce((top, t) => !top || t.gainRate > top.gainRate ? t : top, null);
+    const overall = best(candidates);
     if (!recentTargets || recentTargets.size === 0)
-        return best(candidates);
-    return best(candidates.filter(t => {
+        return overall;
+    const pick = best(candidates.filter(t => {
         const seen = recentTargets.get(t.hostname);
         return seen !== undefined && now - seen <= windowMs;
     }));
+    if (!pick || !overall)
+        return null;
+    return pick.gainRate >= minShareOfBest * overall.gainRate ? pick : null;
 }
