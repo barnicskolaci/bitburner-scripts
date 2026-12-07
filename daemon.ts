@@ -929,9 +929,10 @@ export async function main(ns: NS) {
             if (repTarget?.updated && Date.now() - repTarget.updated < 2 * 60 * 1000)
                 return ["--liquidate", "--spend-on", "Generate_Coding_Contract"];
             if (Date.now() - resetInfo.lastAugReset < options['time-before-boosting-best-hack-server']) return null;
-            // No boost target: run the default spender (sell for money near capacity) rather than returning null,
-            // which left an earlier instance running with stale args (BN9: coding contracts long after the rep target ended).
-            const noBoostArgs: ScriptArg[] = [];
+            // No boost target: sell hashes for money as they accrue, rather than returning null, which left an earlier
+            // instance running with stale args (BN9: coding contracts long after the rep target ended). Plain [] only sold
+            // near capacity and otherwise bought cache upgrades, hoarding hashes (BN9: ~8.7 h/s, hacknet income flat 35 min).
+            const noBoostArgs: ScriptArg[] = ["--liquidate"];
             if (0 == bitNodeMults.ScriptHackMoney * bitNodeMults.ScriptHackMoneyGain) return noBoostArgs;
             const candidates = Object.values(dictServerProfitInfo || {})
                 .filter(target => (dictServerRequiredHackinglevels?.[target.hostname] ?? Number.POSITIVE_INFINITY) <= playerHackSkill());
