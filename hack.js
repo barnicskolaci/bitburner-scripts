@@ -2377,7 +2377,7 @@ export async function main(ns) {
                     hybridAllocation.fraction = .1;
                     hybridAllocation.reason = "world-daemon-final-xp";
                 }
-                else if (world.mode === "multipliers" && !world.resetApproved && Number.isFinite(world.currentSeconds) && world.currentSeconds > 3600) {
+                else if (world.mode === "multipliers" && !world.resetApproved && world.cashLimited !== false && Number.isFinite(world.currentSeconds) && world.currentSeconds > 3600) {
                     hybridAllocation.desired = Math.max(.75, hybridAllocation.desired);
                     hybridAllocation.fraction = Math.max(.75, hybridAllocation.fraction);
                     hybridAllocation.reason = "world-daemon-multiplier-funding";

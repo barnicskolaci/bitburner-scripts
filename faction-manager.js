@@ -1834,11 +1834,19 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
         const gain = (list, k) => list.reduce((n, name) => n * Number(augmentationData[name]?.stats?.[k] || 1), 1);
         const uniquePlan = worldDaemonResetValue({ ...input, levelGain: gain(names, "hacking"), expGain: gain(names, "hacking_exp") });
         const nf = augmentationData[strNF];
-        const quote = getOptions()['neuroflux-disabled'] || explicitNoNeuroFlux ||
-            getOptions()['omit-aug'].some(a => a.replaceAll("_", " ") === strNF) ? { levels: 0, cost: 0 } :
-            quoteNeuroFluxLevels({ budget: Math.max(0, getPlayerData().money + stockValue - getReservedCash()),
-                price: nf?.price ?? Number.NaN, repRequired: nf?.reputation ?? Number.NaN, supplierRep: factionData[nf?.getFromJoined() ?? ""]?.reputation ?? Number.NaN,
+        const nfDisabled = !!(getOptions()['neuroflux-disabled'] || explicitNoNeuroFlux ||
+            getOptions()['omit-aug'].some(a => a.replaceAll("_", " ") === strNF));
+        const nfBudget = Math.max(0, getPlayerData().money + stockValue - getReservedCash());
+        const nfSupplierRep = factionData[nf?.getFromJoined() ?? ""]?.reputation ?? Number.NaN;
+        const quote = nfDisabled ? { levels: 0, cost: 0 } :
+            quoteNeuroFluxLevels({ budget: nfBudget,
+                price: nf?.price ?? Number.NaN, repRequired: nf?.reputation ?? Number.NaN, supplierRep: nfSupplierRep,
                 queuePriceMultiplier: augCountMult ?? 0 });
+        // Cash only helps the daemon route when the next NeuroFlux level is blocked by
+        // price rather than reputation. Otherwise hack.ts must keep its RAM on XP.
+        const nfStep = 1.14 * (augCountMult ?? Number.NaN);
+        const nfCashLimited = !nfDisabled && Number(nf?.reputation) * 1.14 ** quote.levels <= nfSupplierRep &&
+            Number(nf?.price) * nfStep ** quote.levels > nfBudget - quote.cost;
         const nfLevelGain = Number(nf?.stats?.['hacking'] ?? 1), nfExpGain = Number(nf?.stats?.['hacking_exp'] ?? 1);
         const nfQueued = status.awaiting_install_count_nf || 0;
         const nfPlan = worldDaemonResetValue({ ...input,
@@ -1854,7 +1862,7 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                 augStart: resetInfo.lastAugReset, target, hacking: input.hacking,
                 currentSeconds: Number.isFinite(plan.currentSeconds) ? plan.currentSeconds : null,
                 resetApproved: plan.allow, mode: Number.isFinite(plan.currentSeconds) && (plan.currentSeconds ?? Number.NaN) <= 3600 ?
-                    "finish-xp" : "multipliers", nfLevels: quote.levels }), "w");
+                    "finish-xp" : "multipliers", nfLevels: quote.levels, cashLimited: nfCashLimited }), "w");
         }
         catch { }
         state.installCountdown = 0;
