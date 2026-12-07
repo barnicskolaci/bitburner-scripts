@@ -507,6 +507,11 @@ export function playerGymStat(work) {
     const stat = String(work.classType ?? "").toLowerCase().slice(0, 3);
     return ["str", "def", "dex", "agi"].includes(stat) ? stat : null;
 }
+/** True when the player is studying hacking at a university (e.g. a Daedalus hacking-level rush).
+ * Synchronized sleeves share their study XP with the player, so they can speed that up too. */
+export function playerStudiesHacking(work) {
+    return work?.type === "CLASS" && /^(algorithms|study computer science)$/i.test(String(work.classType ?? ""));
+}
 function numberMap(value) {
     const result = {};
     for (const [k, v] of Object.entries(value))
@@ -947,6 +952,15 @@ async function pickSleeveTask(ns, playerInfo, playerWorkInfo, resetInfo, i, slee
             (!travel || await getNsDataThroughFile(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', null, [i, ns.enums.CityName.Sector12])))
             return [`train ${gymStat} (${gym})`, `ns.sleeve.setToGymWorkout(ns.args[0], ns.args[1], ns.args[2])`,
                 [i, gym, gymStat], `sharing gym XP with the player, who is training ${gymStat}`];
+    }
+    // Same for university study (the player studies Algorithms while rushing hacking levels, e.g. for Daedalus).
+    if (playerStudiesHacking(playerWorkInfo) && !options['disable-training'] && !options.crime) {
+        const univ = ns.enums.LocationName.VolhavenZBInstituteOfTechnology;
+        const travel = sleeve.city !== ns.enums.CityName.Volhaven ? cityTravelCost : 0;
+        if (canAffordSleeveSpend(playerInfo, trainingReserve, travel + 12000 * numSleeves) &&
+            (!travel || await getNsDataThroughFile(ns, 'ns.sleeve.travel(ns.args[0], ns.args[1])', null, [i, ns.enums.CityName.Volhaven])))
+            return [`study hacking (${univ})`, `ns.sleeve.setToUniversityCourse(ns.args[0], ns.args[1], ns.args[2])`,
+                [i, univ, ns.enums.UniversityClassType.algorithms], `sharing study XP with the player, who is studying hacking`];
     }
     // If the player is in bladeburner, and has already unlocked gangs with Karma, generate contracts and operations
     if (playerInBladeburner) {

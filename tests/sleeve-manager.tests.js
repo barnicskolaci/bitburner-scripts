@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { autocomplete, main, playerGymStat } from '../sleeve.js';
+import { autocomplete, main, playerGymStat, playerStudiesHacking } from '../sleeve.js';
 
 const helperSource = readFileSync(new URL('../helpers.js', import.meta.url), 'utf8');
 
@@ -55,5 +55,9 @@ assert.equal(playerGymStat({ type: 'CLASS', classType: 'Strength' }), 'str');
 assert.equal(playerGymStat({ type: 'CLASS', classType: 'Algorithms' }), null, 'university study is not gym training');
 assert.equal(playerGymStat({ type: 'FACTION' }), null);
 assert.equal(playerGymStat(null), null);
+assert.equal(playerStudiesHacking({ type: 'CLASS', classType: 'Algorithms' }), true, 'hacking study is mirrored by sleeves');
+assert.equal(playerStudiesHacking({ type: 'CLASS', classType: 'Leadership' }), false);
+assert.equal(playerStudiesHacking({ type: 'CLASS', classType: 'agi' }), false);
+assert.equal(playerStudiesHacking(null), false);
 
 console.log('3 sleeve manager argument, BN10-access and gym-mirroring checks passed');
