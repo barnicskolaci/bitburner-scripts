@@ -934,8 +934,11 @@ export async function main(ns) {
                 return ["--liquidate", "--spend-on", "Generate_Coding_Contract"];
             if (Date.now() - resetInfo.lastAugReset < options['time-before-boosting-best-hack-server'])
                 return null;
+            // No boost target: run the default spender (sell for money near capacity) rather than returning null,
+            // which left an earlier instance running with stale args (BN9: coding contracts long after the rep target ended).
+            const noBoostArgs = [];
             if (0 == bitNodeMults.ScriptHackMoney * bitNodeMults.ScriptHackMoneyGain)
-                return null;
+                return noBoostArgs;
             const candidates = Object.values(dictServerProfitInfo || {})
                 .filter(target => (dictServerRequiredHackinglevels?.[target.hostname] ?? Number.POSITIVE_INFINITY) <= playerHackSkill());
             try {
@@ -949,10 +952,10 @@ export async function main(ns) {
             // Boosting a server hack.js never targets wastes every hash (BN9: rho-construction boosted all node, never hacked).
             const best = pickHashBoostServer(candidates, hashBoostTargetsSeen, Date.now());
             if (!best)
-                return null;
+                return noBoostArgs;
             const threshold = Number(options['spend-hashes-on-server-hacking-threshold']);
             if (best.gainRate <= threshold && bitNodeN != 9)
-                return null;
+                return noBoostArgs;
             const args = ["--liquidate", "--spend-on-server", best.hostname, "--spend-on", "Increase_Maximum_Money"];
             if ((dictServerMinSecurityLevels?.[best.hostname] ?? 1) > 2)
                 args.push("--spend-on", "Reduce_Minimum_Security");
