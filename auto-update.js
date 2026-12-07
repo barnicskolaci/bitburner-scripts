@@ -11,6 +11,7 @@ const configFile = "auto-update.txt";
 const shaFile = "auto-update-sha.txt";
 const logFile = "auto-update-log.txt";
 const lastCheckFile = "auto-update-last-check.txt"; // ms timestamp of the last GitHub check, survives restarts
+const pendingFile = "auto-update-pending.txt"; // head seen but blocked by a busy script, survives restarts
 const argsSchema = [
     ["github", "barnicskolaci"],
     ["repository", "bitburner-scripts"],
@@ -19,7 +20,8 @@ const argsSchema = [
     ["now", false],
     ["disable", false],
 ];
-// Scripts that drive the UI or are mid-reset: never restart underneath them, retry a minute later.
+// Scripts that drive the UI or are mid-reset: never restart underneath them; recheck every few seconds
+// so the short gaps between back-to-back infiltration runs are caught.
 // Long-lived helpers are deliberately absent: go.js (IPvGO), infiltrate.js (setInterval UI hook), graft-manager.js.
 const busyPattern = /(?:^|\/)(?:infiltration-runner|money-infiltration|casino(?:-roulette|-blackjack)?|ascend|git-pull)\.js$/;
 
@@ -52,7 +54,14 @@ export async function main(ns) {
     // interval from the last real check instead.
     const lastCheck = Number(ns.read(lastCheckFile)) || 0;
     let wait = flags.now ? 0 : Math.max(0, Math.min(cfg.interval * 60000, lastCheck + cfg.interval * 60000 - Date.now()));
-    let pending = null; // head already fetched while a busy script blocked the deploy: recheck locally, not via GitHub
+    // Head already fetched while a busy script blocked the deploy: recheck locally, not via GitHub.
+    // Kept across restarts: in the World Daemon phase infiltration runs back to back and was on home at
+    // every 1-min recheck for 50+ min, while the infiltration-free minutes right after each install were
+    // spent sleeping out the 20-min interval. A pending head now deploys as soon as the updater starts.
+    let pending = ns.read(pendingFile).trim() || null;
+    if (pending && pending === ns.read(shaFile).trim()) pending = null;
+    if (pending) wait = 0;
+    let lastWaitLog = 0;
     while (true) {
         await ns.sleep(wait);
         wait = cfg.interval * 60000;
@@ -63,12 +72,16 @@ export async function main(ns) {
             try { sha = await headSha(cfg); }
             catch (e) { log(ns, `WARN: could not read branch head: ${e}`); continue; }
         }
-        if (sha === ns.read(shaFile).trim()) continue;
+        if (sha === ns.read(shaFile).trim()) { ns.write(pendingFile, "", "w"); continue; }
         const busy = ns.ps("home").find(p => busyPattern.test(p.filename));
         if (busy) {
-            log(ns, `update ${sha.slice(0, 7)} waiting: ${busy.filename} is running`);
+            if (Date.now() - lastWaitLog >= 5 * 60000) {
+                log(ns, `update ${sha.slice(0, 7)} waiting: ${busy.filename} is running`);
+                lastWaitLog = Date.now();
+            }
             pending = sha;
-            wait = 60000;
+            ns.write(pendingFile, sha, "w");
+            wait = 5000;
             continue;
         }
         log(ns, `new commit ${sha.slice(0, 7)}; pulling`);
@@ -78,6 +91,7 @@ export async function main(ns) {
         while (ns.isRunning(pullPid) && Date.now() < deadline) await ns.sleep(1000);
         if (ns.isRunning(pullPid)) { ns.kill(pullPid); log(ns, "WARN: git-pull.js timed out"); continue; }
         ns.write(shaFile, sha, "w");
+        ns.write(pendingFile, "", "w");
         restart(ns, sha);
         return; // autopilot relaunches the freshly pulled auto-update.js
     }
