@@ -1728,6 +1728,27 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
             // The Red Pill is free but still raises later prices 1.9x, so ascend buys it last,
             // after the harvest (most expensive first) and the NeuroFlux sweep, and aborts if it fails.
             const finalRedPill = !ownedAugmentations.includes(augTRP);
+            // ascend only buys the Pill; it never donates. When readiness relies on a donation, donate here
+            // first (donations do not raise aug prices), or ascend kills everything and refuses the reset in a loop.
+            if (finalRedPill && daedalus && daedalus.reputation < trp.reputation) {
+                const donation = trpDonation * 1.001;
+                if (getPlayerData().money < donation) {
+                    const liquidation = await liquidateAugmentationStocks(ns);
+                    benchmarkPurchase(ns, "augmentation_stock_liquidation", { ...liquidation, phase: "red-pill-donation" });
+                    playerData = await getPlayerInfo(ns);
+                }
+                let ok = false;
+                if (donation > 0 && getPlayerData().money >= donation)
+                    ok = !!(await getNsDataThroughFile(ns, 'ns.singularity.donateToFaction(ns.args[0], ns.args[1])', '/Temp/facman-donate-red-pill.txt', ["Daedalus", donation]));
+                benchmarkPurchase(ns, "donation_batch", { phase: "red-pill", requested: [{ faction: "Daedalus", amount: donation }],
+                    allSucceeded: ok, confirmedSpend: ok ? donation : 0, cash: getPlayerData().money });
+                if (!ok)
+                    return { status: "Daedalus priority: Red Pill donation of " + formatMoney(donation) + " failed; will retry." };
+                await updateFactionData(ns, getOptions()['ignore-faction'].map(f => f.replaceAll("_", " ")));
+                playerData = await getPlayerInfo(ns);
+                if ((factionData["Daedalus"]?.reputation ?? 0) < trp.reputation)
+                    return { status: "Daedalus priority: Red Pill reputation still short after donation; will retry." };
+            }
             const ready = buildAugmentationStatus();
             return { status: await launchAscendForManagedInstall(ns, ready, getPendingAugmentationSummary(ready), resetInfo, 0, finalRedPill), installing: true };
         }
