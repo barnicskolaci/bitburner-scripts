@@ -61,6 +61,17 @@ export function observeEconomicCycle(prior: EconomicCycleState | null | undefine
   }
   return s;
 }
+// Gross cash income per second since the last install, from ns.getMoneySources().sinceInstall.
+// The 2-minute net-wealth window in observeEconomicCycle drops to ~0 while augmentations are
+// bought or infiltration runs for rep, so it badly understates how fast a gap can be funded.
+// One-off casino winnings and the precomputed total are excluded; expenses are negative and ignored.
+export function grossIncomeRate(sinceInstall: unknown, ageMs: number): number | null {
+  if (!sinceInstall || typeof sinceInstall !== 'object' || !Number.isFinite(ageMs) || ageMs < 60000) return null;
+  let sum = 0;
+  for (const [key, value] of Object.entries(sinceInstall as Record<string, unknown>))
+    if (key !== 'total' && key !== 'casino' && typeof value === 'number' && Number.isFinite(value) && value > 0) sum += value;
+  return sum * 1000 / ageMs;
+}
 export interface MarginalAugInput {
   name: string; price: number; totalCost: number; batchCost: number; budget: number; rate: number;
   repEtaMs: number | null; queueMultiplier: number; queued: number; postResetRepEtaMs?: number | null;

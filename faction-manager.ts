@@ -4,7 +4,7 @@ import { inspectionPauseRemaining } from './infiltration-reward-policy.js';
 import { readPolicyOverrides } from './policy-overrides.js';
 import { runHarvestPass } from './harvest-launch.js';
 import { soaNames, surplusSoaBudget } from './soa-policy.js';
-import { evaluateEarlyCycle, favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset } from './early-cycle-policy.js';
+import { evaluateEarlyCycle, favorAfterInstall, observeEconomicCycle, estimateMarginalAug, evaluateEconomicReset, grossIncomeRate } from './early-cycle-policy.js';
 import type { MarginalAug } from './early-cycle-policy.js';
 import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpHold } from './daedalus-eligibility-policy.js';
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
@@ -3485,6 +3485,11 @@ async function evaluateCurrentReset(ns: NS, reset: ResetSnapshot, status: Augmen
     try{ns.write(file,JSON.stringify(observation),"w");}catch{}
     const rate=Number.isFinite(observation.rate)&&now-(observation.rateAt??Number.NaN)<=300000?observation.rate:null;
     if(!names.length)return {...evaluateEconomicReset(input),netMoneyRate:rate};
+    let grossRate: number | null=null;
+    try{grossRate=grossIncomeRate(await getNsDataThroughFile(ns,'ns.getMoneySources().sinceInstall',
+        '/Temp/economic-reset-money-sources.txt',[],false,1,50,true),ageMs);}catch{}
+    // Fund gaps at the better of net-wealth and gross-income rates (see grossIncomeRate).
+    const fundingRate=Math.max(rate??0,grossRate??0)||null;
     const planned=new Set(purchaseableAugs.map(a=>a.name)),available=new Set([...ownedAugmentations,...planned]);
     const remaining=Object.values(augmentationData).filter(a=>a.name!==strNF&&!a.name.startsWith("SoA - ")&&
         !a.owned&&!planned.has(a.name)&&isPurchaseTargetAug(a)&&a.prereqs.every(p=>available.has(p)));
@@ -3530,12 +3535,12 @@ async function evaluateCurrentReset(ns: NS, reset: ResetSnapshot, status: Augmen
             const rejoinMs=joinedAt!==undefined&&Number.isFinite(joinedAt)?
                 Math.max(120000,joinedAt-reset.lastAugReset):null;
             const resetRepEta=repRate!==undefined&&repRate>0?1000*aug.reputation/(repRate*Math.max(1,gain)*favorBoost):null;
-            const row=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate:rate??Number.NaN,repEtaMs,
+            const row=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate:fundingRate??Number.NaN,repEtaMs,
                 queueMultiplier:augCountMult??0,queued,postResetRepEtaMs:resetRepEta,rejoinMs,gain});
             if(!best||(row.waitMs!==null&&(best.waitMs===null||row.waitMs<best.waitMs)))best=row;
             if(after!==null&&after>=threshold&&shouldAllowDonationForAug(aug)&&
                 ![gangFaction,...factionsWithoutDonation].includes(f.name)){
-                const d=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate:rate??Number.NaN,repEtaMs,
+                const d=estimateMarginalAug({name:aug.name,price:aug.price,totalCost,batchCost,budget,rate:fundingRate??Number.NaN,repEtaMs,
                     queueMultiplier:augCountMult??0,queued,postResetRepEtaMs:0,rejoinMs,gain,
                     postResetDonation:getCostOfReputation(aug.reputation)});
                 if(best&&d.afterResetMs!==null&&(best.afterResetMs===null||d.afterResetMs<best.afterResetMs))
@@ -3559,5 +3564,5 @@ async function evaluateCurrentReset(ns: NS, reset: ResetSnapshot, status: Augmen
     const fallback=adaptiveResetDecision({...input,nextEtaMs:nextActiveEtaMs});
     return {...plan,install:plan.install||(!plan.waitNear&&fallback.install),
         reason:!plan.install&&!plan.waitNear&&fallback.install?fallback.reason:plan.reason,
-        netMoneyRate:rate,batchCost,budget,candidatesEvaluated:candidates.length,nextActiveEtaMs};
+        netMoneyRate:rate,grossIncomeRate:grossRate,batchCost,budget,candidatesEvaluated:candidates.length,nextActiveEtaMs};
 }
