@@ -17,6 +17,7 @@ const casinoLibSource = `
     export const createCasinoGymRotation = () => ({ sync: async () => {}, onWin: async () => {}, stop: async () => {} });
     export const createCasinoDarknetBootstrap = () => async () => {};
     export const createCasinoXpBootstrap = () => ({ sync: () => {}, stop: () => {} });
+    export const casinoSingularityNavigate = async () => true;
     export const checkForKickedOut = async () => false;
     export const ensureInAevum = async () => {};
     export const findCasinoSaveButton = async () => globalThis.saveButton;

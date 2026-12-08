@@ -65,6 +65,40 @@ export async function navigateToCasino(ns, click, findRequiredElement, goToCasin
         await click((await findRequiredElement("//span[@aria-label = 'Iker Molina Casino']")));
     }
 }
+// Singularity travel/goToLocation through a short-lived worker, so a casino script does not depend on the
+// sidebar (the user may collapse it or browse any page) and does not pay Singularity RAM statically.
+const casinoNavWorkerFile = "/Temp/casino-nav-worker.js";
+const casinoNavWorkerSource = `export async function main(ns) {
+    const [resultFile, kind, target] = ns.args;
+    let ok = false;
+    try { ok = kind === "travel" ? ns.singularity.travelToCity(target) : ns.singularity.goToLocation(target); } catch {}
+    ns.write(resultFile, JSON.stringify(!!ok), "w");
+}`;
+export async function casinoSingularityNavigate(ns, kind, target) {
+    try {
+        const resultFile = "/Temp/casino-nav-result-" + ns.pid + ".txt";
+        if (ns.read(casinoNavWorkerFile) !== casinoNavWorkerSource)
+            ns.write(casinoNavWorkerFile, casinoNavWorkerSource, "w");
+        ns.write(resultFile, "", "w");
+        const pid = ns.run(casinoNavWorkerFile, { threads: 1, temporary: true }, resultFile, kind, target);
+        if (!pid)
+            return false;
+        for (let i = 0; i < 80; i++) {
+            if (!ns.ps().some(p => p.pid === pid)) {
+                try {
+                    return JSON.parse(ns.read(resultFile)) === true;
+                }
+                catch {
+                    return false;
+                }
+            }
+            await ns.sleep(25);
+        }
+        ns.kill(pid);
+    }
+    catch { }
+    return false;
+}
 export async function openCasinoGame(click, findRequiredElement, gameButtonText, retries = 15) {
     await click((await findRequiredElement(`//button[contains(text(), '${gameButtonText}')]`, retries)));
 }

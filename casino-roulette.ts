@@ -1,6 +1,6 @@
 import type { AutocompleteData, NS } from '@ns';
 import { getConfiguration, log, getErrorInfo, tail, optionalStringOption } from './helpers.js';
-import { checkForKickedOut, ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap, createCasinoXpBootstrap } from './casino-lib.js';
+import { casinoSingularityNavigate, checkForKickedOut, ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap, createCasinoXpBootstrap } from './casino-lib.js';
 import type { CasinoGymRotation, CasinoXpBootstrap } from './casino-lib.js';
 import { writeBenchmark } from './benchmark-policy.js';
 
@@ -519,10 +519,12 @@ async function navigateToRoulette(ns: NS): Promise<void> {
     try {
     await ensureInAevum(ns,
         async (button: HTMLElement) => await click(ns, button),
-        async (xpath: string, retries?: number, customErrorMessage?: string | null) => await findRequiredElement(ns, xpath, retries, customErrorMessage));
+        async (xpath: string, retries?: number, customErrorMessage?: string | null) => await findRequiredElement(ns, xpath, retries, customErrorMessage),
+        async () => await casinoSingularityNavigate(ns, "travel", "Aevum"));
       await navigateToCasino(ns,
         async (button: HTMLElement) => await click(ns, button),
-        async (xpath: string, retries?: number, customErrorMessage?: string | null) => await findRequiredElement(ns, xpath, retries, customErrorMessage));
+        async (xpath: string, retries?: number, customErrorMessage?: string | null) => await findRequiredElement(ns, xpath, retries, customErrorMessage),
+        async () => await casinoSingularityNavigate(ns, "location", "Iker Molina Casino"));
       const stopButton = await tryfindElement(ns, "//button[normalize-space(text())='Stop playing']", 5);
       if (stopButton) await click(ns, stopButton);
       await openCasinoGame(async (button: HTMLElement) => await click(ns, button),
