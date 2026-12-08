@@ -198,6 +198,11 @@ export async function main(ns) {
     let playerInBladeburner = false; // Whether we've joined bladeburner
     let wdHack = null; // If the WD server is available (i.e. TRP is installed), caches the required hack level
     let ranCasino = false; // Flag to indicate whether we've finished the casino bootstrap for this reset.
+    // Set when this reset's one Joe's Guns pre-casino infiltration ended without a retryable result (e.g. a
+    // manual-inspection pause or exhausted hospital retries). Normal pre-casino automation then earns the
+    // $300k casino stake instead of autopilot blocking every launch forever (BN11.2 2026-12-08 05:20-06:15:
+    // $1262, hacking 1, nothing launched for 55 min after an install).
+    let preCasinoInfiltrationEnded = false;
     let alreadyJoinedDaedalus = false, autoJoinDaedalusUnavailable = false, reservingMoneyForDaedalus = false, disableStockmasterForDaedalus = false; // Flags to indicate that we should be keeping 100b cash on hand to earn an invite to Daedalus
     let prioritizeHackForDaedalus = false, prioritizeHackForWd = false;
     let lastDaedalusJoinAttempt = 0;
@@ -644,7 +649,7 @@ export async function main(ns) {
      * @param {Player} player
      * @returns {boolean} true when pre-casino handling should block the normal loop. */
     function handlePreCasinoBootstrap(ns, player) {
-        const casinoBootstrapPending = !options['disable-casino'] && !ranCasino &&
+        const casinoBootstrapPending = !options['disable-casino'] && !ranCasino && !preCasinoInfiltrationEnded &&
             resetInfo.currentNode != 8 && player.money < 300000;
         if (!casinoBootstrapPending)
             return false;
@@ -676,11 +681,11 @@ export async function main(ns) {
                     '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
             return true;
         }
+        preCasinoInfiltrationEnded = true;
         log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
             `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}); ` +
-            `no other automation will be launched` +
-            `${killedCount > 0 ? `; stopped ${killedCount} existing background script${killedCount == 1 ? '' : 's'}` : ''}.`, true, 'info');
-        return true;
+            `running normal pre-casino automation until the casino stake is earned.`, true, 'info');
+        return false;
     }
     function isRetryablePreCasinoInfiltrationResult(result) {
         if (!isRecord(result))
@@ -1217,7 +1222,7 @@ export async function main(ns) {
         if (!options['disable-dashboard'] && !options['no-tail-windows'] && homeRam >= 64 &&
             !readPolicyOverrides(ns).hideDashboard && !findScript('dashboard.js'))
             launchScriptHelper(ns, 'dashboard.js', [], true, { silentSuccess: true });
-        const casinoBootstrapPending = !options['disable-casino'] && !ranCasino &&
+        const casinoBootstrapPending = !options['disable-casino'] && !ranCasino && !preCasinoInfiltrationEnded &&
             resetInfo.currentNode != 8 && player.money < 300000;
         if (casinoBootstrapPending) {
             const runningPreCasinoInfiltration = findScript('infiltration-runner.js', s => s.args.includes("--cash") && s.args.includes("--company") && s.args.includes("Joe's Guns"));
@@ -1246,11 +1251,10 @@ export async function main(ns) {
                         '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
                 return;
             }
+            preCasinoInfiltrationEnded = true;
             log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
                 `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}); ` +
-                `no other automation will be launched` +
-                `${killedCount > 0 ? `; stopped ${killedCount} existing background script${killedCount == 1 ? '' : 's'}` : ''}.`, true, 'info');
-            return;
+                `running normal pre-casino automation until the casino stake is earned.`, true, 'info');
         }
         const earlyHomeRamTargetForCurrentBn = getEarlyHomeRamTarget();
         // Bootstrap is opportunistic. Never stop a functioning economy or faction
@@ -1610,6 +1614,12 @@ export async function main(ns) {
         }
         // One MegaCorp cash infiltration pays more than the whole casino cap in about a minute
         // (casino: ~8 minutes). On success the wealth check above skips the casino; on failure fall back.
+        // The Joe's Guns bootstrap already failed this reset: let checkOnRunningScripts launch pre-casino
+        // automation (daemon without --casino-complete) to earn the stake rather than block every launch.
+        if (preCasinoInfiltrationEnded && player.money < 300000) {
+            log_once(ns, `INFO: Earning ${formatMoney(300000)} with normal automation before the casino.`);
+            return false;
+        }
         if (await maybeCasinoInfiltration(ns, player))
             return true;
         // If we aren't in Aevum already, wait until we have the 200K required to travel (plus some extra buffer to actually spend at the casino)
