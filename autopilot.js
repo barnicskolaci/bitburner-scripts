@@ -6,6 +6,7 @@ import { log, getFilePath, getConfiguration, getNsDataThroughFile, runCommand, w
 import { usesDaedalusVictoryPriority, progressionHomeRamFloor } from './victory-policy.js';
 import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
+import { decidePreCasinoInfiltrationLaunch, parsePreCasinoAttemptRecord } from './pre-casino-infiltration-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
 const autopilotVersion = "2026-12-05-casino-infiltration.1";
 const stockValueHelperRam = 3.6;
@@ -14,6 +15,7 @@ const earlyBootstrapHelperRam = 12;
 const factionManagerInstallRefreshInterval = 60 * 1000;
 const preCasinoInfiltrationFile = "/Temp/autopilot-pre-casino-infiltration.txt";
 const preCasinoInfiltrationResultFile = "/Temp/autopilot-pre-casino-infiltration-result.txt";
+const preCasinoInfiltrationAttemptsFile = "/Temp/autopilot-pre-casino-infiltration-attempts.txt";
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
 const casinoInfiltrationFile = "/Temp/autopilot-casino-infiltration.txt";
 const casinoInfiltrationResultFile = "/Temp/autopilot-casino-infiltration-result.txt";
@@ -628,6 +630,12 @@ export async function main(ns) {
         }
         if (cash < 300000) {
             const infiltrationMarker = `${resetInfo.lastAugReset}:Joe's Guns:cash`;
+            const decision = claimPreCasinoInfiltrationLaunch(ns, infiltrationMarker, parseJsonSafe(ns.read(preCasinoInfiltrationResultFile)));
+            if (!decision.launch) {
+                log(ns, `INFO: Skipping early pre-casino infiltration handoff (${decision.reason}, ` +
+                    `${decision.record.launches} launches this reset).`, true, 'info');
+                return false;
+            }
             ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
             ns.write(preCasinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
             log(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
@@ -667,8 +675,8 @@ export async function main(ns) {
             return true;
         }
         const preCasinoResult = parseJsonSafe(ns.read(preCasinoInfiltrationResultFile));
-        const shouldStartPreCasinoInfiltration = ns.read(preCasinoInfiltrationFile) != infiltrationMarker ||
-            isRetryablePreCasinoInfiltrationResult(preCasinoResult);
+        const preCasinoLaunch = claimPreCasinoInfiltrationLaunch(ns, infiltrationMarker, preCasinoResult);
+        const shouldStartPreCasinoInfiltration = preCasinoLaunch.launch;
         if (shouldStartPreCasinoInfiltration) {
             ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
             ns.write(preCasinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
@@ -683,9 +691,15 @@ export async function main(ns) {
         }
         preCasinoInfiltrationEnded = true;
         log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-            `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}); ` +
+            `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}, ${preCasinoLaunch.reason}, ${preCasinoLaunch.record.launches} launches); ` +
             `running normal pre-casino automation until the casino stake is earned.`, true, 'info');
         return false;
+    }
+    /** Apply the per-reset launch budget to the Joe's Guns pre-casino infiltration and persist the count. */
+    function claimPreCasinoInfiltrationLaunch(ns, marker, preCasinoResult) {
+        const decision = decidePreCasinoInfiltrationLaunch(marker, String(ns.read(preCasinoInfiltrationFile) ?? ''), parsePreCasinoAttemptRecord(String(ns.read(preCasinoInfiltrationAttemptsFile) ?? '')), isRetryablePreCasinoInfiltrationResult(preCasinoResult));
+        ns.write(preCasinoInfiltrationAttemptsFile, JSON.stringify(decision.record), "w");
+        return decision;
     }
     function isRetryablePreCasinoInfiltrationResult(result) {
         if (!isRecord(result))
@@ -1237,8 +1251,8 @@ export async function main(ns) {
                 return;
             }
             const preCasinoResult = parseJsonSafe(ns.read(preCasinoInfiltrationResultFile));
-            const shouldStartPreCasinoInfiltration = ns.read(preCasinoInfiltrationFile) != infiltrationMarker ||
-                isRetryablePreCasinoInfiltrationResult(preCasinoResult);
+            const preCasinoLaunch = claimPreCasinoInfiltrationLaunch(ns, infiltrationMarker, preCasinoResult);
+            const shouldStartPreCasinoInfiltration = preCasinoLaunch.launch;
             if (shouldStartPreCasinoInfiltration) {
                 ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
                 ns.write(preCasinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
@@ -1253,7 +1267,7 @@ export async function main(ns) {
             }
             preCasinoInfiltrationEnded = true;
             log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}); ` +
+                `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}, ${preCasinoLaunch.reason}, ${preCasinoLaunch.record.launches} launches); ` +
                 `running normal pre-casino automation until the casino stake is earned.`, true, 'info');
         }
         const earlyHomeRamTargetForCurrentBn = getEarlyHomeRamTarget();
