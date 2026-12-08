@@ -412,6 +412,14 @@ async function travelToCityByUi(ns, cityName) {
 async function goToLocation(ns, locationName) {
     if (isOnLocationPage(locationName))
         return true;
+    // Singularity first: the sidebar City button is missing when the user collapses the sidebar, which made
+    // every fresh-node Joe's Guns run end "go-to-location-failed" (BN6.2 start, 2026-12-08 22:24-22:34).
+    if (await singularityGoToLocation(ns, locationName)) {
+        for (let i = 0; i < 20 && !isOnLocationPage(locationName); i++)
+            await ns.sleep(50);
+        if (isOnLocationPage(locationName))
+            return true;
+    }
     const cityMenu = await waitForElementByXPath(ns, "//div[(@role = 'button') and (contains(., 'City'))]", 3000);
     if (!clickElement(cityMenu))
         return false;
@@ -423,6 +431,40 @@ async function goToLocation(ns, locationName) {
     if (!clickElement(clickable))
         return false;
     return true;
+}
+const locationWorkerFile = "/Temp/infiltration-nav-worker.js";
+const locationWorkerSource = `export async function main(ns) {
+    const [resultFile, target] = ns.args;
+    let ok = false;
+    try { ok = ns.singularity.goToLocation(target); } catch {}
+    ns.write(resultFile, JSON.stringify(!!ok), "w");
+}`;
+/** Open a location page through a temporary Singularity worker, so the runner keeps its 4.6 GB RAM override
+ * (ns.read/write are free; no ps/kill). Waits up to ~2 s for the worker's result file. */
+export async function singularityGoToLocation(ns, locationName) {
+    try {
+        const resultFile = `/Temp/infiltration-nav-result-${ns.pid}.txt`;
+        if (ns.read(locationWorkerFile) !== locationWorkerSource)
+            ns.write(locationWorkerFile, locationWorkerSource, "w");
+        ns.write(resultFile, "", "w");
+        const pid = ns.run(locationWorkerFile, { threads: 1, temporary: true }, resultFile, locationName);
+        if (!pid)
+            return false;
+        for (let i = 0; i < 80; i++) {
+            const raw = ns.read(resultFile);
+            if (raw) {
+                try {
+                    return JSON.parse(raw) === true;
+                }
+                catch {
+                    return false;
+                }
+            }
+            await ns.sleep(25);
+        }
+    }
+    catch { }
+    return false;
 }
 function isOnLocationPage(locationName) {
     const doc = getDocument();
