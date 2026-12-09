@@ -26,7 +26,8 @@ function requireMoneySources(value) {
         throw new Error('Money source query returned invalid data.');
     const source = value['sinceInstall'];
     const amount = (key) => { const value = source[key]; return typeof value === 'number' ? value : 0; };
-    return { sinceInstall: { hacking: amount('hacking'), total: amount('total'), servers: amount('servers'), casino: amount('casino'), darknet: amount('darknet'), infiltration: amount('infiltration') } };
+    // hacknet_expenses must survive: the per-install Hacknet budget subtracts it. Dropping it gave every 28 s run a fresh 1%-of-cash cap.
+    return { sinceInstall: { hacking: amount('hacking'), total: amount('total'), servers: amount('servers'), casino: amount('casino'), darknet: amount('darknet'), infiltration: amount('infiltration'), hacknet_expenses: amount('hacknet_expenses') } };
 }
 function requireProfitInfo(value) {
     if (!Array.isArray(value))
