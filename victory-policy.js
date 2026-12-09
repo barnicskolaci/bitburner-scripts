@@ -6,6 +6,16 @@ export function usesDaedalusVictoryPriority(node) {
 export function usesRedPillPriority(node) {
     return node === 10 || usesDaedalusVictoryPriority(node);
 }
+// BN15 gives The Red Pill only from the darknet labyrinth. Each labyrinth tier unlocks once the previous relic is
+// INSTALLED (game checks player.augmentations): W1ngs -> B00ts -> H4mmer -> St4ff -> Red Pill. A relic that is only
+// queued keeps the same tier, so re-solving it gives nothing (BN15.1 2026-12-09: St4ff queued 20:24, uber lab
+// re-solved 21:03, no install for 2h because the batch wanted 8 augs).
+export const labyrinthRelics = ["The W1ngs of Icarus", "The B00ts of Perseus", "The H4mmer of Daedalus", "The St4ff of Asclepius"];
+export function labyrinthRelicAwaitingInstall(node, installed, awaiting) {
+    if (node !== 15 || installed.includes("The Red Pill"))
+        return null;
+    return labyrinthRelics.find(relic => awaiting.includes(relic) && !installed.includes(relic)) ?? null;
+}
 export function shouldPrioritizeDaedalus(node, factions, redPillOwned) {
     return usesRedPillPriority(node) && !redPillOwned && factions.includes("Daedalus");
 }

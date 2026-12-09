@@ -8,7 +8,7 @@ import { evaluateDaedalusEligibility, daedalusCountCrossing, evaluateDaedalusXpH
 import { corporateFactions, evaluateCompanyReset } from './company-reset-policy.js';
 // 66TON99-PROGRESSION-V2
 import { log, getConfiguration, instanceCount, formatNumberShort, formatMoney, getNsDataThroughFile, getActiveSourceFiles, tryGetBitNodeMultipliers, getStocksValue, getFilePath, formatDuration, getErrorInfo, devConsole } from './helpers.js';
-import { usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget, worldDaemonResetValue } from './victory-policy.js';
+import { labyrinthRelicAwaitingInstall, usesDaedalusVictoryPriority, usesRedPillPriority, shouldPrioritizeDaedalus, bn3VictoryPreparation, bn3ProgressionGain, bn3ResetValue, bn3AugmentationBudget, worldDaemonResetValue } from './victory-policy.js';
 import { evaluateFavorReset, observeFavorCycle } from './favor-policy.js';
 import { infrastructureSnapshotFile, infrastructureGoalFile, checkResetHomeRam, markInfrastructurePurchase, claimInfrastructurePurchase, releaseInfrastructurePurchase, tryUpgradeHomeCore } from './infrastructure-policy.js';
 import { liquidateAugmentationStocks } from './helpers.js';
@@ -1947,8 +1947,11 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
     let baseResetStatus = getInstallBatchPlanningStatus(totalCost, summary);
     let resetStatus = baseResetStatus;
     const bn3DaedalusBlockers = getBn3DaedalusBatchBlockers(purchaseableAugs);
-    const installTargetReady = getOptions()['install-for-augs'].some(a => !(a == augTRP && bn3DaedalusBlockers.length > 0) &&
+    const labyrinthRelic = labyrinthRelicAwaitingInstall(bitNode, installedAugmentations, status.awaiting_install_augs);
+    const installTargetReady = !!labyrinthRelic || getOptions()['install-for-augs'].some(a => !(a == augTRP && bn3DaedalusBlockers.length > 0) &&
         (status.affordable_augs.includes(a) || status.awaiting_install_augs.includes(a)));
+    if (labyrinthRelic)
+        resetStatus = `[LABYRINTH] "${labyrinthRelic}" is queued; installing it unlocks the next darknet labyrinth tier toward "${augTRP}".\n${resetStatus}`;
     const nfLeftoverOnly = !bn3FirstInstallNfFallback; // Standard batching counts unique augmentations.
     let shouldReset = installTargetReady || meetsInstallCount({
         leftoverOnly: nfLeftoverOnly, unique: summary.pendingAugCount, total: summary.pendingAugInclNfCount,
