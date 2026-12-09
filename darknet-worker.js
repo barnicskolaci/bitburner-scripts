@@ -28,6 +28,7 @@ function parseResetStart(value) {
 }
 const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
 let karmaSample = null, lastCacheSweep = 0, lastKarmaPublish = 0, reportedKarma = 0;
+let labyrinthStatus = null;
 let lastResourceSignature = "";
 let lastResourceCheck = 0;
 function hasDirectRepDemand(value, now) {
@@ -489,6 +490,8 @@ async function solveLabyrinthAndAuthenticate(ns, target, verboseTerminal) {
         return after.x !== before.x || after.y !== before.y ? { status: "moved" } : { status: "blocked" };
     };
     const outcome = await solveLabyrinth(look, move);
+    labyrinthStatus = { host: target, attempts: (labyrinthStatus?.host === target ? labyrinthStatus.attempts : 0) + 1,
+        solved: outcome.password != null, moves: outcome.moves, reason: outcome.reason ?? null, ts: Date.now() };
     if (outcome.password != null) {
         terminalLog(ns, verboseTerminal, `SUCCESS: Darknet solved the labyrinth ${target} in ${outcome.moves} moves.`);
         return outcome.password;
@@ -1373,7 +1376,8 @@ async function publishKarmaSample(ns) {
         }
         catch { }
         const report = { ...karmaSample, ts: now, depth, difficulty, phishingThreads: threads(PHISHING_FILE),
-            sharingThreads: threads(SHARE_FILE), karmaLoss: loss, elapsedMs: Math.max(1, now - karmaSample.startedAt) };
+            sharingThreads: threads(SHARE_FILE), karmaLoss: loss, elapsedMs: Math.max(1, now - karmaSample.startedAt),
+            labyrinth: labyrinthStatus };
         const file = KARMA_PREFIX + karmaSample.augStart + "-" + karmaSample.pid + "-" + karmaSample.startedAt + ".txt";
         await ns.write(file, JSON.stringify(report), "w");
         if (host === "home" || await ns.scp(file, "home", host))

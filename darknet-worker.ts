@@ -70,6 +70,9 @@ const KARMA_PREFIX = "/Temp/darknet-karma-worker-";
 interface KarmaSample { host: string; pid: number; nodeStart: number; augStart: number; startedAt: number; opened: number; natural: number; phishing: number; naturalKarma: number; phishingKarma: number; unreportedKarmaCaches: number; }
 type PromotionWorker = ProcessInfo & { ram: number; phish: boolean };
 let karmaSample: KarmaSample | null = null, lastCacheSweep = 0, lastKarmaPublish = 0, reportedKarma = 0;
+// BN15 hands out The Red Pill only through the labyrinth, so its progress rides along with the karma report.
+interface LabyrinthStatus { host: string; attempts: number; solved: boolean; moves: number; reason: string | null; ts: number; }
+let labyrinthStatus: LabyrinthStatus | null = null;
 let lastResourceSignature = "";
 let lastResourceCheck = 0;
 function hasDirectRepDemand(value: unknown, now: number): boolean {
@@ -486,6 +489,8 @@ async function solveLabyrinthAndAuthenticate(ns: NS, target: string, verboseTerm
         return after.x !== before.x || after.y !== before.y ? { status: "moved" } : { status: "blocked" };
     };
     const outcome = await solveLabyrinth(look, move);
+    labyrinthStatus = { host: target, attempts: (labyrinthStatus?.host === target ? labyrinthStatus.attempts : 0) + 1,
+        solved: outcome.password != null, moves: outcome.moves, reason: outcome.reason ?? null, ts: Date.now() };
     if (outcome.password != null) {
         terminalLog(ns, verboseTerminal, `SUCCESS: Darknet solved the labyrinth ${target} in ${outcome.moves} moves.`);
         return outcome.password;
@@ -1321,7 +1326,8 @@ async function publishKarmaSample(ns: NS): Promise<void> {
             if (details.isOnline && Number.isFinite(details.difficulty)) difficulty = details.difficulty;
         } catch {}
         const report = {...karmaSample,ts:now,depth,difficulty,phishingThreads:threads(PHISHING_FILE),
-            sharingThreads:threads(SHARE_FILE),karmaLoss:loss,elapsedMs:Math.max(1,now-karmaSample.startedAt)};
+            sharingThreads:threads(SHARE_FILE),karmaLoss:loss,elapsedMs:Math.max(1,now-karmaSample.startedAt),
+            labyrinth:labyrinthStatus};
         const file = KARMA_PREFIX + karmaSample.augStart + "-" + karmaSample.pid + "-" + karmaSample.startedAt + ".txt";
         await ns.write(file,JSON.stringify(report),"w");
         if (host==="home" || await ns.scp(file,"home",host)) reportedKarma=loss;

@@ -92,9 +92,13 @@ export function summarizeKarmaSnapshots(samples: readonly unknown[], previous: K
     const totals: KarmaCounts = karmaCounts(()=>0);
     const byHost = new Map<string, KarmaHostSummary>();
     let activeWorkers=0, accepted=0;
+    let labyrinth: Record<string, unknown> | null = null; // Latest labyrinth attempt any worker reported this cycle.
     for (const raw of samples) {
         const sample = parseKarmaSnapshot(raw, reset, now);
         if (!sample) continue;
+        const lab = isRecord(raw) ? raw['labyrinth'] : null;
+        if (isRecord(lab) && isFiniteNumber(lab['ts']) && (!labyrinth || lab['ts'] > Number(labyrinth['ts'])))
+            labyrinth = {...lab, worker: sample.host};
         const id = sample.pid + ":" + sample.startedAt;
         const prior = workers[id];
         if (now-sample.ts<=300000) activeWorkers++;
@@ -133,7 +137,7 @@ export function summarizeKarmaSnapshots(samples: readonly unknown[], previous: K
             ...totals,karmaLoss:loss,karmaPerHour:elapsedMs!==null&&elapsedMs>0?loss*3600000/elapsedMs:null,
             phishingKarmaPerHour:elapsedMs!==null&&elapsedMs>0?totals.phishingKarma*3600000/elapsedMs:null,
             naturalKarmaPerHour:elapsedMs!==null&&elapsedMs>0?totals.naturalKarma*3600000/elapsedMs:null,
-            topHosts:hosts.slice(0,12),difficultyBands}};
+            topHosts:hosts.slice(0,12),difficultyBands,labyrinth}};
 }
 
 async function collectKarma(ns: NS): Promise<void> {
