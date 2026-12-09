@@ -328,6 +328,13 @@ function getBn3DaedalusBatchBlockers(plannedAugs = []) {
         .filter(aug => !plannedNames.has(aug.name))
         .sort((a, b) => (b.reputation - a.reputation) || (b.price - a.price) || a.name.localeCompare(b.name));
 }
+function hasUnclaimedDaedalusAugs(pending) {
+    const daedalus = factionData["Daedalus"];
+    if (!daedalus?.joined)
+        return false;
+    return daedalus.augmentations.some(name => name !== strNF && !pending.has(name) &&
+        augmentationData[name] !== undefined && !augmentationData[name].owned);
+}
 function shouldDeferBn3TrpForDaedalusBatch(plannedAugs = []) {
     return getBn3DaedalusBatchBlockers(plannedAugs).length > 0;
 }
@@ -2030,8 +2037,12 @@ async function manageAutomatedAugmentations(ns, resetInfo, ownedSourceFiles, sf1
                     ". " + progressionPending.size + " unique augmentations ready." };
         }
     }
+    // A fresh Daedalus membership (needs $100b again after any reset) with unowned Daedalus augs outside
+    // the batch outranks the 60 min safeguard: BN6.2 joined at 06:42:48 and force-installed 4 augs at 06:42:52.
+    // Bounded: the safeguard still fires at 2h.
+    const daedalusHold = progressionOrdinary && hasUnclaimedDaedalusAugs(progressionPending);
     const legacyForceDue = progressionOrdinary &&
-        Date.now() - resetInfo.lastAugReset >= 60 * 60000 &&
+        Date.now() - resetInfo.lastAugReset >= (daedalusHold ? 120 : 60) * 60000 &&
         progressionPending.size >= 4;
     const forcedInstallMin = countCrossing || (earlyCycle.decision === "install" ? earlyCycle.minUnique : legacyForceDue ? 4 : null);
     const progressionForceDue = forcedInstallMin !== null;
