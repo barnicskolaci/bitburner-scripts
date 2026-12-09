@@ -1511,6 +1511,12 @@ export async function main(ns: NS) {
             await updateCachedServerData(ns);
             refreshHomeReservedRam(ns);
             await getPlayerInfo(ns);
+            // Upstream refreshed this every 60 loops; the hack.js split (8eb194c) dropped it, so moneySources
+            // (Hacknet/cloud per-install budgets) only updated when a new server appeared and froze in between.
+            if (loops > 0 && loops % 60 == 0) {
+                try { await refreshDynamicServerData(ns); }
+                catch (err) { log(ns, `WARNING: Could not refresh dynamic server data. ${getErrorInfo(err)}`, false, 'warning'); }
+            }
             if(bitNodeN===3&&!playerInGang&&loops%30===0&&await isPlayerInGang(ns)){
                 const worker=asynchronousHelpers.find(t=>scriptBaseName(t.name)==="work-for-factions.js");
                 if(worker){worker.isLaunched=false;allHelpersRunning=false;}
