@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { main } from '../stockmaster.js';
+import { main, fourSigmaApiBudget } from '../stockmaster.js';
 
 const helperSource = readFileSync(new URL('../helpers.js', import.meta.url), 'utf8');
 const files = new Map();
@@ -49,3 +49,11 @@ assert.equal(queries.some(command => command.includes('purchaseTixApi')), false,
     'disabled access purchasing never invokes a stock API purchase');
 assert.ok(printed.some(message => message.includes('--disable-purchase-tix-api is set')));
 console.log('1 stockmaster no-access safety check passed');
+
+// BN6.2 2026-12-09: corpus $34.5b, 4S cost ~$25b, fracH 0.1. faction-manager already held installs (>= 0.9x cost),
+// but the old budget 0.7 x corpus = $24.2b never covered it, so the node sat 20+ min without install or 4S.
+assert.ok(fourSigmaApiBudget(34.5e9, 0.8, 0.1, 0, 6) >= 25e9, 'outside BN8 the whole corpus funds 4S');
+assert.ok(fourSigmaApiBudget(34.5e9, 0.8, 0.1, 10e9, 6) < 25e9, 'reserve still protected');
+assert.ok(Math.abs(fourSigmaApiBudget(34.5e9, 0.8, 0.1, 0, 8) - 34.5e9 * 0.7) < 1, 'BN8 keeps the investing haircut');
+assert.ok(fourSigmaApiBudget(1e15, 0, 0.1, 0, 6) < 0, 'buy-4s-budget 0 never buys 4S');
+console.log('4 stockmaster 4S budget checks passed');

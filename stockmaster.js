@@ -263,7 +263,7 @@ export async function main(ns) {
                 continue;
             }
             if (!priority && pre4s && !mock &&
-                await tryGet4SApi(ns, playerStats, corpus * (options['buy-4s-budget'] - fracH) - reserve))
+                await tryGet4SApi(ns, playerStats, fourSigmaApiBudget(corpus, options['buy-4s-budget'], fracH, reserve, resetInfo.currentNode)))
                 continue; // Start the loop over if we just bought 4S API access
             // Be more conservative with our decisions if we don't have 4S data
             const thresholdToBuy = pre4s ? options['pre-4s-buy-threshold-return'] : options['buy-threshold'];
@@ -845,6 +845,15 @@ async function liquidate(ns) {
     }
     log(ns, `Sold ${totalSharesLong.toLocaleString('en')} long shares and ${totalSharesShort.toLocaleString('en')} short shares ` +
         `in ${totalStocks} stocks for ${formatMoney(totalRevenue, 3)}`, true, 'success');
+}
+/** Budget stockmaster may spend on 4S data + API. Outside BN8, faction-manager holds installs once cash+stocks reach
+ * --wait-for-4s-threshold (0.9) of the 4S cost, so the fracH investment haircut (buy at ~1.43x the cost) left the node
+ * with neither an install nor a 4S purchase. There the whole corpus counts once it covers the cost; BN8 keeps the haircut. */
+export function fourSigmaApiBudget(corpus, buy4sBudget, fracH, reserve, bitNode) {
+    if (!(buy4sBudget > 0))
+        return -Infinity; // 0 means never buy 4S
+    const investingBudget = corpus * (buy4sBudget - fracH);
+    return (bitNode == 8 ? investingBudget : Math.max(investingBudget, corpus)) - reserve;
 }
 /** @param {NS} ns **/
 /** @param {Player} playerStats **/
