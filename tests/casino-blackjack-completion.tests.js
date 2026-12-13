@@ -55,7 +55,7 @@ const ns = {
     args: [],
     disableLog() {},
     sleep: async () => {},
-    getMoneySources: () => ({ sinceInstall: { casino: 10_000_000_000 } }),
+    getMoneySources: () => ({ sinceInstall: { casino: 1_000_000_000 } }),
     getResetInfo: () => ({ lastAugReset: 4, currentNode: 7 }),
     write: async (...args) => writes.push(args),
     run: (...args) => { launches.push(args); return 23; },
@@ -71,7 +71,7 @@ assert.deepEqual({ ...completion, timestamp: undefined }, {
     lastAugReset: 4,
     currentNode: 7,
     reason: 'earnings-limit',
-    casinoEarnings: 10_000_000_000,
+    casinoEarnings: 1_000_000_000,
     timestamp: undefined,
 });
 assert.equal(typeof completion.timestamp, 'number');

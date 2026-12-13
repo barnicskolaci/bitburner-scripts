@@ -1,6 +1,6 @@
 import { log, getConfiguration, getFilePath, waitForProcessToComplete, runCommand, getNsDataThroughFile, formatMoney, getErrorInfo, tail, optionalStringOption } from './helpers.js';
 import { ensureInAevum, findCasinoSaveButton, navigateToCasino, openCasinoGame, saveCasinoGame, createCasinoGymRotation, createCasinoDarknetBootstrap } from './casino-lib.js';
-const CASINO_EARNINGS_LIMIT = 10e9;
+const CASINO_EARNINGS_LIMIT = 1e9;
 const BLACKJACK_MAX_PROFIT_PAYOUT = 2;
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
 function isRecord(value) {
@@ -75,7 +75,7 @@ export async function main(ns) {
         function showDialog(onCancel) {
             const dlg = doc.createElement('div');
             dlg.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);padding:20px;';
-            dlg.innerHTML = `<p>casino.js is running until it wins up to \$10b. It will reload the save if it loses too much.<br/>` +
+            dlg.innerHTML = `<p>casino.js is running until it wins up to \$1b. It will reload the save if it loses too much.<br/>` +
                 `It should only take a minute or two, but you can cancel by clicking the button below.</p>` +
                 `<button>Cancel</button>`;
             dlg.querySelector('button').onclick = () => { onCancel(); doc.body.removeChild(dlg); };
@@ -227,7 +227,7 @@ export async function main(ns) {
                 // Step 4.1: Bet the maximum amount (we save scum to avoid losing, so no risk of going broke)
                 if (hasReachedCasinoLimit())
                     return await onCompletion(true);
-                const maxSafeBet = Math.floor(getCasinoEarningsRemaining() / BLACKJACK_MAX_PROFIT_PAYOUT);
+                const maxSafeBet = Math.max(1, Math.floor(getCasinoEarningsRemaining() / BLACKJACK_MAX_PROFIT_PAYOUT));
                 if (maxSafeBet <= 0)
                     return await onCompletion(true);
                 await activeGym.sync();
@@ -423,7 +423,7 @@ export async function main(ns) {
     async function onCompletion(kickedOutAfterPlaying = true) {
         await gym?.stop();
         if (hasReachedCasinoLimit())
-            log(ns, "SUCCESS: Casino earnings limit reached. Stopping blackjack before exceeding $10.000b.", true);
+            log(ns, "SUCCESS: Casino earnings limit reached. Stopping blackjack at the $1.000b target.", true);
         else if (kickedOutAfterPlaying)
             log(ns, "SUCCESS: We've been kicked out of the casino.", true);
         else

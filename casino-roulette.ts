@@ -405,7 +405,7 @@ interface RouletteOptions {
   'disable-darknet': boolean;
 }
 
-const CASINO_EARNINGS_LIMIT = 10e9;
+const CASINO_EARNINGS_LIMIT = 1e9;
 const ROULETTE_STRAIGHT_BET_PAYOUT = 36;
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
 
@@ -480,7 +480,7 @@ async function startAutoRoulette(ns: NS): Promise<void> {
     if(Date.now()-lastHeartbeat>=60000)heartbeat("playing");
     const wagerInput = await findRequiredElement(ns, "//input[@type='number']");
     const guess = playthrough.predictedWinner >= 0 ? playthrough.predictedWinner : 0;
-    const maxSafeBet = Math.floor(getCasinoEarningsRemaining(ns) / ROULETTE_STRAIGHT_BET_PAYOUT);
+    const maxSafeBet = Math.max(1, Math.floor(getCasinoEarningsRemaining(ns) / ROULETTE_STRAIGHT_BET_PAYOUT));
     if (maxSafeBet <= 0)
       return await onCompletion(ns, true, gym, xp);
     const bet = playthrough.predictedWinner >= 0 ?
@@ -612,7 +612,7 @@ async function onCompletion(ns: NS, kickedOutAfterPlaying = true, gym: CasinoGym
   xp?.stop();
   await gym?.stop();
   if (hasReachedCasinoLimit(ns))
-    log(ns, "SUCCESS: Casino earnings limit reached. Stopping roulette before exceeding $10.000b.", true);
+    log(ns, "SUCCESS: Casino earnings limit reached. Stopping roulette at the $1.000b target.", true);
   else if (kickedOutAfterPlaying)
     log(ns, "SUCCESS: We've been kicked out of roulette.", true);
   else

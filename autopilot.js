@@ -7,19 +7,17 @@ import { usesDaedalusVictoryPriority, progressionHomeRamFloor } from './victory-
 import { sleeveFundingFile, observeSleeveFunding } from './infrastructure-policy.js';
 import { evaluateDaedalusEligibility } from './daedalus-eligibility-policy.js';
 import { dismissIdleNotification, dismissSafeNotification, deferFactionInvitation, returnToTerminal } from './ui-idle.js';
-const autopilotVersion = "2026-12-05-casino-infiltration.1";
+const autopilotVersion = "2026-12-13-casino-first.1";
 const stockValueHelperRam = 3.6;
 const ownedAugmentationsHelperRam = 6.6;
 const earlyBootstrapHelperRam = 12;
 const factionManagerInstallRefreshInterval = 60 * 1000;
-const preCasinoInfiltrationFile = "/Temp/autopilot-pre-casino-infiltration.txt";
-const preCasinoInfiltrationResultFile = "/Temp/autopilot-pre-casino-infiltration-result.txt";
 const casinoCompleteFile = "/Temp/autopilot-casino-complete.txt";
-const casinoInfiltrationFile = "/Temp/autopilot-casino-infiltration.txt";
-const casinoInfiltrationResultFile = "/Temp/autopilot-casino-infiltration-result.txt";
+const casinoInfiltrationFile = "/Temp/autopilot-post-casino-infiltration.txt";
+const casinoInfiltrationResultFile = "/Temp/autopilot-post-casino-infiltration-result.txt";
 const earlyBootstrapPurchasesFile = `/Temp/early-bootstrap-purchases-${autopilotVersion}.txt`;
-const casinoEarningsLimit = 10e9;
-const casinoSkipMoneyThreshold = 10e9;
+const casinoEarningsLimit = 1e9;
+const casinoSkipMoneyThreshold = 1e9;
 const preCasinoBlockedScripts = [
     'daemon.js',
     'work-for-factions.js',
@@ -99,7 +97,7 @@ const argsSchema = [
     ['disable-wait-for-4s', false], // If true, will doesn't wait for the 4S Tix API to be acquired under any circumstantes
     ['disable-rush-gangs', false], // Set to true to disable focusing work-for-faction on Karma until gangs are unlocked
     ['disable-casino', false], // Set to true to disable running the casino.js script automatically
-    ['disable-casino-infiltration', false], // Set to true to skip the one MegaCorp cash infiltration tried before the casino
+    ['disable-casino-infiltration', false], // Set to true to skip the one MegaCorp cash infiltration tried after the casino
     ['disable-corporation', false], // Set to true to disable running corporation automation when BN3/SF3.3 makes it available
     ['disable-darknet', false], // Set to true to disable running Bitburner 3.0 darknet automation
     ['disable-grafting', false], // Set to true to disable conservative augmentation grafting automation
@@ -535,10 +533,6 @@ export async function main(ns) {
         ensureAutoUpdater(ns);
         forceStockLiquidation = false;
         const player = await getPlayerInfo(ns);
-        if (handlePreCasinoBootstrap(ns, player)) {
-            benchmarkSample(ns, player);
-            return !autopilotHandoffLaunched && shouldWeKeepRunning(ns);
-        }
         await updateCachedData(ns);
         const stocksValue = await getStocksValueIfRamAvailable(ns);
         cachedStocksValue = stocksValue;
@@ -564,6 +558,8 @@ export async function main(ns) {
         await maybeAcceptStaneksGift(ns, player);
         if (await maybeDoCasino(ns, player))
             return !autopilotHandoffLaunched && shouldWeKeepRunning(ns);
+        if (ranCasino && tryPostCasinoInfiltration(ns, player.money))
+            return false;
         await checkOnRunningScripts(ns, player);
         if (autopilotHandoffLaunched)
             return false;
@@ -603,95 +599,27 @@ export async function main(ns) {
         if (earlyResetInfo.currentNode == 8)
             return false;
         resetInfo = earlyResetInfo;
+        const cash = ns.getServerMoneyAvailable("home");
         if (isCasinoMarkedComplete(ns)) {
             log(ns, `INFO: Skipping early casino handoff; casino completion marker is current.`, true, 'info');
             ranCasino = true;
-            return false;
+            return tryPostCasinoInfiltration(ns, cash);
         }
-        const cash = ns.getServerMoneyAvailable("home");
         const casinoEarnings = ns.getMoneySources().sinceInstall.casino;
         if (casinoEarnings >= casinoEarningsLimit) {
             log(ns, `INFO: Skipping early casino handoff; casino earnings already ${formatMoney(casinoEarnings)}.`, true, 'info');
             ranCasino = true;
-            return false;
+            return tryPostCasinoInfiltration(ns, cash);
         }
         if (cash >= casinoSkipMoneyThreshold) {
             log(ns, `INFO: Skipping early casino handoff; cash ${formatMoney(cash)} already meets ${formatMoney(casinoSkipMoneyThreshold)} threshold.`, true, 'info');
             ranCasino = true;
-            return false;
-        }
-        if (cash < 300000) {
-            const infiltrationMarker = `${resetInfo.lastAugReset}:Joe's Guns:cash`;
-            ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
-            ns.write(preCasinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
-            log(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                `Handing off to direct pre-casino infiltration at Joe's Guns before startup consumes RAM.`, true, 'info');
-            launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
-                '--result-file', preCasinoInfiltrationResultFile,
-                '--on-completion-script', getFilePath('casino.js'),
-                '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
-                    '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
-            return true;
+            return tryPostCasinoInfiltration(ns, cash);
         }
         log(ns, `INFO: Handing off to casino.js for roulette before startup consumes RAM.`, true, 'info');
-        launchSpawnHandoff(ns, getFilePath('casino.js'), ['--game', 'roulette', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
+        launchSpawnHandoff(ns, getFilePath('casino.js'), ['--game', 'roulette', '--bootstrap-seed', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
         return true;
-    }
-    /** On a fresh 8GB reset, do the casino cash bootstrap before any other helper-heavy orchestration.
-     * @param {NS} ns
-     * @param {Player} player
-     * @returns {boolean} true when pre-casino handling should block the normal loop. */
-    function handlePreCasinoBootstrap(ns, player) {
-        const casinoBootstrapPending = !options['disable-casino'] && !ranCasino &&
-            resetInfo.currentNode != 8 && player.money < 300000;
-        if (!casinoBootstrapPending)
-            return false;
-        const runningScripts = getRunningScriptsDirect(ns);
-        const findScript = (baseScriptName, filter = null) => findScriptHelper(baseScriptName, runningScripts, filter);
-        const runningPreCasinoInfiltration = findScript('infiltration-runner.js', (process) => process.args.includes("--cash") && process.args.includes("--company") && process.args.includes("Joe's Guns"));
-        const killedCount = stopPreCasinoAutomationDirect(ns, runningScripts);
-        const infiltrationMarker = `${resetInfo.lastAugReset}:Joe's Guns:cash`;
-        if (runningPreCasinoInfiltration) {
-            if (ns.read(preCasinoInfiltrationFile) != infiltrationMarker)
-                ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
-            log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                `Waiting for the one direct pre-casino infiltration at Joe's Guns to finish` +
-                `${killedCount > 0 ? `; stopped ${killedCount} existing background script${killedCount == 1 ? '' : 's'}` : ''}.`);
-            return true;
-        }
-        const preCasinoResult = parseJsonSafe(ns.read(preCasinoInfiltrationResultFile));
-        const shouldStartPreCasinoInfiltration = ns.read(preCasinoInfiltrationFile) != infiltrationMarker ||
-            isRetryablePreCasinoInfiltrationResult(preCasinoResult);
-        if (shouldStartPreCasinoInfiltration) {
-            ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
-            ns.write(preCasinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
-            log(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                `Spawning one direct pre-casino infiltration at Joe's Guns for cash.`, true, 'info');
-            launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
-                '--result-file', preCasinoInfiltrationResultFile,
-                '--on-completion-script', getFilePath('casino.js'),
-                '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
-                    '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
-            return true;
-        }
-        log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-            `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}); ` +
-            `no other automation will be launched` +
-            `${killedCount > 0 ? `; stopped ${killedCount} existing background script${killedCount == 1 ? '' : 's'}` : ''}.`, true, 'info');
-        return true;
-    }
-    function isRetryablePreCasinoInfiltrationResult(result) {
-        if (!isRecord(result))
-            return true;
-        if (result['success'])
-            return false;
-        const reason = String(result['reason'] ?? '');
-        if (reason.startsWith('exception:') && reason.includes('/Temp/infiltration-'))
-            return true;
-        return ['launching', 'started', 'hospitalized-retrying', 'travel-failed',
-            'go-to-location-failed', 'infiltrate.js-start-failed', 'start-failed',
-            'button-not-found', 'timeout', 'reward-click-failed'].includes(reason);
     }
     /** Read player info directly. Temp-helper overhead is too high immediately after roulette on 8GB home.
      * @param {NS} ns
@@ -1216,41 +1144,6 @@ export async function main(ns) {
         if (!options['disable-dashboard'] && !options['no-tail-windows'] && homeRam >= 64 &&
             !readPolicyOverrides(ns).hideDashboard && !findScript('dashboard.js'))
             launchScriptHelper(ns, 'dashboard.js', [], true, { silentSuccess: true });
-        const casinoBootstrapPending = !options['disable-casino'] && !ranCasino &&
-            resetInfo.currentNode != 8 && player.money < 300000;
-        if (casinoBootstrapPending) {
-            const runningPreCasinoInfiltration = findScript('infiltration-runner.js', s => s.args.includes("--cash") && s.args.includes("--company") && s.args.includes("Joe's Guns"));
-            const killedCount = await stopPreCasinoAutomation(ns, runningScripts);
-            const infiltrationMarker = `${resetInfo.lastAugReset}:Joe's Guns:cash`;
-            if (runningPreCasinoInfiltration) {
-                if (ns.read(preCasinoInfiltrationFile) != infiltrationMarker)
-                    ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
-                log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                    `Waiting for the one direct pre-casino infiltration at Joe's Guns to finish` +
-                    `${killedCount > 0 ? `; stopped ${killedCount} existing background script${killedCount == 1 ? '' : 's'}` : ''}.`);
-                return;
-            }
-            const preCasinoResult = parseJsonSafe(ns.read(preCasinoInfiltrationResultFile));
-            const shouldStartPreCasinoInfiltration = ns.read(preCasinoInfiltrationFile) != infiltrationMarker ||
-                isRetryablePreCasinoInfiltrationResult(preCasinoResult);
-            if (shouldStartPreCasinoInfiltration) {
-                ns.write(preCasinoInfiltrationFile, infiltrationMarker, "w");
-                ns.write(preCasinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
-                log(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                    `Spawning one direct pre-casino infiltration at Joe's Guns for cash.`, true, 'info');
-                launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
-                    '--result-file', preCasinoInfiltrationResultFile,
-                    '--on-completion-script', getFilePath('casino.js'),
-                    '--on-completion-script-args', JSON.stringify(['--game', 'roulette', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
-                        '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()])]);
-                return;
-            }
-            log_once(ns, `INFO: Casino bootstrap is below ${formatMoney(300000)}. ` +
-                `The direct pre-casino infiltration at Joe's Guns already ended (${preCasinoResult?.reason ?? 'unknown'}); ` +
-                `no other automation will be launched` +
-                `${killedCount > 0 ? `; stopped ${killedCount} existing background script${killedCount == 1 ? '' : 's'}` : ''}.`, true, 'info');
-            return;
-        }
         const earlyHomeRamTargetForCurrentBn = getEarlyHomeRamTarget();
         // Bootstrap is opportunistic. Never stop a functioning economy or faction
         // worker just because home has not reached a fixed RAM target.
@@ -1606,15 +1499,6 @@ export async function main(ns) {
                 return false;
             }
         }
-        // One MegaCorp cash infiltration pays more than the whole casino cap in about a minute
-        // (casino: ~8 minutes). On success the wealth check above skips the casino; on failure fall back.
-        if (await maybeCasinoInfiltration(ns, player))
-            return true;
-        // If we aren't in Aevum already, wait until we have the 200K required to travel (plus some extra buffer to actually spend at the casino)
-        if (player.city != "Aevum" && player.money < 300000) {
-            log_once(ns, `INFO: Waiting until we have ${formatMoney(300000)} to travel to Aevum and run casino.js`);
-            return true;
-        }
         const casinoGameScript = getFilePath('casino-roulette.js');
         const casinoDispatcherScript = getFilePath('casino.js');
         const casinoRam = ns.getScriptRam(casinoGameScript, 'home');
@@ -1636,48 +1520,33 @@ export async function main(ns) {
         if (singularityAvailable && getHomeFreeRam(ns) >= 4.6) // No big deal if we can't, casino.js has logic to find the stop button and click it.
             _ = await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
         log(ns, `INFO: Spawning casino.js for roulette so autopilot frees RAM before roulette starts.`, true, 'info');
-        launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
+        launchSpawnHandoff(ns, casinoDispatcherScript, ['--game', 'roulette', '--bootstrap-seed', ...(options['disable-darknet'] ? ['--disable-darknet'] : []),
             '--kill-all-scripts', true, '--on-completion-script', ns.getScriptName()]);
         return true;
     }
-    /** True while the pre-casino MegaCorp infiltration is running or was just launched.
-     *  Ported from claude/exciting-bardeen-alynup b37bc32. */
-    async function maybeCasinoInfiltration(ns, player) {
-        if (options['disable-casino-infiltration'] || homeRam <= 8)
+    /** One post-casino cash infiltration per augmentation cycle. Travel only once the seed is funded. */
+    function tryPostCasinoInfiltration(ns, cash) {
+        if (options['disable-casino'] || options['disable-casino-infiltration'] || resetInfo.currentNode == 8 || cash < 300000)
             return false;
-        // Cash infiltration pays nothing where InfiltrationMoney is 0 (e.g. BN8); go straight to the casino.
         if (!(Number(bitNodeMults?.InfiltrationMoney ?? 1) > 0))
             return false;
-        const runner = getFilePath('infiltration-runner.js');
-        const running = findScriptHelper('infiltration-runner.js', getRunningScriptsDirect(ns), s => s.args.includes('--cash') && s.args.includes('MegaCorp'));
-        if (running) {
-            log_once(ns, `INFO: Waiting for the pre-casino MegaCorp cash infiltration (pid ${running.pid}).`);
-            return true;
-        }
         const state = parseJsonSafe(ns.read(casinoInfiltrationFile));
-        if (state?.lastAugReset == resetInfo.lastAugReset) {
-            const result = parseJsonSafe(ns.read(casinoInfiltrationResultFile));
-            if (!result?.success)
-                log_once(ns, `INFO: Pre-casino MegaCorp infiltration ended (${result?.reason ?? 'unknown'}); falling back to the casino.`);
+        if (state?.lastAugReset == resetInfo.lastAugReset)
+            return false;
+        if (ns.ps("home").some(p => p.filename == getFilePath('infiltration-runner.js')))
+            return false;
+        try {
+            launchSpawnHandoff(ns, getFilePath('infiltration-runner.js'), ['--city', 'Sector-12', '--company', 'MegaCorp', '--cash', '--allow-travel',
+                '--result-file', casinoInfiltrationResultFile, '--on-completion-script', ns.getScriptName(),
+                '--on-completion-script-args', JSON.stringify(ns.args)]);
+        }
+        catch (error) {
+            log_once(ns, `INFO: Post-casino infiltration deferred until handoff RAM is available: ${getErrorInfo(error)}`);
             return false;
         }
-        if (player.city != "Sector-12")
-            return false; // MegaCorp is in Sector-12; do not spend scarce cash on travel.
-        const runnerRam = ns.getScriptRam(runner, 'home');
-        if (!(runnerRam > 0) || getHomeFreeRam(ns) < runnerRam + 8)
-            return false;
-        await killScript(ns, 'work-for-factions.js'); // Faction work would steal UI focus from the solver.
-        await killScript(ns, 'daemon.js');
-        if (singularityAvailable && getHomeFreeRam(ns) >= runnerRam + 4.6)
-            await getNsDataThroughFile(ns, `ns.singularity.stopAction()`);
         ns.write(casinoInfiltrationFile, JSON.stringify({ lastAugReset: resetInfo.lastAugReset, ts: Date.now() }), "w");
         ns.write(casinoInfiltrationResultFile, JSON.stringify({ success: false, reason: 'launching' }), "w");
-        const pid = ns.run(runner, 1, '--city', 'Sector-12', '--company', 'MegaCorp', '--cash', '--result-file', casinoInfiltrationResultFile);
-        if (!pid) {
-            log(ns, `WARNING: Could not start the pre-casino MegaCorp infiltration; falling back to the casino.`, false, 'warning');
-            return false;
-        }
-        log(ns, `INFO: Trying one MegaCorp cash infiltration (pid ${pid}) before the casino.`, true, 'info');
+        log(ns, `INFO: Starting one MegaCorp cash infiltration after the casino.`, true, 'info');
         return true;
     }
     function isCasinoMarkedComplete(ns) {

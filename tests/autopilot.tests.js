@@ -64,16 +64,32 @@ assert.ok(!lowRam.calls.logs.some(line => line.includes('previously enabled the 
 assert.deepEqual(handoff, [
     'spawn-handoff.js',
     { threads: 1, ramOverride: 3.6, temporary: true },
-    'infiltration-runner.js',
-    JSON.stringify([
-        '--city', 'Sector-12', '--company', "Joe's Guns", '--cash',
-        '--result-file', '/Temp/autopilot-pre-casino-infiltration-result.txt',
-        '--on-completion-script', 'casino.js',
-        '--on-completion-script-args', JSON.stringify(['--game', 'roulette', '--kill-all-scripts', true, '--on-completion-script', 'autopilot.js']),
-    ]),
-], '8GB startup hands off to one direct cash infiltration before the larger startup RAM override');
-assert.equal(lowRam.files.get('/Temp/autopilot-pre-casino-infiltration.txt'), '100:Joe\'s Guns:cash');
-assert.equal(JSON.parse(lowRam.files.get('/Temp/autopilot-pre-casino-infiltration-result.txt')).reason, 'launching');
+    'casino.js',
+    JSON.stringify(['--game', 'roulette', '--bootstrap-seed', '--kill-all-scripts', true, '--on-completion-script', 'autopilot.js']),
+], '8GB startup hands off to the casino before any infiltration');
+assert.equal(lowRam.files.has('/Temp/autopilot-pre-casino-infiltration.txt'), false);
 assert.deepEqual(lowRam.calls.ramOverrides, [4.2], 'the low-RAM handoff occurs before the 6.4GB startup override');
 
 console.log('Autopilot autocomplete, startup RAM override, invalid-argument exit, and low-RAM casino handoff checks passed');
+
+const postCasino = createNs();
+postCasino.args = [];
+postCasino.flags = (schema) => Object.fromEntries(schema);
+postCasino.ps = () => [];
+postCasino.getServerMaxRam = () => 8;
+postCasino.getResetInfo = lowRam.getResetInfo;
+postCasino.getServerMoneyAvailable = () => 1e9;
+postCasino.getMoneySources = () => ({ sinceInstall: { casino: 1e9 } });
+postCasino.files.set('/Temp/autopilot-casino-complete.txt', JSON.stringify({ lastAugReset: 100, currentNode: 1, reason: 'earnings-limit' }));
+let postHandoff;
+postCasino.run = (...args) => { postHandoff = args; return 48; };
+await main(postCasino);
+assert.deepEqual(postHandoff, [
+    'spawn-handoff.js',
+    { threads: 1, ramOverride: 3.6, temporary: true },
+    'infiltration-runner.js',
+    JSON.stringify(['--city', 'Sector-12', '--company', 'MegaCorp', '--cash', '--allow-travel',
+        '--result-file', '/Temp/autopilot-post-casino-infiltration-result.txt', '--on-completion-script', 'autopilot.js',
+        '--on-completion-script-args', '[]']),
+], 'after casino completion, hand off to MegaCorp with travel enabled');
+assert.equal(JSON.parse(postCasino.files.get('/Temp/autopilot-post-casino-infiltration.txt')).lastAugReset, 100);

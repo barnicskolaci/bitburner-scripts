@@ -26,6 +26,8 @@ function removeGameArg(rawArgs: (string | number | boolean)[]): (string | number
             continue;
         }
         const arg = rawArgs[i];
+        if (arg === '--bootstrap-seed')
+            continue;
         if (arg !== undefined) forwardedArgs.push(arg);
     }
     return forwardedArgs;
@@ -69,12 +71,54 @@ function filterArgsForGame(game: string, rawArgs: (string | number | boolean)[])
     return filteredArgs;
 }
 
+/** Raise travel money without infiltration. The game's crime work repeats automatically. */
+async function fundCasinoSeed(ns: NS): Promise<void> {
+    if (ns.getPlayer().money >= 300000)
+        return;
+    const doc: Document = eval("document");
+    const findButton = (prefix: string) => Array.from(doc.querySelectorAll("button")).find(button => button.textContent?.trim().startsWith(prefix));
+    const click = (element: HTMLElement) => {
+        const key = Object.keys(element).find(k => k.startsWith("__reactProps$"));
+        const handler = key ? Reflect.get(Reflect.get(element, key), "onClick") : null;
+        if (typeof handler === "function")
+            Reflect.apply(handler, undefined, [{ isTrusted: true }]);
+        else
+            element.click();
+    };
+    ns.print("INFO: Earning $300k casino seed money by shoplifting.");
+    while (ns.getPlayer().money < 300000) {
+        const dismiss = findButton("Decide later");
+        if (dismiss)
+            click(dismiss);
+        else if (!findButton("Stop committing crime")) {
+            const shoplift = findButton("Shoplift (");
+            const stop = findButton("Stop ");
+            const slums = doc.querySelector<HTMLElement>('[aria-label="The Slums"]');
+            const city = Array.from(doc.querySelectorAll<HTMLElement>('[role="button"]')).find(element => element.textContent?.trim() === "City");
+            if (shoplift)
+                click(shoplift);
+            else if (stop)
+                click(stop);
+            else if (slums)
+                click(slums);
+            else if (city)
+                click(city);
+        }
+        await ns.sleep(500);
+    }
+    const stop = findButton("Stop committing crime");
+    if (stop)
+        click(stop);
+}
+
 /** @param {NS} ns **/
 export async function main(ns: NS): Promise<void> {
     const game = getSelectedGame(ns.args);
     const gameScript = game === 'blackjack' ? 'casino-blackjack.js' :
         game === 'roulette' ? 'casino-roulette.js' : null;
     if (gameScript) {
+        if (ns.args.includes('--bootstrap-seed'))
+            await fundCasinoSeed(ns);
         ns.spawn(gameScript, {
             threads: 1,
             spawnDelay: 100,
